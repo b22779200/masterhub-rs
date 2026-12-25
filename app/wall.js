@@ -5,7 +5,8 @@ import { openPicture, toBase64 } from './pictures.js';
 
 // The keys as a picture sees them: 72 pixels each, and between them what the gaps of the panel hide.
 const SIDE = 72, GAP = 12, TILES = 15;
-export const FPS = 10, MAX_SECONDS = 30;
+/** Pictures a second that a film can have on the keys; the panel takes about 24. */
+export const SPEEDS = [10, 15, 20], MAX_SECONDS = 30;
 const canvasOf = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
 /** The size of the whole wall as the user sees it. `turns`: quarter turns that make a picture upright. */
 export const wallSize = turns => { const long = 5 * SIDE + 4 * GAP, short = 3 * SIDE + 2 * GAP; return turns % 2 ? [short, long] : [long, short]; };
@@ -52,7 +53,7 @@ const FILM = /\.(mp4|m4v|mov|wmv|asf|avi|mkv|webm|3gp|3g2|mpe?g|m2ts|mts|ts|vob|
  * for the user. The result can be moved and zoomed like a picture for a key; `at(seconds)` turns to another moment.
  */
 export async function openWall(file, turns, convert) {
-  const finish = (opened, more) => { const [w, h] = wallSize(turns); return Object.assign(opened, { name: file.name, turns, wide: w / h, start: 0, close: opened.close || (() => {}) }, more); };
+  const finish = (opened, more) => { const [w, h] = wallSize(turns); return Object.assign(opened, { name: file.name, turns, wide: w / h, start: 0, speed: 15, close: opened.close || (() => {}) }, more); };
   if (file.type.startsWith('video/') || FILM.test(file.name)) {
     try { return finish(await fromVideo(file)); } catch { /* perhaps Windows can */ }
     const mp4 = await convert(file);
@@ -74,14 +75,15 @@ export async function tilesOf(wall, turns, most) {
     return jpeg;
   }));
 }
-/** How many frames a film gives. */
-export const framesOf = film => film.seconds ? Math.max(1, Math.round(Math.min(film.seconds - film.start, MAX_SECONDS) * FPS)) : 1;
+/** How long each frame stays, in whole milliseconds as the engine counts them, and how many a film gives. */
+export const delayOf = film => film.seconds ? Math.round(1000 / film.speed) : 60000;
+export const framesOf = film => film.seconds ? Math.max(1, Math.round(Math.min(film.seconds - film.start, MAX_SECONDS) * 1000 / delayOf(film))) : 1;
 /** Makes all tiles and hands them over in portions as Base64. `draw(canvas)` paints the cut picture; `go()` says whether to go on. */
 export async function makeWall(film, { draw, send, progress, go }) {
-  const frames = framesOf(film), wall = canvasOf(...wallSize(film.turns)), most = Math.min(12000, Math.floor(15.5 * 1048576 / frames / TILES)); let some = [], size = 0;
+  const frames = framesOf(film), wall = canvasOf(...wallSize(film.turns)), most = Math.min(12000, Math.floor(31 * 1048576 / frames / TILES)); let some = [], size = 0;
   for (let i = 0; i < frames; i++) {
     if (!go()) return false;
-    if (film.at) await film.at(film.start + i / FPS);
+    if (film.at) await film.at(film.start + i * delayOf(film) / 1000);
     draw(wall);
     for (const jpeg of await tilesOf(wall, film.turns, most)) {
       const text = toBase64(jpeg); if (size + text.length > 200000) { await send(some); some = []; size = 0; }

@@ -712,6 +712,11 @@ impl Server {
             ("GET", "/api/apps") => return Ok(self.apps()),
             ("POST", "/api/apps/icon") => return self.app_icon(&req.body),
             ("GET", "/api/media/now-playing") => return Ok(self.now_playing.to_json()),
+            ("GET", path) if path.starts_with("/api/media/now-playing/face/") => {
+                return self
+                    .now_playing
+                    .face(&path["/api/media/now-playing/face/".len()..]);
+            }
             ("GET", "/api/live-state") => return Ok(self.live_state()),
             ("POST", "/api/timers/toggle") => return self.toggle_timer(&req.body),
             ("POST", "/api/timers/reset") => return self.reset_timer(&req.body),
@@ -1011,7 +1016,7 @@ impl Server {
             "temperature_c": temperature_c,
             "timers": timers["timers"],
             "flashing": timers["flashing"],
-            "now_playing": self.now_playing.to_json(),
+            "now_playing": self.now_playing.state(),
         })
     }
 
@@ -1606,6 +1611,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
         "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
+        "/song.js" => (SCRIPT, include_bytes!("../../../app/song.js")),
         "/wall.js" => (SCRIPT, include_bytes!("../../../app/wall.js")),
         "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
         "/notice.txt" => (

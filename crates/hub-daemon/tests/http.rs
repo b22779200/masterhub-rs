@@ -2724,6 +2724,10 @@ fn ten_new_features_http_contract_and_round_trip() {
     assert_eq!(status, 200);
     assert!(live["timers"].is_array());
     assert!(live["now_playing"].is_object());
+    let (status, face) = f.request("GET", "/api/media/now-playing/face/slow", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(face["key"], live["now_playing"]["key"]);
+    assert_eq!(face["delay_ms"], 420);
 
     // 3, 4, 5, 6, 7, 9. Config with type_text, timer, long_press, double_press, M0064 base light, by_temperature, by_volume, now_playing dial.
     let mut cfg = f.config();

@@ -2,7 +2,8 @@ import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SET
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
-import { FPS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, framesOf, makeWall, coverOf } from './wall.js';
+import { SPEEDS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, delayOf, framesOf, makeWall, coverOf } from './wall.js';
+import { followSong, placeSong } from './song.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -56,7 +57,7 @@ const manyColours = light => ['cycling', 'rainbow', 'by_temperature', 'by_volume
 function dialReading() {
   const p = page(); if (!p) return undefined;
   if (flash?.id === 'M131E:0') { if (flash.reading) return flash.reading; if (movedFace(p.bindings, flash.way)) return undefined; }
-  return p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing, marqueeSpeed: p.marquee_speed || 'normal' } : { ...activity, nowPlaying: liveState.now_playing, marqueeSpeed: p.marquee_speed || 'normal' });
+  return p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing } : { ...activity, nowPlaying: liveState.now_playing });
 }
 /** Changes the binding with this id, if there is one. */
 const editBinding = (next, id, edit, bindings = pageOf(next).bindings) => { if (parseCid(id).way) return editControl(bindings, id, next, all => { const b = bindingOf(all, id, next); if (b) edit(b); }); const b = bindingOf(bindings, id, next); if (b) edit(b); };
@@ -221,7 +222,8 @@ function paintDeck() {
   // While the dial shows for a moment what a movement did, so does the picture of it.
   const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
   paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, reading: dialReading(), editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
-  fillPictures($('deckbox'));
+  fillPictures($('deckbox')); placeSong($('deckbox'));
+  if (page()?.dial === 'now_playing') followSong(liveState.now_playing?.key, page().marquee_speed || 'normal', speed => api(`media/now-playing/face/${speed}`));
   for (const hit of document.querySelectorAll('.hit')) {
     const id = hit.dataset.c, { model, index } = parseCid(id), b = find(id), ways = WAYS[model], does = !b ? '還沒設定' : ways ? `${b.label}，${ways.map(way => { const own = find(`${id}:${way}`); return `${wayName(b.model, way)}${own ? describe(own.action, config) : '還沒設定'}`; }).join('，')}` : `${b.label}，${describe(b.action, config, b.model)}`, face = id === 'M131E:0' && DIAL_FACES.find(([face]) => face === page().dial);
     const muteAlert = liveState.muted && (b?.action?.type === 'media' && b.action.command === 'VolumeMute' || b?.action?.type === 'audio' && b.action.op === 'ToggleMute' && b.action.target === 'DefaultOutput');
@@ -352,7 +354,7 @@ function dialChoice(face) {
   const now = page().dial || (face?.picture || cut?.id === 'M131E:0' ? 'own' : 'icon'), degrees = /temperature/.test(now), graphics = /^gpu|temperatures/.test(now);
   const speed = page().marquee_speed || 'normal';
   const marqueeBox = now === 'now_playing'
-    ? `<h3 id="marquee-title">長歌名跑馬燈速度</h3><div class="seg" role="group" aria-labelledby="marquee-title">${[['slow', '慢速'], ['normal', '適中'], ['fast', '快速'], ['off', '不捲動']].map(([val, text]) => `<button data-do="marquee:${val}" aria-pressed="${speed === val}">${text}</button>`).join('')}</div>`
+    ? `<h3 id="marquee-title">長歌名跑馬燈速度</h3><div class="seg" role="group" aria-labelledby="marquee-title">${[['slow', '慢速'], ['normal', '適中'], ['fast', '快速'], ['off', '不捲動']].map(([val, text]) => `<button data-do="marquee:${val}" aria-pressed="${speed === val}">${text}</button>`).join('')}</div><p class="soft">左邊的圖和旋鈕上的畫面同步。沒有在播歌時，會顯示動作的圖示。</p>`
     : '';
   return `<h3 id="dial-title">平常顯示什麼？</h3><div class="tiles faces" role="group" aria-labelledby="dial-title">${[['icon', '動作的圖示'], ['own', '自己的圖片'], ...DIAL_FACES].map(([kind, text]) => `<button class="tile" data-do="dial:${kind}" aria-pressed="${now === kind}">${text}</button>`).join('')}</div>${marqueeBox}
   <p class="soft">轉動時會直接顯示目前音量，例如 45%；停手 1.5 秒就回到平常的樣子。${degrees ? ' 溫度大約兩秒更新一次，80 度以上變橘色，90 度以上變紅色。' : ''}${graphics ? ' 顯示卡目前只讀得到 NVIDIA 的。' : ''}${degrees || graphics ? ' 讀不到的會顯示「--」。' : ''}</p>${config.profiles.length > 1 ? '<div class="row-buttons"><button data-do="dialall">每一組按鍵都這樣顯示</button></div>' : ''}`;
@@ -836,13 +838,14 @@ function renderWall(box) {
     (making ? `<div class="block"><h3 id="making-text" role="status">${esc(making.text)}</h3><progress id="making" max="1" value="${making.part}" aria-label="進度"></progress><div class="row-buttons"><button data-do="wallstop">停止</button></div><p class="soft">做好之前請不要關掉這個畫面。</p></div>`
       : film ? `<div class="block"><h3>怎麼裁？</h3><canvas id="wall" tabindex="0" role="img" aria-label="拼圖牆預覽。用方向鍵移動，加號放大，減號縮小"></canvas><div class="seg" role="group" aria-label="怎麼放">${choice(false, '填滿裁切')}${choice(true, '完整放入')}</div>
       <label class="field">放大<input id="wall-zoom" type="range" min="100" max="500" value="${Math.round(film.zoom * 100)}"></label>${film.seconds > MAX_SECONDS ? `<label class="field">從第 <span id="wall-from">${secondsText(film.start)}</span>開始<input id="wall-start" type="range" min="0" max="${Math.floor(film.seconds - 1)}" step="0.5" value="${film.start}"></label>` : ''}
-      <p class="soft">已經自動置中裁好，可以在圖上拖曳調整。${film.seconds ? `會放 ${secondsText(framesOf(film) / FPS)}，然後重複。` : ''}${film.converted ? '這段影片已自動轉換格式。' : ''}${film.stuck ? '這個瀏覽器讀不了會動的圖，只用第一張畫面。' : ''}</p>
+      ${film.seconds ? `<h3 id="wall-speed">每秒幾張？</h3><div class="seg" role="group" aria-labelledby="wall-speed">${SPEEDS.map(n => `<button data-do="wallspeed:${n}" aria-pressed="${film.speed === n}">${n} 張</button>`).join('')}</div><p class="soft">張數越多越順，電腦也要多做一點事。一般用 15 張就好。</p>` : ''}
+      <p class="soft">已經自動置中裁好，可以在圖上拖曳調整。${film.seconds ? `會放 ${secondsText(framesOf(film) * delayOf(film) / 1000)}，然後重複。` : ''}${film.converted ? '這段影片已自動轉換格式。' : ''}${film.stuck ? '這個瀏覽器讀不了會動的圖，只用第一張畫面。' : ''}</p>
       <div class="row-buttons"><button class="main" data-do="wallput" ${connected ? '' : 'disabled'}>放到 15 個螢幕</button><button data-do="wallcentre">擺回中間</button><button data-do="wallfile">換一個檔案</button><button data-do="wallclose">取消</button></div></div>`
         : `${all.length ? `<div class="block"><p role="status">${wall.showing ? `正在播放「${esc(all.find(w => w.id === wall.showing)?.name)}」。` : wall.on ? wall.idle_seconds ? '現在顯示按鍵圖示，停手一會兒就會自動播放。' : '現在顯示按鍵圖示。' : '已停用，螢幕只顯示按鍵圖示。'}</p><div class="row-buttons">${wall.showing ? '<button class="main" data-do="wall:icons">回到按鍵圖示</button>' : ''}<button data-do="wall:settings">${wall.on ? '全部停用' : '重新啟用'}</button></div>
       ${pick('wall-idle', '按過按鍵後，多久再播？', wall.idle_seconds, '不要自動播')}${all.length > 1 ? pick('wall-change', '多久換下一面？', wall.change_seconds, '不要自動換') : ''}</div>
-      ${all.map(item => `<div class="card"><h3>${esc(item.name)}</h3><canvas class="wall-cover" data-cover="${item.id}" role="img" aria-label="${esc(item.name)}"></canvas><p>${wall.showing === item.id ? '正在播放。' : ''}${item.frames > 1 ? `長度 ${secondsText(item.frames * item.delay_ms / 1000)}。` : '一張圖片。'}</p>${panel && item.turns !== panel.turns ? '<p class="tip warn">15 鍵螢幕後來轉了方向，這一面會是歪的。請移除後重新選一次檔案。</p>' : ''}${follow(item)}<div class="row-buttons">${wall.showing === item.id ? '' : `<button data-do="wall:show:${item.id}">現在播放</button>`}<button class="danger" data-do="wall:remove:${item.id}">移除</button></div></div>`).join('')}` : ''}
+      ${all.map(item => `<div class="card"><h3>${esc(item.name)}</h3><canvas class="wall-cover" data-cover="${item.id}" role="img" aria-label="${esc(item.name)}"></canvas><p>${wall.showing === item.id ? '正在播放。' : ''}${item.frames > 1 ? `長度 ${secondsText(item.frames * item.delay_ms / 1000)}，每秒 ${Math.round(1000 / item.delay_ms)} 張。` : '一張圖片。'}</p>${panel && item.turns !== panel.turns ? '<p class="tip warn">15 鍵螢幕後來轉了方向，這一面會是歪的。請移除後重新選一次檔案。</p>' : ''}${follow(item)}<div class="row-buttons">${wall.showing === item.id ? '' : `<button data-do="wall:show:${item.id}">現在播放</button>`}<button class="danger" data-do="wall:remove:${item.id}">移除</button></div></div>`).join('')}` : ''}
       <div class="block"><h3>${all.length ? '再加一面' : '選圖片或影片'}</h3>${full ? '<p>已經放滿了，請先移除一面。</p>' : ''}<div class="row-buttons"><button ${all.length ? '' : 'class="main"'} data-do="wallfile" ${connected && !full ? '' : 'disabled'}>選圖片或影片</button></div>
-      <ul class="bullets soft"><li>會自動裁成螢幕的比例，也可以自己調整位置。</li><li>影片最長 ${MAX_SECONDS} 秒、每秒 ${FPS} 張、沒有聲音，會一直重複。</li><li>MP4、MOV、WebM、GIF 直接可用；WMV、AVI 等會自動轉換。少數沒有解碼器的影片轉不了，會告訴你。</li><li>第一下按鍵只會叫回圖示，再按一次才執行動作。旋鈕和滾輪不受影響。</li><li>每個螢幕只有 72 × 72 點，字太小會看不清楚。</li></ul></div>`) +
+      <ul class="bullets soft"><li>會自動裁成螢幕的比例，也可以自己調整位置。</li><li>影片最長 ${MAX_SECONDS} 秒、沒有聲音，會一直重複。每秒可選 ${SPEEDS.join('、')} 張；以前放的影片要重新選一次檔案才會變順。</li><li>MP4、MOV、WebM、GIF 直接可用；WMV、AVI 等會自動轉換。少數沒有解碼器的影片轉不了，會告訴你。</li><li>第一下按鍵只會叫回圖示，再按一次才執行動作。旋鈕和滾輪不受影響。</li><li>每個螢幕只有 72 × 72 點，字太小會看不清楚。</li></ul></div>`) +
     '<input id="wall-file" type="file" accept="image/*,video/*,.mkv,.wmv,.asf,.avi,.mov,.m2ts,.mts,.ts,.vob,.3gp" hidden>';
   $('wall-file').onchange = () => chooseWall($('wall-file').files[0]);
   if ($('wall')) { [$('wall').width, $('wall').height] = wallSize(film.turns); drawWall(); wireCut($('wall'), () => film, drawWall); $('wall-zoom').oninput = event => { zoomCut(film, event.target.value / 100); drawWall(); }; }
@@ -867,9 +870,9 @@ function playFilm() {
   const mine = film; if (!mine?.seconds) return; let begun = performance.now(), drawing = false;
   mine.restart = () => { begun = performance.now(); if (mine.video) { mine.video.currentTime = mine.start; mine.video.play().catch(() => {}); } }; mine.restart();
   mine.timer = setInterval(async () => {
-    if (drawing || document.hidden || ui.view !== 'wall') return; const length = framesOf(mine) / FPS; drawing = true;
+    if (drawing || document.hidden || ui.view !== 'wall') return; const length = framesOf(mine) * delayOf(mine) / 1000; drawing = true;
     try { if (mine.video) { if (mine.video.ended || mine.video.currentTime >= mine.start + length) mine.restart(); mine.draw(); } else await mine.at(mine.start + (performance.now() - begun) / 1000 % length); if (film === mine) drawWall(); } catch { /* the next one */ } finally { drawing = false; }
-  }, 70);
+  }, delayOf(mine));
 }
 function progress(mine, text, part) { if (making !== mine) return; Object.assign(mine, { text, part }); if ($('making')) { $('making').value = part; if ($('making-text').textContent !== text) $('making-text').textContent = text; } }
 const stopped = () => Object.assign(Error('已停止'), { stopped: true });
@@ -903,7 +906,7 @@ async function putWall() {
   if (!film || making || !connected) return;
   const mine = making = { text: '正在切成 15 格…', part: 0 }, source = film; clearInterval(source.timer); source.video?.pause(); renderPanel(true);
   try {
-    const { upload } = await api('wall/begin', 'POST', { name: source.name, frames: framesOf(source), delay_ms: source.seconds ? 1000 / FPS : 60000, turns: source.turns });
+    const { upload } = await api('wall/begin', 'POST', { name: source.name, frames: framesOf(source), delay_ms: delayOf(source), turns: source.turns });
     const done = await makeWall(source, { draw: canvas => drawCut(canvas, source), send: tiles => api('wall/tiles', 'POST', { upload, tiles }), progress: (n, all) => progress(mine, `正在切成 15 格…${all > 1 ? `第 ${n} 張，共 ${all} 張` : ''}`, n / all), go: () => making === mine });
     if (!done) return;
     wall = await api('wall/finish', 'POST', { upload }); making = null; closeFilm(); covers.delete(wall.showing); await loadWall(true); toast('放好了，請看 15 鍵螢幕');
@@ -1516,7 +1519,7 @@ const DO = {
   },
   marquee: speed => { change(next => { const p = pageOf(next); if (speed === 'normal') delete p.marquee_speed; else p.marquee_speed = speed; }); renderPanel(); },
   dialall: () => { const { dial, marquee_speed } = page(); change(next => { for (const p of next.profiles) { if (dial) p.dial = dial; else delete p.dial; if (marquee_speed) p.marquee_speed = marquee_speed; else delete p.marquee_speed; } }); toast('每一組都這樣顯示了，按「復原」可以拿回來'); },
-  wallfile: () => $('wall-file').click(), wallfit: how => { Object.assign(film, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); renderPanel(); }, wallcentre: () => { Object.assign(film, { zoom: 1, x: 0, y: 0 }); renderPanel(); },
+  wallfile: () => $('wall-file').click(), wallspeed: speed => { film.speed = Number(speed); clearInterval(film.timer); renderPanel(); playFilm(); }, wallfit: how => { Object.assign(film, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); renderPanel(); }, wallcentre: () => { Object.assign(film, { zoom: 1, x: 0, y: 0 }); renderPanel(); },
   wallput: putWall, wallstop: () => { making = null; renderPanel(); }, wallclose: () => { closeFilm(); renderPanel(); },
   wall: (what, id) => tellWall(what, what === 'settings' ? { on: !wall.on, idle_seconds: wall.idle_seconds, change_seconds: wall.change_seconds } : { id: Number(id) }),
   way: way => { closeCut(); Object.assign(ui, { way, picking: false, pending: null, step: null, swap: null, query: '' }); renderPanel(); renderTest(); $('dynamic').querySelector(`[data-do="way:${way}"]`)?.focus(); }, module: model => { ui.module = model; if (layout.shown.includes(model)) goTo('module'); else DO.place(model); },

@@ -74,27 +74,15 @@ export function dialFace(reading) {
   const point = turn => { const a = (turn - 135) * Math.PI / 180; return `${(120 + 106 * Math.sin(a)).toFixed(1)} ${(120 - 106 * Math.cos(a)).toFixed(1)}`; }, arc = (percent, color) => `<path d="M${point(0)}A106 106 0 ${percent * 2.7 > 180 ? 1 : 0} 1 ${point(percent * 2.7)}" fill="none" stroke="${color}" stroke-width="12" stroke-linecap="round"/>`;
   let inside;
   if (reading.nowPlaying) {
-    const mime = reading.cover?.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
-    const units = [...String(reading.title || '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
-    const speed = reading.marqueeSpeed || 'normal';
-    const longTitle = speed !== 'off' && units > 7.5;
-    const titleEl = longTitle
-      ? `<g class="dial-marquee-${esc(speed)}"><text x="30" y="182" text-anchor="start" font-size="22" font-weight="600" fill="#f4f1ec">${esc(reading.title)}　　${esc(reading.title)}</text></g>`
-      : text(120, 182, 22, units > 8.5 ? `${[...reading.title].slice(0, 8).join('')}…` : reading.title);
-    const artistUnits = [...String(reading.artist || '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
-    const artistShown = artistUnits > 10 ? `${[...reading.artist].slice(0, 9).join('')}…` : reading.artist;
-    const ring = reading.playing ? TONES.green : TONES.amber;
-    const art = reading.cover
-      ? `<image href="data:${mime};base64,${reading.cover}" x="36" y="20" width="168" height="168" preserveAspectRatio="xMidYMid meet"/>`
-      : `<circle cx="120" cy="96" r="36" fill="#23222d"/>${text(120, 108, 34, reading.playing ? '▶' : '❚❚', ring)}`;
-    inside = `${art}<rect y="142" width="240" height="98" fill="url(#shade)"/><g clip-path="url(#dial-text-clip)">${titleEl}${artistShown ? text(120, 206, 16, artistShown, TONES.soft) : ''}</g><circle cx="120" cy="120" r="112" fill="none" stroke="${ring}" stroke-width="8"/>`;
+    // Drawn by the engine for the dial itself; song.js plays it here.
+    inside = '<foreignObject width="240" height="240" data-song></foreignObject>';
   } else {
     const singleSize = String(reading.text ?? '').length > 6 ? 28 : String(reading.text ?? '').length > 4 ? 52 : 76;
     inside = reading.time ? text(120, 68, 26, reading.day, TONES.soft) + text(120, 146, 74, reading.time) + text(120, 198, 30, reading.date, TONES.soft)
       : reading.two ? reading.two.map(({ word, text: words, color }, i) => text(36, 92 + i * 74, 22, word, TONES.soft, 'start') + text(148, 104 + i * 74, 56, words, TONES[color])).join('')
         : arc(100, '#33313c') + (reading.level > 0 ? arc(Math.min(100, reading.level), TONES[reading.color]) : '') + text(120, 142, singleSize, reading.text) + text(120, 191, 26, reading.word, TONES.soft);
   }
-  return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath><clipPath id="dial-text-clip"><rect x="26" y="146" width="188" height="76"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
+  return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
 }
 const KEY = i => [50.5 + (i % 5) * 61.5, 53.5 + Math.floor(i / 5) * 62];
 export function miniDeck(bindings) {

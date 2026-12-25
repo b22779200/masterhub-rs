@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Building needs Rust 1.88.
 
 ### Fixed
+- **The song on the dial looked different in the console.** The page was not allowed to show the cover, and moved a long title at a speed of its own. It now plays the pictures that the engine draws for the dial, in step with it (`GET /api/media/now-playing/face/<speed>`). Without a track it shows the icon of the action, as the dial does.
 - **Films on the keys ran at about half their speed and kept one core busy.** The engine listed all programs before every picture, to see whether the official software runs. For pictures it now uses an answer of the last half second; every other command still asks each time.
 - `taskkill` without `/F`, and any other program that asks politely, now ends the engine: it saves, releases held keys and gives the modules back. Before, it either found no window to ask or closed only the hidden window that waits for the end of the session.
 - **Lost key presses on the M4315.** Listing the devices asked every module for its USB strings, many times a second, and the key panel drops or spoils key reports while it answers. The model now comes from the product ID, and the SDK lists the modules when Windows announces a change instead of every second. Found in the first recording on hardware; the keys have passed the test there since.
@@ -31,7 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
 
 ### Added
-- A wall across the fifteen keys: one picture or up to 30 seconds of film at 10 pictures a second, cropped in the browser and played by the engine until a key is pressed. That press only brings the icons back. Films that the browser cannot play are converted by Windows (`Windows.Media.Transcoding`), without extra programs.
+- A wall across the fifteen keys: one picture or up to 30 seconds of film at 10, 15 (the usual) or 20 pictures a second, cropped in the browser and played by the engine until a key is pressed. That press only brings the icons back. Films that the browser cannot play are converted by Windows (`Windows.Media.Transcoding`), without extra programs.
 - The dial shows for 1.5 seconds what a turn or press did, with the usual icon or a picture of the user (`moved_picture` in a binding).
 - Colours for the lights of the knobs and faders, for each page of keys (`lights` in a profile). Lights without a colour are left alone. A light can also breathe, change slowly or show a rainbow (`effect`).
 - The dial can show the time, the volume, temperatures of the processor and graphics card, load or memory by itself (`dial` in a profile). While a volume or brightness changes it shows the number. The processor is read from the thermal zone of Windows, the graphics card through NVML (NVIDIA only); neither needs administrator rights.

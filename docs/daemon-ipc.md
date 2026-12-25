@@ -161,6 +161,12 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 每筆另有 `turns`：圖片要順時針轉幾個 90 度才是正的。
 
+## 螢幕旋鈕上的歌
+
+`GET /api/live-state` 的 `now_playing` 有 `available`、`key`、`title`、`artist`、`playing`；歌名、狀態或封面不同，`key` 就不同。
+
+`GET /api/media/now-playing/face/<slow|normal|fast|off>` 回傳引擎畫給旋鈕的同一組畫面，網頁照著播，不另外模仿：`whole` 是第一張（240 × 240 PNG），`strip` 是每一張的歌名區塊由上往下排（PNG），`title` 是區塊位置（左、上、右、下），另有 `frames`、`delay_ms`、`at_ms`（已經播了多久）和 `key`。沒有播歌時是 `404`。
+
 ## 十五屏拼圖牆
 
 | 端點 | 作用 |
@@ -175,7 +181,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `POST /api/wall/page` | `{"id":1,"page":"default"}`，只在這一組播；`null` 是每一組 |
 | `POST /api/wall/settings` | `{"on":true,"idle_seconds":30,"change_seconds":60}`，5 到 3,600 秒或 `null` |
 
-每格必須是 72 × 72、彩色的 baseline JPEG，最多 16 KiB；最多 300 張畫面、每張至少 100 毫秒、合計 16 MB。內容存在設定檔旁的 `wall/`。播放時只送和上一張不同的格子，來不及就跳過畫面。M4315 的按鍵按下時若正在播放，只會叫回圖示，不執行動作。
+每格必須是 72 × 72、彩色的 baseline JPEG，最多 16 KiB；最多 600 張畫面、每張至少 50 毫秒、合計 32 MB。內容存在設定檔旁的 `wall/`。播放時只送和上一張不同的格子，來不及就跳過畫面。M4315 的按鍵按下時若正在播放，只會叫回圖示，不執行動作。
 
 瀏覽器播不了的影片：`POST /api/wall/source`（`{"name","size"}`，最大 1 GB）取得編號，再以 `PUT /api/wall/source/<編號>/<位移>` 依序送出內容，類型必須是 `application/octet-stream`，每段最多 2 MiB。收齊後引擎用 Windows 的 `MediaTranscoder` 轉成 MP4（無聲、長邊最多 640、前 5 分鐘）。`GET /api/wall/source/<編號>` 回傳 `state`：`receiving`、`converting`、`ready`、`failed`；完成後 `GET …/film` 取回檔案，`POST /api/wall/source/done` 刪掉暫存檔。一次只轉一個。
 

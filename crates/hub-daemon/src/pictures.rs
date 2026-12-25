@@ -19,10 +19,12 @@ use hub_display::{
     DisplayTarget, FitMode, LoopMode, RenderedFrame, SourceImage,
 };
 use hub_flow::{
-    AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, Light, Profile,
+    AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, Light, MarqueeSpeed,
+    Profile,
 };
 use hub_hal::{display_size, DeviceCommand, HidTransport, ModuleModel};
 use hub_modules::ControlId;
+use hub_win32::media::NowPlaying;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -549,7 +551,7 @@ struct Wishes {
     /// The active page of keys.
     page: String,
     dial: Option<DialFace>,
-    marquee_speed: hub_flow::MarqueeSpeed,
+    marquee_speed: MarqueeSpeed,
     /// For each of [`GESTURES`], what the dial shows as a number.
     levels: [Option<Word>; 3],
     /// For each of [`SCREENS`].
@@ -593,13 +595,7 @@ enum Source {
         phase: &'static str,
         alerting: bool,
     },
-    NowPlaying {
-        title: String,
-        artist: String,
-        playing: bool,
-        cover: Option<Vec<u8>>,
-        marquee_speed: hub_flow::MarqueeSpeed,
-    },
+    NowPlaying(NowPlaying, MarqueeSpeed),
     BuiltIn {
         block: usize,
         named: bool,
@@ -701,37 +697,7 @@ impl Artist {
                 )
                 .ok()
             }
-            Source::NowPlaying {
-                title,
-                artist,
-                playing,
-                cover,
-                marquee_speed,
-            } => {
-                let inner_side = (side * 52 / 100).max(16);
-                let inner_target = DisplayTarget::new(
-                    inner_side,
-                    inner_side,
-                    ColorFormat::Rgba8,
-                    ByteOrder::LittleEndian,
-                )
-                .ok()?;
-                let inner = cover
-                    .as_deref()
-                    .and_then(|bytes| {
-                        render_icon(bytes, &inner_target, FitMode::Contain, [17, 16, 21]).ok()
-                    })
-                    .and_then(|anim| anim.frames().first().map(|f| f.frame.clone()));
-                compose_dial_cover_animation(
-                    inner.as_ref(),
-                    side,
-                    inner_side,
-                    title,
-                    artist,
-                    *playing,
-                    *marquee_speed,
-                )
-            }
+            Source::NowPlaying(song, speed) => song_face(song, *speed, side),
             Source::Blank => {
                 let frame = fit(&SourceImage::from_rgb888(1, 1, &BLANK).ok()?, side)?;
                 AnimatedIcon::new(
@@ -833,6 +799,35 @@ fn tint_red_border(frame: &RenderedFrame, side: u32) -> RenderedFrame {
         .unwrap_or_else(|| frame.clone())
 }
 
+/// Where the title is on a screen of 240 pixels: left, top, right, bottom.
+pub(crate) const SONG_TITLE: [i32; 4] = [26, 152, 214, 182];
+
+/// What the dial shows for a track. The page gets the same pictures.
+pub(crate) fn song_face(song: &NowPlaying, speed: MarqueeSpeed, side: u32) -> Option<AnimatedIcon> {
+    let inner_side = (side * 52 / 100).max(16);
+    let inner_target = DisplayTarget::new(
+        inner_side,
+        inner_side,
+        ColorFormat::Rgba8,
+        ByteOrder::LittleEndian,
+    )
+    .ok()?;
+    let inner = song
+        .thumbnail
+        .as_deref()
+        .and_then(|bytes| render_icon(bytes, &inner_target, FitMode::Contain, [17, 16, 21]).ok())
+        .and_then(|anim| anim.frames().first().map(|f| f.frame.clone()));
+    compose_dial_cover_animation(
+        inner.as_ref(),
+        side,
+        inner_side,
+        &song.title,
+        &song.artist,
+        song.playing,
+        speed,
+    )
+}
+
 /// Centers the album cover in the upper circle, stamps crisp title/artist below, and paints a status ring.
 /// Automatically builds a smooth multi-frame marquee animation when the title exceeds the circular width.
 fn compose_dial_cover_animation(
@@ -842,7 +837,7 @@ fn compose_dial_cover_animation(
     title: &str,
     artist: &str,
     playing: bool,
-    marquee_speed: hub_flow::MarqueeSpeed,
+    marquee_speed: MarqueeSpeed,
 ) -> Option<AnimatedIcon> {
     let mut base = vec![0u8; (side * side * 4) as usize];
     for px in base.as_chunks_mut::<4>().0 {
@@ -930,16 +925,11 @@ fn compose_dial_cover_animation(
         title.trim()
     };
     let font_px = (side as i32 * 22 / 240).max(12);
-    let title_rect = (
-        (side as i32) * 26 / 240,
-        (side as i32) * 152 / 240,
-        (side as i32) * 214 / 240,
-        (side as i32) * 182 / 240,
-    );
+    let title_rect: (i32, i32, i32, i32) = SONG_TITLE.map(|n| side as i32 * n / 240).into();
     let avail_w = title_rect.2 - title_rect.0;
     let title_w = hub_win32::text::measure_text_width(display_title, font_px, true);
 
-    if marquee_speed == hub_flow::MarqueeSpeed::Off || title_w <= avail_w || title_w == 0 {
+    if marquee_speed == MarqueeSpeed::Off || title_w <= avail_w || title_w == 0 {
         hub_win32::text::draw_text_rgba(
             &mut base,
             side,
@@ -963,10 +953,10 @@ fn compose_dial_cover_animation(
     }
 
     let (step_px, delay_ms) = match marquee_speed {
-        hub_flow::MarqueeSpeed::Slow => (5, 420u32),
-        hub_flow::MarqueeSpeed::Normal => (7, 320u32),
-        hub_flow::MarqueeSpeed::Fast => (10, 200u32),
-        hub_flow::MarqueeSpeed::Off => unreachable!(),
+        MarqueeSpeed::Slow => (5, 420u32),
+        MarqueeSpeed::Normal => (7, 320u32),
+        MarqueeSpeed::Fast => (10, 200u32),
+        MarqueeSpeed::Off => unreachable!(),
     };
     let spaced = format!("{display_title}      ");
     let cycle_w = hub_win32::text::measure_text_width(&spaced, font_px, true).max(title_w + 48);
@@ -1247,13 +1237,7 @@ impl<T: HidTransport> Keeper<T> {
             if let Some(track) = self.now_playing.current() {
                 sources.insert(
                     ModuleModel::M131E,
-                    vec![Source::NowPlaying {
-                        title: track.title,
-                        artist: track.artist,
-                        playing: track.playing,
-                        cover: track.thumbnail,
-                        marquee_speed: wishes.marquee_speed,
-                    }],
+                    vec![Source::NowPlaying(track, wishes.marquee_speed)],
                 );
             }
         } else if let Some(reading) = reading {
@@ -1482,8 +1466,8 @@ impl Pictures {
             gauges,
             backlight: Arc::clone(&backlight),
             timers,
+            started_at: now_playing.started(),
             now_playing,
-            started_at: Instant::now(),
             scan: None,
         };
         let ended = Arc::clone(&stop);

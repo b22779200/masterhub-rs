@@ -15,12 +15,12 @@ use std::{fs, io, io::Read};
 
 pub(crate) const TILES: usize = 15;
 const SIDE: u16 = 72;
-/// Half a minute at ten pictures a second.
-const MAX_FRAMES: usize = 300;
-/// About 150 tiles a second. The panel takes more, but the keys have to stay quick for hours.
-const MIN_DELAY_MS: u64 = 100;
+/// Half a minute at twenty pictures a second.
+const MAX_FRAMES: usize = 600;
+/// About 300 tiles a second. The panel takes a few more, but the keys have to stay quick.
+const MIN_DELAY_MS: u64 = 50;
 const MAX_TILE: usize = 16 * 1024;
-const MAX_TOTAL: usize = 16 * 1024 * 1024;
+const MAX_TOTAL: usize = 32 * 1024 * 1024;
 /// How long the icons stay after the last key press, unless the user chose something else.
 const IDLE: u64 = 30;
 const MAX_SECONDS: u64 = 3600;
@@ -505,6 +505,22 @@ pub(crate) mod tests {
             post("tiles", json!({"upload": id, "tiles": tiles}));
         }
         post("finish", json!({"upload": id}));
+    }
+
+    #[test]
+    fn half_a_minute_fits_at_every_speed_that_the_page_offers() {
+        let page = include_str!("../../../app/wall.js");
+        assert!(page.contains("SPEEDS = [10, 15, 20], MAX_SECONDS = 30"));
+        for speed in [10u64, 15, 20] {
+            let delay_ms = (1000 + speed / 2) / speed;
+            let frames = (30_000 + delay_ms / 2) / delay_ms;
+            let head = json!({"name": "a", "delay_ms": delay_ms, "turns": 0, "frames": frames});
+            assert!(Film::new(&head).is_ok(), "{speed}");
+        }
+        for (delay_ms, frames) in [(49, 600), (50, 601)] {
+            let head = json!({"name": "a", "delay_ms": delay_ms, "turns": 0, "frames": frames});
+            assert!(Film::new(&head).is_err());
+        }
     }
 
     #[test]

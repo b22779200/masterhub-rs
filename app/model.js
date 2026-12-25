@@ -171,10 +171,11 @@ const heat = degrees => degrees === null ? 'soft' : degrees >= 90 ? 'red' : degr
 /** The picture of a number as the engine draws it (gauges.rs), for `dialFace` in deck.js. `level`: a number or null. */
 export const levelReading = (word, level, muted = false) => ({ word: muted ? '靜音' : word, text: level === null ? '--' : `${level}%`, level: level ?? 0, color: muted ? 'red' : 'cyan' });
 /** `known`: { volume: { percent, muted }, readings, nowPlaying }, as the engine tells them. */
-export function readingOf(face, { volume, readings, nowPlaying, marqueeSpeed }, now = new Date()) {
+export function readingOf(face, { volume, readings, nowPlaying }, now = new Date()) {
   if (face === 'clock') return { day: `星期${'日一二三四五六'[now.getDay()]}`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, date: `${now.getMonth() + 1}/${now.getDate()}` };
   if (face === 'volume') return levelReading('音量', volume?.percent ?? null, !!volume?.muted);
-  if (face === 'now_playing') return { nowPlaying: true, title: nowPlaying?.title || '目前沒有播歌', artist: nowPlaying?.artist || '', playing: !!nowPlaying?.playing, cover: nowPlaying?.cover_base64 || null, marqueeSpeed: marqueeSpeed || 'normal', color: nowPlaying?.playing ? 'green' : 'soft' };
+  // Without a track the dial keeps the icon of its action.
+  if (face === 'now_playing') return nowPlaying?.available ? { nowPlaying: true } : undefined;
   const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
   if (face === 'temperatures') return { two: [{ word: 'CPU', ...degrees('cpu_temperature') }, { word: 'GPU', ...degrees('gpu_temperature') }] };
   const word = { cpu_temperature: 'CPU 溫度', gpu_temperature: 'GPU 溫度', cpu_load: 'CPU 使用率', gpu_load: 'GPU 使用率', memory: '記憶體' }[face];
