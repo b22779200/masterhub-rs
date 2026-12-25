@@ -9,9 +9,28 @@ use thiserror::Error;
 
 mod wire;
 pub use wire::*;
+pub mod display_sync;
+pub use display_sync::{DisplaySyncOutcome, DisplaySyncPipeline};
 
 #[derive(Debug, Error)]
 pub enum ModuleError {
+    #[error("display slot {slot_index} is invalid for {model:?}")]
+    InvalidDisplaySlot { model: ModuleModel, slot_index: u8 },
+    #[error("no icon bound to display slot {slot_index}")]
+    DisplayIconNotBound { slot_index: u8 },
+    #[error("display binding model {bound:?} differs from requested model {requested:?}")]
+    DisplayModelMismatch {
+        bound: ModuleModel,
+        requested: ModuleModel,
+    },
+    #[error("display write failed for slot {slot_index}, chunk {chunk_index} of {total_chunks}")]
+    DisplayWrite {
+        slot_index: u8,
+        chunk_index: usize,
+        total_chunks: usize,
+        #[source]
+        source: hub_hal::HalError,
+    },
     #[error("unsupported module model: {0}")]
     UnsupportedModel(String),
     #[error("malformed report: {0}")]
