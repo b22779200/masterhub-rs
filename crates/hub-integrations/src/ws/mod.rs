@@ -8,22 +8,18 @@ mod handshake;
 mod sha1;
 
 use crate::base64::base64;
+use crate::timed::{self, failed, FIRST_PAUSE};
 use crate::ConnectionError;
 use frame::{Decoder, Message, Violation};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
-use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::thread;
 use std::time::{Duration, Instant};
 
 pub(crate) use frame::{CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR};
 
 const MAX_RESPONSE_HEAD_BYTES: usize = 8 * 1024;
 const READ_CHUNK_BYTES: usize = 4 * 1024;
-
-const FIRST_PAUSE: Duration = Duration::from_millis(1);
-const LONGEST_PAUSE: Duration = Duration::from_millis(16);
 
 /// How long an answer to a ping or a close may take to leave this computer.
 const CONTROL_REPLY_TIME: Duration = Duration::from_millis(500);
@@ -46,7 +42,7 @@ impl WebSocket {
         let stream = TcpStream::connect_timeout(&address, left.max(FIRST_PAUSE)).map_err(failed)?;
         // Knob steps are tiny messages that should leave at once.
         stream.set_nodelay(true).map_err(failed)?;
-        // Socket read timeouts are imprecise on Windows, so waiting is done in `Waiter`.
+        // Socket read timeouts are imprecise on Windows, so waiting is done in `timed`.
         stream.set_nonblocking(true).map_err(failed)?;
         let mut socket = Self {
             stream,
@@ -162,77 +158,16 @@ impl WebSocket {
         self.write(&frame, deadline)
     }
 
-    /// `None` when nothing arrived in time, `Some(0)` at the end of the stream.
     fn read(
         &mut self,
         chunk: &mut [u8],
         deadline: Instant,
     ) -> Result<Option<usize>, ConnectionError> {
-        let mut waiter = Waiter::new(deadline);
-        loop {
-            match self.stream.read(chunk) {
-                Ok(count) => return Ok(Some(count)),
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    if !waiter.pause() {
-                        return Ok(None);
-                    }
-                }
-                Err(error) => return Err(failed(error)),
-            }
-        }
+        timed::read(&mut self.stream, chunk, deadline)
     }
 
-    fn write(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), ConnectionError> {
-        let mut waiter = Waiter::new(deadline);
-        while !bytes.is_empty() {
-            match self.stream.write(bytes) {
-                Ok(0) => return Err(ConnectionError::Network(ErrorKind::WriteZero)),
-                Ok(count) => bytes = &bytes[count..],
-                Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    if !waiter.pause() {
-                        return Err(ConnectionError::TimedOut);
-                    }
-                }
-                Err(error) => return Err(failed(error)),
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Keeps the kind only, because the full text of a system error can hold an address.
-fn failed(error: std::io::Error) -> ConnectionError {
-    match error.kind() {
-        ErrorKind::TimedOut | ErrorKind::WouldBlock => ConnectionError::TimedOut,
-        kind => ConnectionError::Network(kind),
-    }
-}
-
-/// Sleeps in growing steps: short enough for a quick answer, long enough to stay idle.
-struct Waiter {
-    deadline: Instant,
-    pause: Duration,
-}
-
-impl Waiter {
-    fn new(deadline: Instant) -> Self {
-        Self {
-            deadline,
-            pause: FIRST_PAUSE,
-        }
-    }
-
-    /// Returns `false` once the deadline has passed.
-    fn pause(&mut self) -> bool {
-        let left = self.deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return false;
-        }
-        thread::sleep(self.pause.min(left));
-        self.pause = (self.pause * 2).min(LONGEST_PAUSE);
-        true
+    fn write(&mut self, bytes: &[u8], deadline: Instant) -> Result<(), ConnectionError> {
+        timed::write(&mut self.stream, bytes, deadline)
     }
 }
 

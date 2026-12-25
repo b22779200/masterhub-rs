@@ -45,6 +45,10 @@ impl DiscordRpcClient {
         self.session.closed(Some(reason));
     }
 
+    pub(crate) fn open_request(&self) -> Option<u64> {
+        self.session.open_request()
+    }
+
     fn handle(&mut self, message: Incoming) -> Result<(), IntegrationError> {
         match (self.session.phase(), message) {
             (Phase::AwaitingGreeting, Incoming::Ready { version }) => {
