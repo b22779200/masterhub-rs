@@ -78,10 +78,11 @@ fn is_inside_web_url(lower: &str, separator: usize) -> bool {
     if before.ends_with(':') || lower[separator..].starts_with('\\') {
         return false;
     }
-    let token_start = before
-        .rfind(|c: char| c.is_whitespace() || "\"'<>|".contains(c))
-        .map_or(0, |pos| pos + 1);
-    let token = &before[token_start..];
+    // Splitting is safe with separators of several bytes, such as the full-width space.
+    let token = before
+        .rsplit(|c: char| c.is_whitespace() || "\"'<>|".contains(c))
+        .next()
+        .unwrap_or(before);
     token.contains("http://") || token.contains("https://")
 }
 
@@ -109,6 +110,10 @@ mod tests {
         ] {
             assert_eq!(scrub_user_paths(raw), expected);
         }
+        assert_eq!(
+            scrub_user_paths("工具\u{3000}/home/example/x"),
+            "工具\u{3000}/home/<user>/x"
+        );
         assert_eq!(scrub_user_paths("/home/example/x"), "/home/<user>/x");
         assert_eq!(scrub_user_paths("/Users/example/x"), "/Users/<user>/x");
         assert_eq!(
