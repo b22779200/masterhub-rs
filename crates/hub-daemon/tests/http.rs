@@ -217,7 +217,8 @@ fn export_calls_existing_sanitizer_and_does_not_mutate_config() {
         action: hub_actions::ActionKind::LaunchApp {
             program: "example-app".into(),
             args: vec![],
-        },
+        }
+        .into(),
         awaiting_import_consent: false,
     });
     assert_eq!(f.request("PUT", "/api/config", json!(cfg)).0, 200);
@@ -303,4 +304,133 @@ fn native_mode_supports_health_and_discovery_but_never_simulates() {
         .0,
         409
     );
+}
+
+#[test]
+fn multi_action_api_reports_each_step_and_switches_inside_sequence() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,"label":"Sequence","action":{"name":"Sequence","steps":[{"action":{"type":"hotkey","keys":["Ctrl","M"]}},{"delay_ms":1},{"action":{"type":"switch_profile","profile_id":"stream"}},{"action":{"type":"media","command":"PlayPause"}}]}}]);
+    cfg["profiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"stream","name":"Stream","match_process":"obs64.exe","bindings":[]}));
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    let (status, result) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":0}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(result["active_profile_id"], "stream");
+    assert_eq!(result["outcomes"][0]["executed"], true);
+    assert_eq!(result["steps"].as_array().unwrap().len(), 4);
+    for (index, step) in result["steps"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(step["index"], index);
+        assert_eq!(step["executed"], true);
+    }
+    assert_eq!(result["released_key_count"], 2);
+    assert_eq!(f.config()["active_profile_id"], "stream");
+}
+
+#[test]
+fn foreground_api_returns_to_manual_fallback_and_rejects_bad_requests() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    cfg["profiles"].as_array_mut().unwrap().extend([
+        json!({"id":"stream","name":"Stream","match_process":"obs64.exe","bindings":[]}),
+        json!({"id":"manual","name":"Manual","bindings":[]}),
+    ]);
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    let (status, active) = f.request(
+        "POST",
+        "/api/simulate/foreground",
+        json!({"process_name":"OBS64.EXE"}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(active["active_profile_id"], "stream");
+    let (_, result) = f.request(
+        "POST",
+        "/api/simulate/foreground",
+        json!({"process_name":"other.exe"}),
+    );
+    assert_eq!(result["active_profile_id"], "default");
+    f.request(
+        "POST",
+        "/api/simulate/foreground",
+        json!({"process_name":"obs64.exe"}),
+    );
+    let mut cfg = f.config();
+    cfg["active_profile_id"] = json!("manual");
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/simulate/foreground",
+            json!({"process_name":null})
+        )
+        .1["active_profile_id"],
+        "manual"
+    );
+    // A literal JSON null is accepted too (Fixture::request normally omits null).
+    let raw = f.raw(format!("POST /api/simulate/foreground HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 4\r\n\r\nnull", f.server.local_addr().unwrap()));
+    assert!(raw.starts_with("HTTP/1.1 200"));
+    for bad in [
+        json!({}),
+        json!({"process_name":42}),
+        json!([]),
+        json!("obs64.exe"),
+    ] {
+        assert_eq!(f.request("POST", "/api/simulate/foreground", bad).0, 400);
+    }
+    let mut native = Fixture::new(true);
+    assert_eq!(
+        native
+            .request(
+                "POST",
+                "/api/simulate/foreground",
+                json!({"process_name":null})
+            )
+            .0,
+        409
+    );
+}
+
+#[test]
+fn sequence_import_consent_preview_and_invalid_limits_are_enforced() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,"label":"Imported","awaiting_import_consent":false,"action":{"name":"Imported","awaiting_import_consent":false,"steps":[{"action":{"type":"media","command":"PlayPause"}},{"action":{"type":"launch_app","program":"example-app"}}]}}]);
+    let (status, imported) = f.request("POST", "/api/config/import", cfg);
+    assert_eq!(status, 200);
+    assert_eq!(
+        imported["profiles"][0]["bindings"][0]["awaiting_import_consent"],
+        true
+    );
+    let event = json!({"model":"M4315","control_index":0});
+    assert_eq!(
+        f.request("POST", "/api/simulate/event", event.clone()).0,
+        422
+    );
+    f.request("POST", "/api/mode", json!({"mode":"editing_preview"}));
+    assert_eq!(
+        f.request("POST", "/api/simulate/event", event.clone()).1["steps"],
+        json!([])
+    );
+    let mut allowed = f.config();
+    allowed["profiles"][0]["bindings"][0]["awaiting_import_consent"] = json!(false);
+    allowed["profiles"][0]["bindings"][0]["action"]["awaiting_import_consent"] = json!(false);
+    let (_, saved) = f.request("PUT", "/api/config", allowed);
+    f.request("POST", "/api/mode", json!({"mode":"active"}));
+    assert_eq!(
+        f.request("POST", "/api/simulate/event", event).1["steps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let mut bad = saved.clone();
+    bad["profiles"][0]["bindings"][0]["action"]["steps"] = json!([{"delay_ms":60001}]);
+    assert_eq!(f.request("PUT", "/api/config", bad).0, 400);
+    assert_eq!(f.config(), saved);
 }

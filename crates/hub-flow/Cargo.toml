@@ -9,6 +9,7 @@ repository.workspace = true
 hub-actions = { path = "../hub-actions" }
 hub-hal = { path = "../hub-hal" }
 hub-modules = { path = "../hub-modules" }
+hub-macros = { path = "../hub-macros" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

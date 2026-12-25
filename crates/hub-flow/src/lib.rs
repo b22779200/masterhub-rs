@@ -2,9 +2,12 @@
 //!
 //! Strictly decoupled from USB HID details: routes semantic `ControlEvent`s to `ActionKind`s.
 
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, ActionSafetyClass};
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
+use hub_macros::{RunStatus, SequenceRunner, SequenceStep};
+mod playback;
 use hub_hal::ModuleModel;
 use hub_modules::{ControlEvent, ControlId};
+pub use playback::{BindingAction, PlaybackControl, StepReport};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -26,7 +29,7 @@ pub struct Binding {
     pub model: ModuleModel,
     pub control_index: u8,
     pub label: String,
-    pub action: ActionKind,
+    pub action: BindingAction,
     /// True only for imported untrusted community actions that need one-time user consent.
     #[serde(default)]
     pub awaiting_import_consent: bool,
@@ -66,33 +69,50 @@ impl AppConfig {
 
     /// Exports a privacy-scrubbed copy with personal paths stripped.
     pub fn export_sanitized(&self) -> Self {
-        let profiles = self
-            .profiles
-            .iter()
-            .map(|p| Profile {
-                id: p.id.clone(),
-                name: p.name.clone(),
-                match_process: p.match_process.clone(),
-                bindings: p
-                    .bindings
-                    .iter()
-                    .map(|b| Binding {
-                        model: b.model.clone(),
-                        control_index: b.control_index,
-                        label: b.label.clone(),
-                        action: b.action.sanitized_for_export(),
-                        awaiting_import_consent: b.action.safety_class()
-                            == ActionSafetyClass::RequiresImportConsent,
-                    })
-                    .collect(),
-            })
-            .collect();
+        let mut copy = self.clone();
+        copy.mark_imported();
+        // Traverse the complete JSON tree, including object keys and future fields.
+        let mut value = serde_json::to_value(copy).expect("config serializes");
+        fn scrub(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::String(s) => *s = hub_macros::scrub_user_paths(s),
+                serde_json::Value::Array(items) => items.iter_mut().for_each(scrub),
+                serde_json::Value::Object(map) => {
+                    for (key, mut item) in std::mem::take(map) {
+                        scrub(&mut item);
+                        map.insert(hub_macros::scrub_user_paths(&key), item);
+                    }
+                }
+                _ => (),
+            }
+        }
+        scrub(&mut value);
+        serde_json::from_value(value).expect("scrubbing preserves config structure")
+    }
 
-        Self {
-            schema_version: self.schema_version,
-            revision: self.revision,
-            active_profile_id: self.active_profile_id.clone(),
-            profiles,
+    /// Use at a community-file boundary, never for the user's own trusted store.
+    pub fn import_json(raw: &str) -> Result<Self, FlowError> {
+        let mut config: Self = serde_json::from_str(raw)?;
+        config.mark_imported();
+        Ok(config)
+    }
+
+    pub fn mark_imported(&mut self) {
+        for profile in &mut self.profiles {
+            for binding in &mut profile.bindings {
+                binding.awaiting_import_consent |=
+                    binding.action.requires_consent() || binding.action.awaiting_import_consent();
+                if let BindingAction::Sequence(sequence) = &mut binding.action {
+                    if sequence.safety_class()
+                        == hub_actions::ActionSafetyClass::RequiresImportConsent
+                    {
+                        *sequence = hub_macros::ActionSequence::import_json(
+                            &sequence.to_json().expect("sequence serializes"),
+                        )
+                        .expect("existing sequence is valid");
+                    }
+                }
+            }
         }
     }
 }
@@ -174,16 +194,23 @@ pub enum DispatchMode {
 /// Decoupled event-to-action dispatcher with automatic anti-stuck-key protection.
 pub struct FlowDispatcher<B: ActionBackend> {
     config: AppConfig,
-    mode: DispatchMode,
+    control: PlaybackControl,
+    fallback: String,
+    automatic: bool,
+    last_steps: Vec<StepReport>,
     backend: B,
     held_hotkeys: HashMap<ControlId, Vec<String>>,
 }
 
 impl<B: ActionBackend> FlowDispatcher<B> {
     pub fn new(config: AppConfig, backend: B) -> Self {
+        let fallback = config.active_profile_id.clone();
         Self {
             config,
-            mode: DispatchMode::Active,
+            control: PlaybackControl::default(),
+            fallback,
+            automatic: false,
+            last_steps: Vec::new(),
             backend,
             held_hotkeys: HashMap::new(),
         }
@@ -193,7 +220,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         if mode != DispatchMode::Active {
             self.release_all_held();
         }
-        self.mode = mode;
+        self.control.set_mode(mode);
     }
 
     pub fn backend(&self) -> &B {
@@ -204,65 +231,197 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         &self.config.active_profile_id
     }
 
+    /// Apply edits without turning an automatically selected page into the manual fallback.
+    /// A UI can explicitly mark a manual selection, even when it selects the same page.
+    pub fn replace_config(&mut self, config: AppConfig, manual_selection: bool) {
+        self.release_all_held();
+        if manual_selection
+            || config.active_profile_id != self.config.active_profile_id
+            || !config.profiles.iter().any(|p| p.id == self.fallback)
+        {
+            self.fallback.clone_from(&config.active_profile_id);
+            self.automatic = false;
+        }
+        self.config = config;
+    }
+
+    /// A handle for input/UI watchers; usable while a sequence blocks this thread.
+    pub fn playback_control(&self) -> PlaybackControl {
+        self.control.clone()
+    }
+
+    pub fn last_steps(&self) -> &[StepReport] {
+        &self.last_steps
+    }
+
+    pub fn switch_profile(&mut self, id: &str) -> bool {
+        if !self.config.profiles.iter().any(|p| p.id == id) {
+            return false;
+        }
+        self.release_all_held();
+        self.config.active_profile_id = id.into();
+        self.fallback = id.into();
+        self.automatic = false;
+        true
+    }
+
+    pub fn on_foreground_process_changed(&mut self, process_name: Option<&str>) -> Option<String> {
+        let filename = |name: &str| {
+            name.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(name)
+                .to_ascii_lowercase()
+        };
+        let matched = process_name
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|name| {
+                self.config
+                    .profiles
+                    .iter()
+                    .find(|p| {
+                        p.match_process.as_deref().is_some_and(|rule| {
+                            !rule.trim().is_empty() && filename(rule) == filename(name)
+                        })
+                    })
+                    .map(|p| p.id.clone())
+            });
+        let target = if let Some(id) = matched {
+            // A match to the current manual page must not change its ownership.
+            if id == self.config.active_profile_id {
+                return None;
+            }
+            self.automatic = true;
+            id
+        } else if self.automatic {
+            self.automatic = false;
+            self.fallback.clone()
+        } else {
+            return None;
+        };
+        if target == self.config.active_profile_id {
+            return None;
+        }
+        self.release_all_held();
+        self.config.active_profile_id.clone_from(&target);
+        Some(target)
+    }
+
     pub fn handle_event(
         &mut self,
         event: &ControlEvent,
     ) -> Result<Option<ActionOutcome>, FlowError> {
-        match event {
+        self.last_steps.clear();
+        let (control, hold) = match event {
             ControlEvent::DeviceDisconnected { device_id } => {
+                self.control.on_device_disconnected(device_id);
                 self.release_held_for_device(device_id);
-                Ok(None)
+                return Ok(None);
             }
             ControlEvent::KeyRelease(cid) | ControlEvent::EncoderRelease(cid) => {
                 if let Some(keys) = self.held_hotkeys.remove(cid) {
                     self.backend.release_held_keys(&keys);
                 }
-                Ok(None)
+                return Ok(None);
             }
-            ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => {
-                if self.mode == DispatchMode::EditingPreview {
-                    return Ok(None);
-                }
-                let Some(binding) = self.find_binding(&cid.model, cid.index).cloned() else {
-                    return Ok(None);
-                };
-                if binding.awaiting_import_consent {
-                    return Err(FlowError::Action(ActionError::ConsentRequired(
-                        binding.label,
-                    )));
-                }
-                if let ActionKind::SwitchProfile { profile_id } = &binding.action {
-                    if self.config.profiles.iter().any(|p| p.id == *profile_id) {
-                        self.config.active_profile_id = profile_id.clone();
-                        return Ok(Some(ActionOutcome {
-                            executed: true,
-                            summary: format!("switched profile to {profile_id}"),
-                        }));
-                    }
-                }
-                if let ActionKind::Hotkey { keys } = &binding.action {
-                    self.held_hotkeys.insert(cid.clone(), keys.clone());
-                }
-                let outcome = self.backend.execute(&binding.action)?;
-                Ok(Some(outcome))
-            }
+            ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => (cid, true),
             ControlEvent::EncoderRotate { control, .. }
             | ControlEvent::RollerMove { control, .. }
-            | ControlEvent::FaderMove { control, .. } => {
-                if self.mode == DispatchMode::EditingPreview {
-                    return Ok(None);
+            | ControlEvent::FaderMove { control, .. } => (control, false),
+        };
+        let Some(cancel) = self.control.begin(&control.device_id) else {
+            return Ok(None);
+        };
+        let result = self.execute_binding(control, hold, &cancel);
+        self.control.finish();
+        result
+    }
+
+    fn execute_binding(
+        &mut self,
+        control: &ControlId,
+        hold: bool,
+        cancel: &hub_macros::CancelToken,
+    ) -> Result<Option<ActionOutcome>, FlowError> {
+        let Some(binding) = self.find_binding(&control.model, control.index).cloned() else {
+            return Ok(None);
+        };
+        if binding.awaiting_import_consent || binding.action.awaiting_import_consent() {
+            return Err(ActionError::ConsentRequired(binding.label).into());
+        }
+        match binding.action {
+            BindingAction::Single(action) => {
+                if matches!(action, ActionKind::SwitchProfile { .. }) {
+                    self.release_all_held();
                 }
-                let Some(binding) = self.find_binding(&control.model, control.index).cloned()
-                else {
-                    return Ok(None);
+                let mut backend = playback::ProfileBackend {
+                    backend: &mut self.backend,
+                    config: &mut self.config,
+                    fallback: &mut self.fallback,
+                    automatic: &mut self.automatic,
+                    reports: &mut self.last_steps,
+                    steps: &[],
+                    cursor: 0,
                 };
-                if binding.awaiting_import_consent {
-                    return Err(FlowError::Action(ActionError::ConsentRequired(
-                        binding.label,
-                    )));
+                let outcome = backend.execute(&action);
+                if let ActionKind::Hotkey { keys } = action {
+                    if hold && outcome.is_ok() {
+                        self.held_hotkeys.insert(control.clone(), keys);
+                    } else {
+                        self.backend.release_held_keys(&keys);
+                    }
                 }
-                let outcome = self.backend.execute(&binding.action)?;
-                Ok(Some(outcome))
+                Ok(Some(outcome?))
+            }
+            BindingAction::Sequence(sequence) => {
+                self.release_all_held();
+                let mut backend = playback::ProfileBackend {
+                    backend: &mut self.backend,
+                    config: &mut self.config,
+                    fallback: &mut self.fallback,
+                    automatic: &mut self.automatic,
+                    reports: &mut self.last_steps,
+                    steps: sequence.steps(),
+                    cursor: 0,
+                };
+                let summary = SequenceRunner::new()
+                    .run(&sequence, &mut backend, cancel)
+                    .map_err(|e| ActionError::ExecutionFailed(e.to_string()))?;
+                for (index, step) in sequence
+                    .steps()
+                    .iter()
+                    .enumerate()
+                    .take(summary.completed_steps)
+                {
+                    if let SequenceStep::DelayMs(ms) = step {
+                        self.last_steps.push(StepReport {
+                            index,
+                            executed: true,
+                            summary: format!("已等待 {ms} 毫秒"),
+                        });
+                    }
+                }
+                for index in 0..summary.total_steps {
+                    if !self.last_steps.iter().any(|step| step.index == index) {
+                        self.last_steps.push(StepReport {
+                            index,
+                            executed: false,
+                            summary: "未執行（已中止）".into(),
+                        });
+                    }
+                }
+                self.last_steps.sort_by_key(|s| s.index);
+                let status = match summary.status {
+                    RunStatus::Completed => "全部完成",
+                    RunStatus::Cancelled(_) => "已停止",
+                    RunStatus::Failed { .. } => "動作未完成，已停止",
+                };
+                Ok(Some(ActionOutcome {
+                    executed: summary.status == RunStatus::Completed,
+                    summary: format!(
+                        "已完成 {} / {} 個步驟（{}）",
+                        summary.completed_steps, summary.total_steps, status
+                    ),
+                }))
             }
         }
     }
@@ -301,6 +460,9 @@ impl<B: ActionBackend> FlowDispatcher<B> {
 }
 
 #[cfg(test)]
+mod flow_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use hub_actions::RecordingBackend;
@@ -314,7 +476,8 @@ mod tests {
             label: "Mute Mic".to_string(),
             action: ActionKind::Hotkey {
                 keys: vec!["Ctrl".to_string(), "Shift".to_string(), "M".to_string()],
-            },
+            }
+            .into(),
             awaiting_import_consent: false,
         });
 

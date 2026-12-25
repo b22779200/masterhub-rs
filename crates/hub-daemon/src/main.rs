@@ -18,7 +18,8 @@ fn run_virtual_self_test() -> Result<(), Box<dyn std::error::Error>> {
         label: "Play / Pause".to_string(),
         action: ActionKind::Media {
             command: MediaCommand::PlayPause,
-        },
+        }
+        .into(),
         awaiting_import_consent: false,
     });
 

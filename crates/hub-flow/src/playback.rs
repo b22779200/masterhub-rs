@@ -1,0 +1,140 @@
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, ActionSafetyClass};
+use hub_macros::{ActionSequence, CancelReason, CancelToken, SequenceStep};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+
+/// Untagged to preserve the original single-action JSON exactly.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum BindingAction {
+    Single(ActionKind),
+    Sequence(ActionSequence),
+}
+
+impl From<ActionKind> for BindingAction {
+    fn from(action: ActionKind) -> Self {
+        Self::Single(action)
+    }
+}
+impl From<ActionSequence> for BindingAction {
+    fn from(sequence: ActionSequence) -> Self {
+        Self::Sequence(sequence)
+    }
+}
+impl BindingAction {
+    pub fn requires_consent(&self) -> bool {
+        (match self {
+            Self::Single(a) => a.safety_class(),
+            Self::Sequence(s) => s.safety_class(),
+        }) == ActionSafetyClass::RequiresImportConsent
+    }
+    pub fn awaiting_import_consent(&self) -> bool {
+        matches!(self, Self::Sequence(s) if s.awaiting_import_consent())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepReport {
+    pub index: usize,
+    pub executed: bool,
+    pub summary: String,
+}
+
+#[derive(Default)]
+struct ControlState {
+    preview: bool,
+    running: Option<(String, CancelToken)>,
+}
+
+/// Clone before handing the dispatcher to a playback thread. Input/UI threads can
+/// cancel a sleeping run without locking the dispatcher or its backend.
+#[derive(Clone, Default)]
+pub struct PlaybackControl(Arc<Mutex<ControlState>>);
+impl PlaybackControl {
+    pub fn set_mode(&self, mode: super::DispatchMode) {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.preview = mode == super::DispatchMode::EditingPreview;
+        if state.preview {
+            if let Some((_, cancel)) = &state.running {
+                cancel.cancel(CancelReason::UserRequested);
+            }
+        }
+    }
+    pub fn on_device_disconnected(&self, device_id: &str) {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((device, cancel)) = &state.running {
+            if device == device_id {
+                cancel.cancel(CancelReason::DeviceDisconnected);
+            }
+        }
+    }
+    pub(crate) fn begin(&self, device: &str) -> Option<CancelToken> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.preview {
+            return None;
+        }
+        let cancel = CancelToken::new();
+        state.running = Some((device.into(), cancel.clone()));
+        Some(cancel)
+    }
+    pub(crate) fn finish(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .running = None;
+    }
+}
+
+pub(crate) struct ProfileBackend<'a, B> {
+    pub backend: &'a mut B,
+    pub config: &'a mut super::AppConfig,
+    pub fallback: &'a mut String,
+    pub automatic: &'a mut bool,
+    pub reports: &'a mut Vec<StepReport>,
+    pub steps: &'a [SequenceStep],
+    pub cursor: usize,
+}
+impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
+    fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
+        while matches!(self.steps.get(self.cursor), Some(SequenceStep::DelayMs(_))) {
+            self.cursor += 1;
+        }
+        let result = if let ActionKind::SwitchProfile { profile_id } = action {
+            if self.config.profiles.iter().any(|p| p.id == *profile_id) {
+                self.config.active_profile_id.clone_from(profile_id);
+                self.fallback.clone_from(profile_id);
+                *self.automatic = false;
+                Ok(ActionOutcome {
+                    executed: true,
+                    summary: format!("switched profile to {profile_id}"),
+                })
+            } else {
+                Err(ActionError::ExecutionFailed("找不到設定頁".into()))
+            }
+        } else {
+            self.backend.execute(action)
+        };
+        self.reports.push(StepReport {
+            index: self.cursor,
+            executed: result.as_ref().is_ok_and(|o| o.executed),
+            summary: result
+                .as_ref()
+                .map(|o| o.summary.clone())
+                .unwrap_or_else(|e| e.to_string()),
+        });
+        self.cursor += 1;
+        result
+    }
+    fn release_held_keys(&mut self, keys: &[String]) {
+        self.backend.release_held_keys(keys);
+    }
+}

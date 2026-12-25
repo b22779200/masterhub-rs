@@ -634,3 +634,14 @@ footer a {
 .screen .control {
   flex-direction:column
 }
+.profile-rules { margin: 0 0 24px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; }
+.profile-rules summary { cursor: pointer; font-weight: 600; min-height: 44px; }
+.profile-rules label, #details label { display: grid; gap: 8px; margin: 12px 0; }
+.profile-rules input, #details input, #details select { width: 100%; min-width: 0; min-height: 44px; padding: 8px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.profile-rules button, #details button { min-height: 44px; padding: 8px 12px; margin: 4px; font: inherit; cursor: pointer; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.profile-rules button:hover:enabled, #details button:hover:enabled { background: var(--paper); }
+.profile-rules button:active:enabled, #details button:active:enabled { background: var(--accent); }
+.rule-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+#details fieldset { min-width: 0; margin: 16px 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+#details legend { padding: 0 8px; }
+.result { white-space: pre-line; overflow-wrap: anywhere; }
