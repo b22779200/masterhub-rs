@@ -4,6 +4,7 @@ members = [
     "crates/hub-autostart",
     "crates/hub-display",
     "crates/hub-hal",
+    "crates/hub-probe",
     "crates/hub-integrations",
     "crates/hub-modules",
     "crates/hub-actions",
