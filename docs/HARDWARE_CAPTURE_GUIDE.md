@@ -61,6 +61,8 @@ light M003K 0 static ff0000 60   效果 off、static、breathing、rainbow；顏
 quit
 ```
 
+模組接上、拔下或換位置時，會輸出一行 `devices`：`models` 是接上的型號，`placements` 是 SDK 由 USB 連接埠推算的欄、列、大小與旋轉角度，推算不出來時為 `null`。取得它不需要送任何指令。
+
 結束時，改過的燈光會回到 `rainbow`、亮度 100（模組開機時的預設）。最後一行的 `ended` 會列出已切回內建模式的模組。加上 `--virtual` 可用模擬模組練習；`--virtual --confirm` 可練習輸入代碼。
 
 ## 回報 GitHub Issue 與校對 quirks.toml

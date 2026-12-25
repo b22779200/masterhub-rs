@@ -236,15 +236,11 @@ impl Session {
         let first = self.looked.replace(Instant::now()).is_none();
         let mut devices = self.hub.discover().map_err(|_| "HID scan failed")?;
         devices.retain(|d| self.hub.is_ready(&d.logical_id));
-        let ids = |list: &[DeviceDescriptor]| -> Vec<String> {
-            list.iter().map(|d| d.logical_id.clone()).collect()
-        };
-        if !first && ids(&devices) == ids(&self.devices) {
+        if !first && devices == self.devices {
             return Ok(());
         }
         self.devices = devices;
-        let models: Vec<_> = self.devices.iter().map(|d| safe_model(&d.model)).collect();
-        emit(output, &json!({"type": "devices", "models": models}))
+        emit(output, &device_line(&self.devices))
     }
 
     /// Fails once per loss. The frames themselves come with the raw reports.
@@ -438,6 +434,17 @@ impl Session {
     }
 }
 
+/// Sent again when a module comes, goes or turns out to sit somewhere else.
+fn device_line(devices: &[DeviceDescriptor]) -> Value {
+    let models: Vec<_> = devices.iter().map(|d| safe_model(&d.model)).collect();
+    // Null while the SDK does not know the place.
+    let placements: serde_json::Map<_, _> = devices
+        .iter()
+        .map(|d| (safe_model(&d.model).to_owned(), json!(d.placement)))
+        .collect();
+    json!({"type": "devices", "models": models, "placements": placements})
+}
+
 /// What was typed is never repeated, only words from here.
 fn known_command(words: &[&str]) -> &'static str {
     ["record", "stop", "status", "picture", "backlight", "light"]
@@ -543,6 +550,27 @@ mod tests {
 
     fn try_line(session: &mut Session, line: &str) -> Result<Value, &'static str> {
         session.carry_out(&line.split_whitespace().collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn the_place_of_a_module_is_shown_when_it_is_known() {
+        let mut devices = crate::demo().unwrap().discover().unwrap();
+        devices.retain(|d| matches!(d.model, ModuleModel::M003K | ModuleModel::M032LE));
+        let knobs = devices.iter_mut().find(|d| d.model == ModuleModel::M003K);
+        knobs.unwrap().placement = Some(hub_hal::ModulePlacement {
+            column: 5,
+            row: -1,
+            columns: 2,
+            rows: 2,
+            rotation_degrees: 90,
+        });
+        let line = device_line(&devices);
+        let place = &line["placements"]["M003K"];
+        assert_eq!((&place["column"], &place["row"]), (&json!(5), &json!(-1)));
+        assert_eq!(place["rotation_degrees"], 90);
+        assert!(line["placements"]["M032LE"].is_null());
+        assert_eq!(line["models"].as_array().unwrap().len(), 2);
+        assert!(!line.to_string().contains("sim-"));
     }
 
     #[test]
