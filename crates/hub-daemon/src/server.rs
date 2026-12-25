@@ -960,7 +960,16 @@ impl Server {
         let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
         json!({"events": activity::describe(&self.activity), "volume": volume,
             "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
-            "resting": self.wall.is_resting()})
+            "resting": self.wall.is_resting(), "active_profile_id": self.active_now()})
+    }
+
+    /// The page that is in use, as far as it is known without waiting for a macro.
+    fn active_now(&self) -> String {
+        let dispatcher = self.dispatcher.try_lock();
+        dispatcher.map_or_else(
+            |_| self.config.active_profile_id.clone(),
+            |now| now.active_profile_id().to_owned(),
+        )
     }
 
     fn dial_face(&self) -> Option<hub_flow::DialFace> {
@@ -1311,12 +1320,13 @@ impl Server {
                 .config
                 .profiles
                 .iter()
+                .filter(|p| p.page_of.is_none())
                 .map(|p| TrayProfile {
                     id: p.id.clone(),
                     name: p.name.clone(),
                 })
                 .collect(),
-            active_profile_id: active,
+            active_profile_id: self.config.set_of(&active).to_owned(),
             ..TrayState::default()
         });
         let view = self.tray.view();
@@ -1583,6 +1593,9 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
             .any(|p| p.id == config.active_profile_id)
     {
         return Err((400, "invalid schema or active profile"));
+    }
+    if !config.pages_fit() {
+        return Err((400, "a set of keys has at most ten pages"));
     }
     let mut ids = std::collections::HashSet::new();
     for profile in &config.profiles {
@@ -2054,6 +2067,8 @@ mod tests {
             marquee_speed: None,
             key_faces: Vec::new(),
             resting: None,
+            page_of: None,
+            back_to_first: false,
         });
         server
             .dispatcher

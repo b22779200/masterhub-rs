@@ -13,7 +13,7 @@ use crate::preview::{decode_base64, encode_base64};
 use crate::server::ApiResult;
 use crate::timers::{lock_timers, SharedTimers};
 use crate::wall::{Film, Wall};
-use hub_actions::{ActionBackend, ActionKind, AudioOp, AudioTarget, MediaCommand};
+use hub_actions::{ActionBackend, ActionKind, AudioOp, AudioTarget, MediaCommand, PageStep};
 use hub_display::{
     decode_png, render, render_icon, AnimatedIcon, AnimationFrame, ByteOrder, ColorFormat,
     DisplayTarget, FitMode, LoopMode, RenderedFrame, SourceImage,
@@ -36,7 +36,7 @@ use std::{fs, io};
 
 /// The blocks of `app/model.js` in the order of the built-in pictures, with their short names.
 /// `tests/console.rs` compares both lists.
-pub const BLOCKS: [(&str, &str); 39] = [
+pub const BLOCKS: [(&str, &str); 42] = [
     ("play", "播放"),
     ("next", "下一首"),
     ("prev", "上一首"),
@@ -75,6 +75,9 @@ pub const BLOCKS: [(&str, &str); 39] = [
     ("dimmer", "暗一點"),
     ("type_text", "常用文字"),
     ("timer", "計時器"),
+    ("page-next", "下一頁"),
+    ("page-prev", "上一頁"),
+    ("page-first", "第一頁"),
     ("other", "其他動作"),
 ];
 /// Made by `scripts/draw-default-faces.mjs`: for every block one picture without its name and one with it.
@@ -128,6 +131,11 @@ pub fn block_of(action: &BindingAction) -> &'static str {
             }
             ActionKind::OpenUrl { .. } => "web",
             ActionKind::SwitchProfile { .. } => "page",
+            ActionKind::KeyPage { go } => match go {
+                PageStep::Next => "page-next",
+                PageStep::Previous => "page-prev",
+                PageStep::First => "page-first",
+            },
             ActionKind::LaunchApp { .. } => "launch_app",
             ActionKind::SetBrightness { .. } => "set_brightness",
             ActionKind::StepBrightness { step: 0.. } => "brighter",
@@ -548,8 +556,10 @@ impl Wanted {
 /// Everything that the active page of keys wants to be seen on the modules.
 #[derive(Default)]
 struct Wishes {
-    /// The active page of keys.
+    /// The first page of the set of keys that is in use.
     page: String,
+    /// Which page of it is in use, and how many there are.
+    number: (u8, u8),
     dial: Option<DialFace>,
     marquee_speed: MarqueeSpeed,
     /// For each of [`GESTURES`], what the dial shows as a number.
@@ -576,7 +586,8 @@ impl Wishes {
         };
         let moved = |gesture| page.and_then(|p| moved_face(p, gesture));
         Self {
-            page: dispatcher.active_profile_id().into(),
+            page: dispatcher.active_set().into(),
+            number: dispatcher.page_number(),
             dial: page.and_then(|p| p.dial),
             marquee_speed: page.and_then(|p| p.marquee_speed).unwrap_or_default(),
             levels: GESTURES.map(|gesture| page.and_then(|p| level_of(p, gesture))),
@@ -1256,7 +1267,13 @@ impl<T: HidTransport> Keeper<T> {
                     continue;
                 }
                 match faces.iter().find(|one| usize::from(one.slot) == slot) {
-                    Some(one) => *source = Source::KeyReading(self.gauges.read(one.face)),
+                    Some(one) => {
+                        let (number, count) = wishes.number;
+                        *source = Source::KeyReading(match one.face {
+                            DialFace::PageNumber => Reading::Page(number, count),
+                            face => self.gauges.read(face),
+                        });
+                    }
                     None if resting.is_some() => *source = Source::Blank,
                     None => (),
                 }

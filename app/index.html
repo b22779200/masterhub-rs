@@ -25,6 +25,7 @@
 <main id="stage">
   <div id="modes" role="group" aria-label="點裝置圖時要做什麼"></div>
   <p id="say"></p>
+  <nav id="leaves" aria-label="分頁" hidden></nav>
   <div id="deckbox"></div>
   <div id="spare"></div>
   <div id="notice" role="alert" hidden></div>
@@ -41,6 +42,7 @@
 <section data-view="page" aria-labelledby="page-title">
   <h2 id="page-title" tabindex="-1">這組按鍵</h2>
   <div class="card adv-only"><label class="field">這一組的名字<input id="page-name" maxlength="40" autocomplete="off"></label></div>
+  <div class="card"><h3>分頁</h3><p>15 顆鍵不夠用時，可以加到 10 頁。旋鈕、滾輪、推桿和燈光每一頁都一樣。</p><div id="leaf-tools"></div></div>
   <div class="card"><h3>跟著程式換</h3><p>打開指定的程式時，自動換成這一組；離開後回到你最後自己選的那一組。</p>
     <label class="field">程式的檔名<input id="match-process" placeholder="例如 obs64.exe" list="common-apps" autocomplete="off"></label><datalist id="common-apps"><option value="obs64.exe"><option value="chrome.exe"><option value="Discord.exe"></datalist>
     <p class="err" id="rule-error" role="alert"></p>

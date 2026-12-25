@@ -1,4 +1,4 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, editControl, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, editControl, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
@@ -66,10 +66,12 @@ const resting = () => !trying() && (ui.view === 'rest' || !!activity.resting);
 /** For `face` in deck.js: undefined for a key with its usual picture. */
 function shownOf(slot) {
   const p = page(), rests = resting() && p?.resting, one = (rests ? rests.faces : p?.key_faces)?.find(f => f.slot === slot);
-  return one ? values.get(one.face) || 'dark' : rests ? 'dark' : undefined;
+  return one ? values.get(valueName(one.face)) || 'dark' : rests ? 'dark' : undefined;
 }
+/** What to ask the engine for: the number of the page is known here. */
+const valueName = face => { if (face !== 'page_number') return face; const pages = pagesOf(config, pageId()); return `page_number:${pages.findIndex(p => p.id === pageId()) + 1}:${pages.length}`; };
 async function loadValues() {
-  const p = page(), wanted = [...new Set([...p?.key_faces || [], ...resting() && p?.resting?.faces || []].map(f => f.face))].sort(); if (!wanted.length) return;
+  const p = page(), wanted = [...new Set([...p?.key_faces || [], ...resting() && p?.resting?.faces || []].map(f => valueName(f.face)))].sort(); if (!wanted.length) return;
   const faces = await api(`key-faces/${wanted.join(',')}`);
   await Promise.all(Object.entries(faces).map(async ([face, png]) => {
     if (valueData.get(face) === png) return;
@@ -102,7 +104,7 @@ const snapshot = () => ({ profiles: structuredClone(config.profiles), active: co
 function change(edit, { typing = null, select = false, delay = 0, always = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
   const before = snapshot(), was = JSON.stringify([config.profiles, config.active_profile_id]);
-  edit(config);
+  edit(config); if (page()) sharePages(config, config.active_profile_id);
   if (JSON.stringify([config.profiles, config.active_profile_id]) === was) return true;
   if (!typing || typing !== typingKey) { undoStack.push(before); if (undoStack.length > 50) undoStack.shift(); }
   typingKey = typing; if (select) manualPage = true;
@@ -287,11 +289,14 @@ function refresh() {
 }
 function renderPages() {
   const list = $('profiles'), current = document.activeElement === list ? list.value : null;
-  list.replaceChildren(...config.profiles.map(p => make('option', { value: p.id, textContent: pageName(p) })), make('option', { value: '', textContent: '＋ 新增一組' }));
-  list.value = pageId(); list.disabled = !connected || trying() || recording; if (current !== null) list.focus();
+  list.replaceChildren(...setsOf(config).map(p => make('option', { value: p.id, textContent: pageName(p) })), make('option', { value: '', textContent: '＋ 新增一組' }));
+  list.value = setOf(config, pageId()); list.disabled = !connected || trying() || recording; if (current !== null) list.focus();
   const nav = ([view, name, text]) => `<button class="nav" data-do="view:${view}" ${ui.view === view && !trying() ? 'aria-current="true"' : ''}>${icon(name, 19)}${text}</button>`;
   const put = (id, html) => { if ($(id).drawn !== html) { const focus = document.activeElement?.closest(`#${id}`) && document.activeElement.dataset.do; $(id).innerHTML = html; $(id).drawn = html; if (focus) [...$(id).querySelectorAll('[data-do]')].find(e => e.dataset.do === focus)?.focus(); } };
-  put('side-pages', `<h3>按鍵組</h3>${config.profiles.map(p => `<button class="pg" data-do="page:${esc(p.id)}" ${p.id === pageId() ? 'aria-current="true"' : ''}>${miniDeck(p.bindings)}<span><b>${esc(pageName(p))}</b><small>${p.match_process ? `打開 ${esc(p.match_process)} 時` : '自己選'}</small></span></button>`).join('')}<button class="nav" data-do="page:">${icon('plus', 19)}新增一組</button>`);
+  put('side-pages', `<h3>按鍵組</h3>${setsOf(config).map(p => `<button class="pg" data-do="page:${esc(p.id)}" ${p.id === setOf(config, pageId()) ? 'aria-current="true"' : ''}>${miniDeck(p.bindings)}<span><b>${esc(pageName(p))}</b><small>${p.match_process ? `打開 ${esc(p.match_process)} 時` : '自己選'}</small></span></button>`).join('')}<button class="nav" data-do="page:">${icon('plus', 19)}新增一組</button>`);
+  const pages = pagesOf(config, pageId());
+  $('leaves').hidden = ui.view === 'arrange' && !trying();
+  put('leaves', `${pages.length > 1 ? pages.map((p, i) => `<button data-do="leaf:${esc(p.id)}" aria-label="第 ${i + 1} 頁" ${p.id === pageId() ? 'aria-current="page"' : ''}>${i + 1}</button>`).join('') : ''}${!trying() && pages.length < MAX_PAGES ? `<button class="more" data-do="leafadd">${icon('plus', 16)}加一頁</button>` : ''}`);
   const models = connectedModels();
   put('side-modules', [BASE, ...Object.keys(MODULES)].map(m => `<li><i class="dot ${devicesKnown && models.has(m) ? 'ok' : ''}"></i>${MODULES[m]?.name || '底座'}<span>${m}　${stateText(m)}</span></li>`).join(''));
   put('side-tools', TOOLS.map(nav).join(''));
@@ -456,7 +461,7 @@ function actionFields(get, set, box) {
     const input = field('網址', make('input', { value: action.url, placeholder: '例如 www.youtube.com', inputMode: 'url', autocomplete: 'off' }), 'url');
     input.onchange = () => { const text = input.value.trim(), url = text && !/^[a-z][a-z0-9+.-]*:/i.test(text) ? `https://${text}` : text; input.value = url; edit(next => { next.url = url; }); };
   } else if (action.type === 'switch_profile') {
-    const others = config.profiles.filter(p => p.id !== config.active_profile_id || p.id === action.profile_id);
+    const others = setsOf(config).filter(p => p.id !== setOf(config, config.active_profile_id) || p.id === action.profile_id);
     const select = field('要換到哪一組？', make('select'), 'page');
     if (!others.some(p => p.id === action.profile_id)) select.append(make('option', { value: action.profile_id, textContent: others.length ? '請選擇' : '目前只有這一組，請先新增' }));
     select.append(...others.map(p => make('option', { value: p.id, textContent: pageName(p) }))); select.value = action.profile_id;
@@ -803,7 +808,7 @@ async function saveCut() {
     const canvas = images.get('cut'), [name] = (await api('pictures', 'PUT', { images: [await pngOf(canvas)] })).images;
     if (cut === mine && images.get('cut') !== canvas) return; // changed meanwhile; the next round saves that
     images.set(name, canvas); mine.busy = false;
-    change(next => { const p = next.profiles.find(p => p.id === mine.page); if (p) editBinding(next, mine.id, b => { b[parseCid(mine.id).way ? 'moved_picture' : 'picture'] = name; }, p.bindings); }, { typing: mine.step, always: true });
+    change(next => { const p = next.profiles.find(p => p.id === mine.page); if (p) editBinding(next, mine.id, b => { b[parseCid(mine.id).way ? 'moved_picture' : 'picture'] = name; }, p.bindings); if (p) sharePages(next, p.id); }, { typing: mine.step, always: true });
   };
   mine.saving = work().catch(error => { mine.busy = false; mine.error = `圖片沒有存成功。${error.detail || error.message}`; }).finally(() => { mine.saving = null; if (mine.busy && cut === mine) saveCut(); showSent(); });
   return mine.saving;
@@ -875,7 +880,7 @@ const secondsText = seconds => `${Math.round(seconds * 10) / 10} 秒`;
 function renderWall(box) {
   const all = wall?.walls || [], full = all.length >= (wall?.limits.walls ?? 8), panel = wallPanel(), choice = (whole, text) => `<button data-do="wallfit:${whole ? 'whole' : 'fill'}" aria-pressed="${film?.whole === whole}">${text}</button>`, times = [[10, '10 秒'], [30, '30 秒'], [60, '1 分鐘'], [300, '5 分鐘'], [1800, '30 分鐘']];
   const pick = (id, text, now, never) => `<label class="field">${text}<select id="${id}">${[...times, ...(now && !times.some(([n]) => n === now) ? [[now, `${now} 秒`]] : []), ['', never]].map(([n, words]) => `<option value="${n}" ${n === (now ?? '') ? 'selected' : ''}>${words}</option>`).join('')}</select></label>`;
-  const follow = item => `<label class="field">什麼時候播？<select data-wallpage="${item.id}"><option value="">每一組按鍵都播</option>${config.profiles.map(p => `<option value="${esc(p.id)}" ${p.id === item.page ? 'selected' : ''}>只在「${esc(pageName(p))}」這組</option>`).join('')}${item.page && !config.profiles.some(p => p.id === item.page) ? `<option value="${esc(item.page)}" selected>那一組已經刪掉了，不會播</option>` : ''}</select></label>`;
+  const follow = item => `<label class="field">什麼時候播？<select data-wallpage="${item.id}"><option value="">每一組按鍵都播</option>${setsOf(config).map(p => `<option value="${esc(p.id)}" ${p.id === item.page ? 'selected' : ''}>只在「${esc(pageName(p))}」這組</option>`).join('')}${item.page && !config.profiles.some(p => p.id === item.page) ? `<option value="${esc(item.page)}" selected>那一組已經刪掉了，不會播</option>` : ''}</select></label>`;
   box.innerHTML = head('十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，最多放 8 面，會輪流播。按任一顆鍵，就回到平常的按鍵圖示。') +
     (panel ? '' : '<p class="tip">15 鍵螢幕還沒接上。可以先做好，接上後就會出現。</p>') +
     (making ? `<div class="block"><h3 id="making-text" role="status">${esc(making.text)}</h3><progress id="making" max="1" value="${making.part}" aria-label="進度"></progress><div class="row-buttons"><button data-do="wallstop">停止</button></div><p class="soft">做好之前請不要關掉這個畫面。</p></div>`
@@ -982,6 +987,7 @@ async function pollActivity() {
     activity = { ...act, saves: before };
     liveState = live;
     await loadValues().catch(() => {});
+    if (act.active_profile_id && act.active_profile_id !== config.active_profile_id && before === saves && !dirty && !sending) await look(true);
     showSent(); showHeard(); paintDeck();
     if (ui.view === 'wall') await loadWall();
   } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
@@ -1024,14 +1030,16 @@ async function runBinding(id) {
   if (way && model === 'M131E' && b) { const mine = flash = { id: cid(model, 0), way }; setTimeout(() => { if (flash === mine) { flash = null; paintDeck(); } }, 1500); }
   if (!b) return done(way ? `${wayName(model, way)}還沒設定` : '這顆還沒設定');
   if (awaiting(b)) return done('匯入的設定還沒允許，不會執行');
-  const act = action => { const result = simulate(action, pc, config, at); if (level && flash) { const number = Number(result.text.match(/(\d+)%$/)?.[1]); if (!Number.isNaN(number)) flash.reading = levelReading(level === 'volume' ? '音量' : '亮度', number); } if (result.page && trying()) ui.tryPage = result.page; done(result.text); return result; };
-  if (!b.action.steps) return act(b.action);
+  pc.page = pageId();
+  const act = action => { const result = simulate(action, pc, config, at); if (level && flash) { const number = Number(result.text.match(/(\d+)%$/)?.[1]); if (!Number.isNaN(number)) flash.reading = levelReading(level === 'volume' ? '音量' : '亮度', number); } if (result.page && trying()) pc.page = ui.tryPage = result.page; done(result.text); return result; }, home = () => { const p = page(); if (trying() && mine === run && model === 'M4315' && p?.page_of && p.back_to_first && !(b.action.steps?.map(s => s.action) || [b.action]).some(a => a && /^(switch_profile|key_page)$/.test(a.type))) { ui.tryPage = p.page_of; refresh(); } };
+  if (!b.action.steps) { act(b.action); return home(); }
   if (!b.action.steps.length) return done('還沒有步驟');
   for (const step of b.action.steps) {
     if (step.action) { if (act(step.action).stop) return; await new Promise(go => setTimeout(go, 350)); }
     else { done(waitText(step.delay_ms)); await new Promise(go => setTimeout(go, step.delay_ms)); }
     if (mine !== run) return;
   }
+  home();
 }
 function renderTry(box) {
   const meters = Object.entries(pc.volumes).map(([name, value]) => `<div class="meter">${icon(name === '螢幕亮度' ? 'sun' : name === '麥克風' ? (pc.muted[name] ? 'mic-off' : 'mic') : pc.muted[name] ? 'volume-x' : 'volume-2', 19)}<span>${esc(name)}</span><progress max="100" value="${value}" aria-label="${esc(name)}${name === '螢幕亮度' ? '' : '音量'}"></progress><em>${pc.muted[name] ? '靜音' : `${value}%`}</em></div>`).join('');
@@ -1194,6 +1202,23 @@ function newPage() {
   while (config.profiles.some(p => p.id === `page-${number}`)) number++;
   change(next => { next.profiles.push({ id: `page-${number}`, name: `新的一組 ${number}`, match_process: null, bindings: [] }); next.active_profile_id = `page-${number}`; }, { select: true });
 }
+/** Another page for the same set, with keys that lead there and back. */
+function addLeaf() {
+  const set = setOf(config, config.active_profile_id), pages = pagesOf(config, set), last = pages.at(-1), go = (control_index, step) => { const id = step === 'next' ? 'page-next' : 'page-prev'; return { model: 'M4315', control_index, label: ACTIONS[id].short, action: ACTIONS[id].make(), awaiting_import_consent: false }; };
+  let number = pages.length + 1; while (config.profiles.some(p => p.id === `${set}-${number}`)) number++;
+  const free = !bindingOf(last.bindings, 'M4315:14', config) && !last.key_faces?.some(f => f.slot === 14);
+  change(next => {
+    if (free) next.profiles.find(p => p.id === last.id).bindings.push(go(14, 'next'));
+    next.profiles.push({ id: `${set}-${number}`, name: `${pageName(pages[0])} ${pages.length + 1}`, match_process: null, bindings: [go(10, 'previous'), go(14, 'next')], page_of: set });
+    sharePages(next, next.active_profile_id); next.active_profile_id = `${set}-${number}`;
+  }, { select: true });
+  renderPanel(); toast(free ? '加好了，已放上換頁用的按鍵' : `加好了。第 ${pages.length} 頁的右下角已經有別的功能，請自己放一顆「下一頁」。`);
+}
+function dropLeaf() {
+  const gone = config.active_profile_id, pages = pagesOf(config, gone), at = pages.findIndex(p => p.id === gone); if (at < 1) return;
+  change(next => { next.profiles = next.profiles.filter(p => p.id !== gone); next.active_profile_id = pages[at - 1].id; }, { select: true });
+  renderPanel(); toast(`已刪除第 ${at + 1} 頁，按「復原」可以拿回來`);
+}
 function selectPage(id) {
   if (trying() || recording || !connected) return;
   closeCut(); ui.pending = null; ui.step = null; ui.picking = false;
@@ -1202,7 +1227,9 @@ function selectPage(id) {
   renderPanel();
 }
 function renderPageTool() {
-  const p = page(), only = config.profiles.length < 2;
+  const p = config.profiles.find(p => p.id === setOf(config, pageId())), only = setsOf(config).length < 2, pages = pagesOf(config, p.id), at = pages.findIndex(q => q.id === pageId());
+  $('leaf-tools').innerHTML = `<div class="row-buttons">${pages.length < MAX_PAGES ? `<button data-do="leafadd">${icon('plus', 16)}加一頁</button>` : ''}${at > 0 ? `<button class="danger" data-do="leafdrop">刪除第 ${at + 1} 頁</button>` : ''}</div>${pages.length > 1 ? `<label class="check"><input id="leaf-back" type="checkbox" ${page().back_to_first ? 'checked' : ''}>在別頁按完一顆鍵，就自動回第 1 頁</label><p class="soft">現在是第 ${at + 1} 頁，共 ${pages.length} 頁。用畫面上方的數字換頁，裝置會一起換；在裝置上換頁要用「上一頁」「下一頁」的按鍵。</p>` : ''}`;
+  if ($('leaf-back')) $('leaf-back').onchange = event => { change(next => { if (event.target.checked) pageOf(next).back_to_first = true; else delete pageOf(next).back_to_first; }); };
   $('page-title').textContent = pageName(p);
   if (document.activeElement !== $('page-name')) $('page-name').value = pageName(p);
   if (document.activeElement !== $('match-process')) $('match-process').value = p.match_process || '';
@@ -1214,15 +1241,15 @@ function renderPageTool() {
 function saveRule(value) {
   const name = value.trim();
   if (name && !/^[^\\/:*?"<>|]+\.exe$/i.test(name)) return void ($('rule-error').textContent = '請只填程式的檔名，結尾是 .exe，例如 obs64.exe。');
-  const taken = name && config.profiles.find(p => p.id !== config.active_profile_id && p.match_process?.toLowerCase() === name.toLowerCase());
+  const taken = name && config.profiles.find(p => p.id !== setOf(config, config.active_profile_id) && p.match_process?.toLowerCase() === name.toLowerCase());
   if (taken) return void ($('rule-error').textContent = `「${pageName(taken)}」已經用了這個程式。請先到那一組取消。`);
-  change(next => { next.profiles.find(p => p.id === next.active_profile_id).match_process = name || null; }); renderPanel();
+  change(next => { next.profiles.find(p => p.id === setOf(next, next.active_profile_id)).match_process = name || null; }); renderPanel();
 }
-$('page-name').onchange = () => { const name = $('page-name').value.trim(); if (name) change(next => { next.profiles.find(p => p.id === next.active_profile_id).name = name === '我的日常' ? 'Default' : name; }); renderPanel(); };
+$('page-name').onchange = () => { const name = $('page-name').value.trim(); if (name) change(next => { next.profiles.find(p => p.id === setOf(next, next.active_profile_id)).name = name === '我的日常' ? 'Default' : name; }); renderPanel(); };
 $('page-delete').onclick = () => {
-  if (config.profiles.length < 2) return;
-  const gone = config.active_profile_id, name = pageName(page()), used = config.profiles.some(p => p.id !== gone && p.bindings.some(b => (b.action.steps?.map(s => s.action) || [b.action]).some(a => a?.type === 'switch_profile' && a.profile_id === gone)));
-  change(next => { next.profiles = next.profiles.filter(p => p.id !== gone); next.active_profile_id = next.profiles[0].id; }, { select: true });
+  if (setsOf(config).length < 2) return;
+  const gone = setOf(config, config.active_profile_id), name = pageName(config.profiles.find(p => p.id === gone)), used = config.profiles.some(p => setOf(config, p.id) !== gone && p.bindings.some(b => (b.action.steps?.map(s => s.action) || [b.action]).some(a => a?.type === 'switch_profile' && a.profile_id === gone)));
+  change(next => { next.profiles = next.profiles.filter(p => p.id !== gone && p.page_of !== gone); next.active_profile_id = next.profiles[0].id; }, { select: true });
   renderPanel(); toast(`已刪除「${name}」。${used ? '有按鍵原本會換到這一組，現在不會有作用。' : '按「復原」可以拿回來。'}`);
 };
 $('match-process').onchange = () => saveRule($('match-process').value);
@@ -1295,9 +1322,10 @@ async function look(all) {
   try {
     const tray = all && !trying(); await Promise.all([refreshDevices(), tray && refreshTray()]);
     if (!tray) return refresh();
-    const latest = await api('config'), typing = document.activeElement?.closest('#panel') && document.activeElement.matches('input,select,textarea');
+    const known = saves, latest = await api('config'), typing = document.activeElement?.closest('#panel') && document.activeElement.matches('input,select,textarea');
     if (trying() || recording || drag) return;
-    if (!dirty && !sending && !typing && !ui.pending && (latest.revision !== confirmed.revision || latest.active_profile_id !== config.active_profile_id)) adopt(latest); else refresh();
+    // Something saved meanwhile is newer than this answer.
+    if (known === saves && !dirty && !sending && !typing && !ui.pending && (latest.revision !== confirmed.revision || latest.active_profile_id !== config.active_profile_id)) adopt(latest); else refresh();
   } catch { /* engineDown has said so */ } finally { looking = false; }
 }
 setInterval(() => look(++looks % 2 === 0), 5000);
@@ -1562,6 +1590,7 @@ const DO = {
     Object.assign(ui, { moment: false, way: face.gesture || ui.way, picking: false, pending: null, step: null }); renderPanel(); $('picture-file')?.click();
   },
   marquee: speed => { change(next => { const p = pageOf(next); if (speed === 'normal') delete p.marquee_speed; else p.marquee_speed = speed; }); renderPanel(); },
+  leaf: id => { if (trying()) { ui.tryPage = id; refresh(); } else if (id !== config.active_profile_id) { closeCut(); ui.pending = null; ui.step = null; ui.picking = false; config.active_profile_id = id; manualPage = true; typingKey = null; queueSave(); refresh(); renderPanel(); refreshValues(); } }, leafadd: addLeaf, leafdrop: dropLeaf,
   restfill: () => { change(next => { pageOf(next).resting.faces = restFaces(); }); renderPanel(); refreshValues(); },
   restall: () => { const { resting: rest } = page(); change(next => { for (const p of next.profiles) p.resting = structuredClone(rest); }); toast('每一組按鍵都改成這樣了'); },
   dialall: () => { const { dial, marquee_speed } = page(); change(next => { for (const p of next.profiles) { if (dial) p.dial = dial; else delete p.dial; if (marquee_speed) p.marquee_speed = marquee_speed; else delete p.marquee_speed; } }); toast('每一組都這樣顯示了，按「復原」可以拿回來'); },

@@ -60,6 +60,16 @@ pub enum TimerMode {
     Pomodoro,
 }
 
+/// Which page of the same set of keys comes next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageStep {
+    /// After the last one comes the first one, and the other way round.
+    Next,
+    Previous,
+    First,
+}
+
 fn default_flash_seconds() -> u8 {
     6
 }
@@ -87,6 +97,10 @@ pub enum ActionKind {
     },
     SwitchProfile {
         profile_id: String,
+    },
+    /// To another page of the set of keys that is in use.
+    KeyPage {
+        go: PageStep,
     },
     /// Of the screens of the computer, in percent.
     SetBrightness {
@@ -127,6 +141,7 @@ impl ActionKind {
             | Self::Audio { .. }
             | Self::OpenUrl { .. }
             | Self::SwitchProfile { .. }
+            | Self::KeyPage { .. }
             | Self::SetBrightness { .. }
             | Self::StepBrightness { .. }
             | Self::TypeText { .. }

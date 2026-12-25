@@ -43,6 +43,8 @@ fn page(id: &str, process: Option<&str>) -> Profile {
         marquee_speed: None,
         key_faces: Vec::new(),
         resting: None,
+        page_of: None,
+        back_to_first: false,
     }
 }
 
@@ -348,4 +350,94 @@ fn one_step_for_a_whole_knob_makes_the_screens_brighter_and_darker() {
     assert_eq!(Gesture::Increase.turned(step(-10)), step(10));
     assert_eq!(Gesture::Decrease.turned(step(-10)), step(-10));
     assert_eq!(Gesture::Press.turned(step(-10)), step(-10));
+}
+
+#[test]
+fn further_pages_of_a_set_come_and_go_with_it() {
+    use hub_actions::PageStep;
+    let key = |index, action: ActionKind| -> Binding {
+        serde_json::from_value(serde_json::json!({"model":"M4315","control_index":index,
+            "label":"","action":action}))
+        .unwrap()
+    };
+    let go = |go| ActionKind::KeyPage { go };
+    let mut config = AppConfig::default_starter();
+    let mut page = |id: &str, of: Option<&str>| {
+        let mut page = config.profiles[0].clone();
+        page.id = id.into();
+        page.page_of = of.map(Into::into);
+        page.bindings = vec![
+            key(0, go(PageStep::Next)),
+            key(1, go(PageStep::Previous)),
+            key(2, go(PageStep::First)),
+            key(3, ActionKind::StepBrightness { step: 5 }),
+        ];
+        config.profiles.push(page);
+    };
+    page("second", Some("default"));
+    page("obs", None);
+    page("third", Some("default"));
+    page("obs-2", Some("obs"));
+    config.profiles[0].bindings = config.profiles[1].bindings.clone();
+    config.profiles[3].match_process = Some("obs64.exe".into());
+    // The rule belongs to the first page of the other set.
+    config.profiles.swap(2, 3);
+    config.profiles[3].match_process = Some("obs64.exe".into());
+    config.profiles[2].match_process = None;
+    assert!(config.pages_fit());
+    assert_eq!(config.pages_of("third"), ["default", "second", "third"]);
+
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    let press = |flow: &mut FlowDispatcher<RecordingBackend>, index| {
+        let id = ControlId {
+            device_id: "keys".into(),
+            model: ModuleModel::M4315,
+            index,
+        };
+        let outcome = flow.handle_event(&ControlEvent::KeyPress(id));
+        let text = outcome.map(|o| o.unwrap().summary).unwrap_or_default();
+        (flow.active_profile_id().to_owned(), text)
+    };
+    let at = |id: &str, text: &str| (id.to_owned(), text.to_owned());
+    assert_eq!(press(&mut flow, 0), at("second", "第 2 頁，共 3 頁"));
+    assert_eq!(press(&mut flow, 0), at("third", "第 3 頁，共 3 頁"));
+    assert_eq!(flow.page_number(), (3, 3));
+    assert_eq!(press(&mut flow, 0), at("default", "第 1 頁，共 3 頁"));
+    assert_eq!(press(&mut flow, 1).0, "third");
+    assert_eq!(press(&mut flow, 2).0, "default");
+    // Without the wish to go back, the page stays after another key.
+    press(&mut flow, 0);
+    assert_eq!(press(&mut flow, 3).0, "second");
+
+    // A program brings its own set; its pages stay with it, and afterwards the old page is back.
+    let program = Some("obs64.exe");
+    assert_eq!(flow.on_foreground_process_changed(program).unwrap(), "obs");
+    assert_eq!(press(&mut flow, 0).0, "obs-2");
+    assert_eq!(flow.on_foreground_process_changed(program), None);
+    let back = flow.on_foreground_process_changed(Some("other.exe"));
+    assert_eq!(back.unwrap(), "second");
+
+    for page in &mut config.profiles {
+        page.back_to_first = true;
+    }
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    assert_eq!(press(&mut flow, 0).0, "second");
+    assert_eq!(press(&mut flow, 3).0, "default");
+    assert_eq!(flow.backend().executed.len(), 1);
+
+    // What cannot be: a page of a page, a page of nothing, more than ten.
+    let mut wrong = config.clone();
+    wrong.profiles[1].page_of = Some("third".into());
+    assert!(!wrong.pages_fit());
+    wrong.profiles[1].page_of = Some("nowhere".into());
+    assert!(!wrong.pages_fit());
+    let mut many = AppConfig::default_starter();
+    for number in 2..=11 {
+        let mut page = many.profiles[0].clone();
+        page.id = number.to_string();
+        page.page_of = Some("default".into());
+        assert!(many.pages_fit());
+        many.profiles.push(page);
+    }
+    assert!(!many.pages_fit());
 }

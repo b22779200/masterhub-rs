@@ -137,6 +137,12 @@ pub fn slid(action: &ActionKind, percent: u8) -> Option<ActionKind> {
         _ => None,
     }
 }
+fn changes_page(action: &ActionKind) -> bool {
+    matches!(
+        action,
+        ActionKind::SwitchProfile { .. } | ActionKind::KeyPage { .. }
+    )
+}
 /// Any other action happens once for a movement of a fader, not for every percent of it.
 const SAME_SLIDE: Duration = Duration::from_millis(700);
 
@@ -162,6 +168,13 @@ pub struct Profile {
     /// What the keys show while nobody uses them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resting: Option<Resting>,
+    /// The set of keys that this is a further page of. Everything but the keys with a screen is the
+    /// same on all pages of a set; whoever edits one of them keeps it so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_of: Option<String>,
+    /// Whether the first page comes back after a key of another one did something.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back_to_first: bool,
 }
 
 /// One key with a screen that shows a value of this computer.
@@ -226,6 +239,8 @@ pub enum DialFace {
     /// What arrives from the network, and what leaves.
     Download,
     Upload,
+    /// Which page of the set of keys is in use, for a key.
+    PageNumber,
 }
 impl DialFace {
     /// Two temperatures or a song have no room on a key.
@@ -322,6 +337,35 @@ pub struct AppConfig {
 }
 
 impl AppConfig {
+    /// How many pages a set of keys can have.
+    pub const PAGES: usize = 10;
+
+    fn profile(&self, id: &str) -> Option<&Profile> {
+        self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// The first page of the set that this page belongs to.
+    pub fn set_of<'a>(&'a self, id: &'a str) -> &'a str {
+        let first = self.profile(id).and_then(|p| p.page_of.as_deref());
+        first.unwrap_or(id)
+    }
+
+    /// All pages of the set that this page belongs to, in their order.
+    pub fn pages_of(&self, id: &str) -> Vec<&str> {
+        let set = self.set_of(id);
+        let more = (self.profiles.iter()).filter(|p| p.page_of.as_deref() == Some(set));
+        let first = self.profile(set).into_iter();
+        first.chain(more).map(|p| p.id.as_str()).collect()
+    }
+
+    /// Whether every further page belongs to a first one, and no set has too many.
+    pub fn pages_fit(&self) -> bool {
+        self.profiles.iter().all(|p| match &p.page_of {
+            None => self.pages_of(&p.id).len() <= Self::PAGES,
+            Some(first) => (self.profile(first)).is_some_and(|first| first.page_of.is_none()),
+        })
+    }
+
     pub fn default_starter() -> Self {
         Self {
             schema_version: 1,
@@ -337,6 +381,8 @@ impl AppConfig {
                 marquee_speed: None,
                 key_faces: Vec::new(),
                 resting: None,
+                page_of: None,
+                back_to_first: false,
             }],
         }
     }
@@ -369,6 +415,18 @@ impl AppConfig {
         let mut config: Self = serde_json::from_str(raw)?;
         config.mark_imported();
         Ok(config)
+    }
+
+    /// Where this step leads from a page, as its number.
+    fn page_after(&self, id: &str, go: hub_actions::PageStep) -> Option<(usize, usize, String)> {
+        let pages = self.pages_of(id);
+        let (at, count) = (pages.iter().position(|page| *page == id)?, pages.len());
+        let next = match go {
+            hub_actions::PageStep::Next => (at + 1) % count,
+            hub_actions::PageStep::Previous => (at + count - 1) % count,
+            hub_actions::PageStep::First => 0,
+        };
+        Some((next + 1, count, pages[next].to_owned()))
     }
 
     fn has_pictures(&self) -> bool {
@@ -530,6 +588,19 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         self.config.profiles.iter().find(|p| p.id == *id)
     }
 
+    /// The first page of the set of keys that is in use.
+    pub fn active_set(&self) -> &str {
+        self.config.set_of(&self.config.active_profile_id)
+    }
+
+    /// Which page of its set is in use, and how many it has.
+    pub fn page_number(&self) -> (u8, u8) {
+        let id = &self.config.active_profile_id;
+        let pages = self.config.pages_of(id);
+        let at = pages.iter().position(|page| page == id).unwrap_or(0);
+        (at as u8 + 1, pages.len().max(1) as u8)
+    }
+
     /// Apply edits without turning an automatically selected page into the manual fallback.
     /// A UI can explicitly mark a manual selection, even when it selects the same page.
     pub fn replace_config(&mut self, config: AppConfig, manual_selection: bool) {
@@ -586,8 +657,9 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                     .map(|p| p.id.clone())
             });
         let target = if let Some(id) = matched {
-            // A match to the current manual page must not change its ownership.
-            if id == self.config.active_profile_id {
+            // A match to the current manual page must not change its ownership. Its further pages
+            // belong to the same program.
+            if id == self.config.set_of(&self.config.active_profile_id) {
                 return None;
             }
             self.automatic = true;
@@ -695,12 +767,36 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                 }
             }
         }
+        let moves = match &binding.action {
+            BindingAction::Single(action) => changes_page(action),
+            BindingAction::Sequence(sequence) => sequence
+                .steps()
+                .iter()
+                .any(|step| matches!(step, SequenceStep::Action(action) if changes_page(action))),
+        };
         let outcome = self.execute_action(control, binding.action, hold, cancel)?;
+        if control.model == ModuleModel::M4315 && !moves {
+            self.back_to_first();
+        }
         if let (true, Some(outcome)) = (once, &outcome) {
             let done = (Instant::now(), outcome.clone());
             self.slides.insert(control.clone(), done);
         }
         Ok(outcome)
+    }
+
+    /// After a key of another page did what it is for.
+    fn back_to_first(&mut self) {
+        let page = self.active_profile();
+        let first = page.filter(|p| p.back_to_first);
+        if let Some(first) = first.and_then(|p| p.page_of.clone()) {
+            if self.config.profile(&first).is_some() {
+                self.config.active_profile_id.clone_from(&first);
+                if !self.automatic {
+                    self.fallback = first;
+                }
+            }
+        }
     }
 
     fn execute_action(
@@ -712,7 +808,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     ) -> Result<Option<ActionOutcome>, FlowError> {
         match action {
             BindingAction::Single(action) => {
-                if matches!(action, ActionKind::SwitchProfile { .. }) {
+                if changes_page(&action) {
                     self.release_all_held();
                 }
                 let mut backend = playback::ProfileBackend {

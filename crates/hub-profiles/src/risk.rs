@@ -109,6 +109,7 @@ fn assess_one(action: &ActionKind, step: Option<usize>) -> Option<RiskyAction> {
         | ActionKind::Media { .. }
         | ActionKind::Audio { .. }
         | ActionKind::SwitchProfile { .. }
+        | ActionKind::KeyPage { .. }
         | ActionKind::SetBrightness { .. }
         | ActionKind::StepBrightness { .. }
         | ActionKind::TypeText { .. }

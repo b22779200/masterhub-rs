@@ -120,6 +120,23 @@ impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
             } else {
                 Err(ActionError::ExecutionFailed("找不到設定頁".into()))
             }
+        } else if let ActionKind::KeyPage { go } = action {
+            match self.config.page_after(&self.config.active_profile_id, *go) {
+                Some((_, 1, _)) | None => {
+                    Err(ActionError::ExecutionFailed("這一組只有一頁".into()))
+                }
+                Some((number, count, id)) => {
+                    // A set that a program brought still leaves together with the program.
+                    if !*self.automatic {
+                        self.fallback.clone_from(&id);
+                    }
+                    self.config.active_profile_id = id;
+                    Ok(ActionOutcome {
+                        executed: true,
+                        summary: format!("第 {number} 頁，共 {count} 頁"),
+                    })
+                }
+            }
         } else {
             self.backend.execute(action)
         };

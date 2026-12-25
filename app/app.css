@@ -101,3 +101,4 @@ dialog{width:min(620px,92vw);max-height:86vh;border:0;border-radius:20px;padding
 .field textarea{width:100%;min-height:84px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--well);color:var(--text);font:inherit;resize:vertical}
 .field textarea::placeholder{color:var(--sub);opacity:.75}
 .rest-keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0 10px}
+#leaves{display:flex;justify-content:center;gap:6px;margin:4px 0 8px;flex-wrap:wrap}#leaves button{min-width:40px;min-height:36px;padding:4px 12px;border-radius:10px;display:inline-flex;align-items:center;gap:5px;justify-content:center}#leaves [aria-current]{background:#f4f1ec;color:#17161b;font-weight:700}

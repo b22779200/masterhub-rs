@@ -38,6 +38,7 @@ pub(crate) enum Word {
     DownloadMega,
     UploadKilo,
     UploadMega,
+    PageNumber = 23,
 }
 
 /// One picture of the dial, before it is drawn. Equal ones look the same.
@@ -49,6 +50,8 @@ pub(crate) enum Reading {
     Temperatures(Option<u8>, Option<u8>),
     /// `true` for what is sent.
     Traffic(bool, Option<Speed>),
+    /// Number and count.
+    Page(u8, u8),
 }
 
 /// As it is written, so that a change nobody can read is none: thousands of bytes a second, or
@@ -177,6 +180,8 @@ impl Gauges {
             DialFace::GpuLoad => Reading::Percent(Word::GpuLoad, now.gpu_load),
             DialFace::Download => Reading::Traffic(false, now.download.map(Speed::of)),
             DialFace::Upload => Reading::Traffic(true, now.upload.map(Speed::of)),
+            // The caller knows the page.
+            DialFace::PageNumber => Reading::Page(1, 1),
             _ => Reading::Percent(Word::Memory, now.memory),
         }
     }
@@ -222,16 +227,29 @@ impl Gauges {
         let mut faces = serde_json::Map::new();
         let pen = Pen::new().ok_or(failed)?;
         for name in names.split(',').take(15) {
+            // "page_number:2:3" is the second page of three.
+            let mut parts = name.split(':');
+            let (kind, number, count) = (parts.next(), parts.next(), parts.next());
+            let small = |text: Option<&str>| text.and_then(|n| n.parse::<u8>().ok());
+            if let (Some("page_number"), Some(number), Some(count)) =
+                (kind, small(number), small(count))
+            {
+                let page = Reading::Page(number.min(10), count.min(10));
+                faces.insert(name.into(), json!(self.key_png(&pen, &page).ok_or(failed)?));
+                continue;
+            }
             let face: DialFace = serde_json::from_value(json!(name)).map_err(|_| WRONG)?;
             if !face.fits_key() {
                 return Err(WRONG);
             }
-            let tile = pen.draw_key(&self.read(face)).ok_or(failed)?;
-            let frame = fit(&tile, KEY_SIDE).ok_or(failed)?;
-            let png = png(KEY_SIDE, KEY_SIDE, frame.bytes()).ok_or(failed)?;
-            faces.insert(name.into(), json!(encode_base64(&png)));
+            let picture = self.key_png(&pen, &self.read(face)).ok_or(failed)?;
+            faces.insert(name.into(), json!(picture));
         }
         Ok(Value::Object(faces))
+    }
+    fn key_png(&self, pen: &Pen, reading: &Reading) -> Option<String> {
+        let frame = fit(&pen.draw_key(reading)?, KEY_SIDE)?;
+        Some(encode_base64(&png(KEY_SIDE, KEY_SIDE, frame.bytes())?))
     }
 }
 impl Drop for Gauges {
@@ -340,6 +358,10 @@ impl Pen {
                 sketch.text(&text, LARGE, 120, 66, if up { AMBER } else { CYAN });
                 sketch.word(traffic_word(up, speed) as u32, 164, SOFT);
             }
+            Reading::Page(number, count) => {
+                sketch.text(&format!("{number}/{count}"), LARGE, 120, 66, INK);
+                sketch.word(Word::PageNumber as u32, 164, SOFT);
+            }
             Reading::Temperatures(cpu, gpu) => {
                 for (word, degrees, top) in [(Word::Cpu, cpu, 24), (Word::Gpu, gpu, 122)] {
                     let text = degrees.map_or("--".into(), |n| format!("{n}°"));
@@ -403,6 +425,10 @@ impl Pen {
                 let text = speed.map_or("--".into(), Speed::text);
                 let color = if up { AMBER } else { CYAN };
                 value(traffic_word(up, speed), text, None, color, color);
+            }
+            Reading::Page(number, count) => {
+                let text = format!("{number}/{count}");
+                value(Word::PageNumber, text, None, INK, INK);
             }
             Reading::Temperatures(..) => return None,
         }

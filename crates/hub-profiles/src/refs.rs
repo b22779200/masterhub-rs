@@ -35,11 +35,14 @@ pub(crate) fn map_actions<E: From<MacroError>>(
     Ok(())
 }
 
-/// Points `SwitchProfile` actions to the new ids. Ids that are not in the map stay.
+/// Points `SwitchProfile` actions and further pages to the new ids. Ids that are not in the map stay.
 pub(crate) fn follow_ids(
     profile: &mut Profile,
     new_ids: &HashMap<String, String>,
 ) -> Result<(), MacroError> {
+    if let Some(new) = profile.page_of.as_ref().and_then(|id| new_ids.get(id)) {
+        profile.page_of = Some(new.clone());
+    }
     for binding in &mut profile.bindings {
         map_actions(&mut binding.action, |action| {
             Ok::<_, MacroError>(match action {

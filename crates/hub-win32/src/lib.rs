@@ -95,6 +95,10 @@ impl ActionBackend for Win32ActionBackend {
                 executed: true,
                 summary: format!("profile switch handled by flow ({profile_id})"),
             }),
+            ActionKind::KeyPage { .. } => Ok(ActionOutcome {
+                executed: true,
+                summary: "page of keys handled by flow".into(),
+            }),
             ActionKind::SetBrightness { level } => Ok(ActionOutcome {
                 executed: true,
                 summary: brightness::change(brightness::Change::To(*level))?,

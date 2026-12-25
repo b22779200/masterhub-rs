@@ -89,7 +89,10 @@ const list = [
   ['brighter', '電腦螢幕亮一點', '亮一點', 'sun', 'amber', '電腦操作', () => ({ type: 'step_brightness', step: 10 })],
   ['dimmer', '電腦螢幕暗一點', '暗一點', 'sun', 'white', '電腦操作', () => ({ type: 'step_brightness', step: -10 })],
   ['type_text', '打出常用文字', '常用文字', 'keyboard', 'violet', '電腦操作', () => ({ type: 'type_text', text: '' }), true],
-  ['timer', '倒數計時或番茄鐘', '計時器', 'history', 'amber', '更多', () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true]
+  ['timer', '倒數計時或番茄鐘', '計時器', 'history', 'amber', '更多', () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
+  ['page-next', '下一頁', '下一頁', 'chevron-right', 'amber', '分頁', () => ({ type: 'key_page', go: 'next' })],
+  ['page-prev', '上一頁', '上一頁', 'chevron-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'previous' })],
+  ['page-first', '回第一頁', '第一頁', 'chevrons-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'first' })]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
 export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
@@ -107,6 +110,7 @@ export function blockOf(action) {
     return simple.find(({ make }) => { const a = make(); return JSON.stringify(a.type === 'audio' ? [a.target, a.op] : a.keys) === same; }) || ACTIONS[action.type === 'audio' ? 'volume' : 'keyboard'];
   }
   if (action.type === 'step_brightness') return action.step < 0 ? ACTIONS.dimmer : ACTIONS.brighter;
+  if (action.type === 'key_page') return ACTIONS[{ next: 'page-next', previous: 'page-prev', first: 'page-first' }[action.go]] || UNKNOWN;
   return { open_url: ACTIONS.web, switch_profile: ACTIONS.page }[action.type] || ACTIONS[action.type] || UNKNOWN;
 }
 /** The name as the key shows it, empty if the user does not want it there. */
@@ -166,9 +170,10 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-export const DIAL_FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度']];
+const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['page_number', '第幾頁']];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
-export const KEY_FACES = DIAL_FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
+export const DIAL_FACES = FACES.filter(([face]) => face !== 'page_number');
+export const KEY_FACES = FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
 /** Bytes a second as gauges.rs writes them: thousands, or tenths of a million. */
 export function speedReading(up, bytes) {
   const kilo = bytes === null || bytes < 999500, tenths = Math.floor((bytes + 50000) / 100000);
@@ -197,6 +202,19 @@ export const HAS_LIGHTS = ['M0064', 'M003K', 'M005S'];
 export const volumeWays = model => WAYS[model].filter(way => way !== 'long_press' && way !== 'double_press').map(way => way === 'press' ? { gesture: way, label: '靜音', action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? '音量' : '小聲', action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
 /** The same for how bright the screens of the computer are. Pressing keeps what it does. */
 export const brightnessWays = () => TURN.map(way => ({ gesture: way, label: way === 'increase' ? '亮度' : '暗一點', action: { type: 'step_brightness', step: way === 'increase' ? 10 : -10 } }));
+/** The first page of the set that a page belongs to, and all pages of it. The same as `set_of` and `pages_of` in hub-flow. */
+export const setOf = (config, id) => config.profiles.find(p => p.id === id)?.page_of || id;
+export const pagesOf = (config, id) => { const set = setOf(config, id); return [...config.profiles.filter(p => p.id === set), ...config.profiles.filter(p => p.page_of === set)]; };
+export const setsOf = config => config.profiles.filter(p => !p.page_of);
+export const MAX_PAGES = 10;
+/** Everything but the keys with a screen is the same on all pages of a set: the others follow this one. */
+export function sharePages(config, id) {
+  const from = config.profiles.find(p => p.id === id), rest = from?.bindings.filter(b => b.model !== 'M4315');
+  for (const p of pagesOf(config, id)) if (p !== from) {
+    p.bindings = [...p.bindings.filter(b => b.model === 'M4315'), ...structuredClone(rest)];
+    for (const name of ['lights', 'dial', 'marquee_speed', 'resting', 'back_to_first']) if (from[name] === undefined) delete p[name]; else p[name] = structuredClone(from[name]);
+  }
+}
 export const pageName = page => !page ? '不存在的一組' : page.name === 'Default' ? '我的日常' : page.name;
 const host = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 function targetName(target) {
@@ -305,6 +323,10 @@ export function simulate(action, pc, config, at) {
     case 'switch_profile': {
       const page = config.profiles.find(p => p.id === action.profile_id);
       return page ? { text: `整組按鍵換到「${pageName(page)}」`, page: page.id } : { text: '找不到要換過去的那一組', stop: true };
+    }
+    case 'key_page': {
+      const pages = pagesOf(config, pc.page), now = pages.findIndex(p => p.id === pc.page), next = action.go === 'first' ? 0 : (now + (action.go === 'next' ? 1 : pages.length - 1)) % pages.length;
+      return pages.length > 1 ? { text: `第 ${next + 1} 頁，共 ${pages.length} 頁`, page: pages[next].id } : { text: '這一組只有一頁' };
     }
     case 'external_plugin': {
       const { action: name, payload = {} } = action, app = SERVICES[action.plugin_id];
