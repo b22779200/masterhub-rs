@@ -51,7 +51,10 @@ impl Win32HidTransport {
         let upper = product.to_ascii_uppercase();
         if upper.contains("M0064") || upper.contains("BASE") {
             ModuleModel::M0064
-        } else if upper.contains("M4315") || upper.contains("15-KEY") || upper.contains("15KEY") {
+        } else if ["M4315", "15-KEY", "15KEY", "15XKEY"]
+            .iter()
+            .any(|name| upper.contains(name))
+        {
             ModuleModel::M4315
         } else if upper.contains("M003K") || upper.contains("3-KNOB") || upper.contains("ENCODER") {
             ModuleModel::M003K
@@ -610,6 +613,23 @@ mod tests {
             Win32HidTransport::classify_product_name("Future Module", 0x0ABC),
             ModuleModel::Unknown("PID_0ABC".to_string())
         );
+    }
+
+    /// Product names as connected modules reported them. The key panel has an IPS screen too.
+    #[test]
+    fn product_classifier_knows_the_names_that_real_modules_report() {
+        for (product, model) in [
+            ("Base, 4x6", ModuleModel::M0064),
+            ("15xKey w/ IPS, 4x3", ModuleModel::M4315),
+            ("2xRoller, 4x1", ModuleModel::M032LE),
+            ("1xDial w/ IPS, 2x2", ModuleModel::M131E),
+        ] {
+            assert_eq!(
+                Win32HidTransport::classify_product_name(product, 0),
+                model,
+                "{product}"
+            );
+        }
     }
 
     #[test]
