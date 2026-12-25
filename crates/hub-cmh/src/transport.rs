@@ -306,4 +306,8 @@ impl HidTransport for CmhTransport {
         self.ask(logical_id, Work::Command(command.clone()))
             .map(drop)
     }
+
+    fn release(&mut self) {
+        self.close();
+    }
 }

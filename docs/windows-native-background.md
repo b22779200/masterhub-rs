@@ -44,12 +44,30 @@ paths or transport error details are logged by the loop.
 
 The key panel and the dial send no input in their built-in mode. The engine
 switches them to software control, also after a replug, and back at a normal
-end: tray command, Ctrl+C, closing the console, signing out. **The key panel
+end: tray command, Ctrl+C, closing the console, signing out, shutting down. **The key panel
 turns black until pictures are applied, and pictures have to be applied again
 after a replug.** After a crash or a forced end the modules stay under software
 control until the base is unplugged. While the official software runs, the
 engine leaves every module alone. See [the review of cmh-sdk](cmh-sdk-review.md)
 for every command that is sent; none of this has been verified on hardware yet.
+
+Signing out and shutting down need a window: Windows does not send the console
+events for them to a program that has loaded `user32.dll`, as this one has for
+hotkeys. A hidden window on its own thread therefore answers `WM_ENDSESSION`,
+with or without a console and with or without `--tray`.
+`hub-daemon-background` has ended long before; it only starts `hub-daemon`. The
+answer waits until everything is cleaned up, 4.5 seconds at most, because
+Windows may end a program that needs about five. The modules are given back and
+the held keys released first and on another thread, so neither a slow HTTP
+request nor an open tray menu delays that. Nothing happens when another program
+cancels the sign-out.
+
+Known limits: nothing is given back when Windows is forced to shut down without
+asking programs, on a power loss, when the process is killed, or when a module
+does not take the command in that time. If Windows refuses the hidden window,
+signing out is not noticed either. Unplug the base and plug it in again then.
+Tested by sending the messages to the windows and with simulated modules, never
+with a real sign-out.
 
 When input may have been lost, everything that is held is released. As a last
 resort a key is also released when nothing has been heard from its module for

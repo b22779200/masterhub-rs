@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tested with a simulator only, not on hardware.
-- The key panel and the dial are switched to software control in native mode, also after a replug, and back at a normal end, including Ctrl+C, closing the console and signing out. Nothing is touched while the official software runs.
+- The key panel and the dial are switched to software control in native mode, also after a replug, and back at a normal end, including Ctrl+C, closing the console, signing out and shutting down, with or without a console window. Nothing is touched while the official software runs.
 - `HidTransport` takes a closed list of commands (`DeviceCommand`) instead of raw reports. Firmware updates, permanent memory and factory data cannot be reached.
 - `hub-probe --listen` lists what it will send and needs a code typed in its window before it opens a real module.
 - `quirks.toml`: `M4315`, `M032LE` and `M131E` have no lights.

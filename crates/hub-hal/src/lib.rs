@@ -141,6 +141,8 @@ pub trait HidTransport: Send {
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError>;
     fn poll_input(&mut self, logical_id: &str) -> Result<Option<Vec<u8>>, HalError>;
     fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError>;
+    /// Gives every module back and waits until that is done. Nothing can be opened afterwards.
+    fn release(&mut self) {}
 }
 
 impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
@@ -152,6 +154,9 @@ impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
     }
     fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError> {
         (**self).send_command(logical_id, command)
+    }
+    fn release(&mut self) {
+        (**self).release();
     }
 }
 

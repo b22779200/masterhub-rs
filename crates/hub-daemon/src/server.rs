@@ -206,6 +206,8 @@ pub struct Server {
     native_tray: Option<hub_win32::tray_win32::NativeTray>,
     preview: bool,
     native_transport: Box<dyn HidTransport>,
+    /// The same modules once more, for giving them back while the server is busy.
+    release_transport: Option<Box<dyn HidTransport>>,
     display: SharedDisplay,
     tray: TrayController,
     paused: bool,
@@ -311,6 +313,7 @@ impl Server {
             config,
             preview: false,
             native_transport: (services.hid)(),
+            release_transport: native.then(|| (services.hid)()),
             display,
             tray: TrayController::new(TrayState::default()),
             paused: false,
@@ -340,13 +343,15 @@ impl Server {
     pub fn shutdown(&mut self) {
         self.paused = true;
         self.suspend_input();
+        // First, because an action that is still running can hold up everything below. Switches
+        // the screens back to the built-in mode.
+        self.native_transport.release();
+        self.native_transport = Box::new(NoHardware);
         self.dispatcher
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_mode(DispatchMode::EditingPreview);
         self.native_hid_loop.take();
-        // Ends the control of the modules, which switches their screens back to the built-in mode.
-        self.native_transport = Box::new(NoHardware);
         self.foreground_watcher.take();
         self.dispatcher
             .lock()
@@ -367,7 +372,42 @@ impl Server {
     }
 
     /// Serve until the caller requests shutdown; idle listeners are checked every 20ms.
+    ///
+    /// A slow request can keep the server from noticing for seconds, and Windows gives little
+    /// time at the end of a session. So another thread gives the modules back and lets go of the
+    /// held keys at once.
     pub fn serve_until(&mut self, stop: &AtomicBool) -> io::Result<()> {
+        let mut modules = self.release_transport.take();
+        let dispatcher = Arc::clone(&self.dispatcher);
+        let input_enabled = Arc::clone(&self.input_enabled);
+        let playback = self.playback_control.clone();
+        let (served, serving) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    // Disconnected as soon as the server has ended in another way.
+                    if serving.recv_timeout(Duration::from_millis(20))
+                        != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    {
+                        return;
+                    }
+                }
+                input_enabled.store(false, Ordering::Release);
+                playback.set_mode(DispatchMode::EditingPreview);
+                if let Some(modules) = &mut modules {
+                    modules.release();
+                }
+                let mut dispatcher = dispatcher.lock().unwrap_or_else(|e| e.into_inner());
+                dispatcher.set_mode(DispatchMode::EditingPreview);
+                dispatcher.release_all_held();
+            });
+            // Dropped at the end of this block, also on an error or a panic.
+            let _served = served;
+            self.serve_loop(stop)
+        })
+    }
+
+    fn serve_loop(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
         let mut refresh = Instant::now();
         while !stop.load(Ordering::Acquire) && !self.exit_requested {
@@ -1361,7 +1401,7 @@ mod tests {
 
     #[test]
     fn tray_commands_release_real_held_keys_before_pause_and_exit() {
-        for command in ["pause", "shutdown"] {
+        for command in ["pause", "shutdown", "session end"] {
             let path = std::env::temp_dir()
                 .join(format!("masterhub-tray-{command}-{}", std::process::id()))
                 .join("profiles.json");
@@ -1396,9 +1436,13 @@ mod tests {
                     .unwrap();
                 assert_eq!(dispatcher.backend().released_key_count, 0);
             }
-            server
-                .tray_command(json!({"command":command}).to_string().as_bytes())
-                .unwrap();
+            if command == "session end" {
+                server.serve_until(&AtomicBool::new(true)).unwrap();
+            } else {
+                server
+                    .tray_command(json!({"command":command}).to_string().as_bytes())
+                    .unwrap();
+            }
             assert!(server.paused);
             assert_eq!(server.exit_requested, command == "shutdown");
             assert_eq!(
