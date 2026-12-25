@@ -2,7 +2,9 @@ use crate::foreground_watcher::ForegroundWatcher;
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
+use hub_integrations::IntegrationAction;
 use hub_modules::{ModuleCodec, StandardModuleCodec};
+use hub_tray::{TrayCommand, TrayController, TrayEngine, TrayMenuItem, TrayProfile, TrayState};
 use hub_win32::{OfficialSoftwareProbe, Win32HidTransport};
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
@@ -31,6 +33,12 @@ impl ActionBackend for SimulationBackend {
                 ActionKind::Media { .. } => "媒體控制已模擬",
                 ActionKind::Audio { .. } => "音量調整已模擬",
                 ActionKind::OpenUrl { .. } => "開啟網頁已模擬",
+                ActionKind::ExternalPlugin { plugin_id, .. } if plugin_id == "obs" => {
+                    IntegrationAction::from_action_kind(action)
+                        .and_then(|a| a.validate())
+                        .map_err(|_| ActionError::ExecutionFailed("invalid OBS action".into()))?;
+                    "已模擬派送 OBS 動作"
+                }
                 _ => "動作已模擬",
             }
             .into(),
@@ -50,6 +58,9 @@ pub struct Server {
     foreground_watcher: Option<ForegroundWatcher>,
     preview: bool,
     native_transport: Win32HidTransport,
+    tray: TrayController,
+    paused: bool,
+    exit_requested: bool,
 }
 
 impl Server {
@@ -85,6 +96,9 @@ impl Server {
             config,
             preview: false,
             native_transport: Win32HidTransport::default(),
+            tray: TrayController::new(TrayState::default()),
+            paused: false,
+            exit_requested: false,
         })
     }
 
@@ -111,7 +125,7 @@ impl Server {
     /// Serve until the caller requests shutdown; idle listeners are checked every 20ms.
     pub fn serve_until(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
-        while !stop.load(Ordering::Acquire) {
+        while !stop.load(Ordering::Acquire) && !self.exit_requested {
             match self.serve_one() {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -210,6 +224,12 @@ impl Server {
     }
 
     fn route(&mut self, req: &Request) -> ApiResult {
+        match (req.method.as_str(), req.path.as_str()) {
+            ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
+            ("GET", "/api/tray/state") => return self.tray_state(),
+            ("POST", "/api/tray/command") => return self.tray_command(&req.body),
+            _ => (),
+        }
         if req.method == "POST" && req.path == "/api/simulate/event" {
             return self.simulate(&req.body);
         }
@@ -258,7 +278,7 @@ impl Server {
                         .ok()
                         .is_some_and(|body| body["manual_profile_selection"] == true);
                 dispatcher.replace_config(config.clone(), manual_selection);
-                dispatcher.set_mode(if self.preview {
+                dispatcher.set_mode(if self.preview || self.paused {
                     DispatchMode::EditingPreview
                 } else {
                     DispatchMode::Active
@@ -274,7 +294,7 @@ impl Server {
                     Some("editing_preview") => true,
                     _ => return Err((400, "invalid mode")),
                 };
-                dispatcher.set_mode(if self.preview {
+                dispatcher.set_mode(if self.preview || self.paused {
                     DispatchMode::EditingPreview
                 } else {
                     DispatchMode::Active
@@ -308,6 +328,117 @@ impl Server {
             }
             _ => Err((404, "route not found")),
         }
+    }
+
+    fn tray_state(&mut self) -> ApiResult {
+        let devices = if self.native {
+            self.native_transport.discover()
+        } else {
+            VirtualHubTransport::full_six_module_kit().discover()
+        };
+        // Discovery must never prevent an emergency pause or orderly shutdown.
+        let device_discovery_available = devices.is_ok();
+        let modules_detected = devices.map_or(0, |devices| devices.len());
+        let active = self
+            .dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active_profile_id()
+            .to_string();
+        self.tray.update(TrayState {
+            console_port: Some(
+                self.local_addr()
+                    .map_err(|_| (503, "console unavailable"))?
+                    .port(),
+            ),
+            modules_detected,
+            official_software_running: OfficialSoftwareProbe::scan().official_running,
+            paused: self.paused,
+            profiles: self
+                .config
+                .profiles
+                .iter()
+                .map(|p| TrayProfile {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                })
+                .collect(),
+            active_profile_id: active,
+            ..TrayState::default()
+        });
+        let view = self.tray.view();
+        let s = view.summary;
+        Ok(
+            json!({"summary":{"language":"zh-TW", "modules_detected":s.modules_detected,
+            "official_software_running":s.official_software_running,"paused":s.paused,
+            "profile_count":s.profile_count,"is_shutting_down":s.is_shutting_down},
+            "menu":view.menu.items.iter().map(menu_json).collect::<Vec<_>>(),
+            "device_discovery_available":device_discovery_available}),
+        )
+    }
+
+    fn tray_command(&mut self, raw: &[u8]) -> ApiResult {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "invalid JSON"))?;
+        let command = match body["command"].as_str() {
+            Some("pause") => TrayCommand::Pause,
+            Some("resume") => TrayCommand::Resume,
+            Some("shutdown") => TrayCommand::Shutdown,
+            Some("select_profile") => TrayCommand::SelectProfile {
+                id: body["id"]
+                    .as_str()
+                    .ok_or((400, "profile id required"))?
+                    .into(),
+            },
+            _ => return Err((400, "unknown tray command")),
+        };
+        self.tray_state()?;
+        // Validate before persisting, and persist before changing the engine. A failed
+        // save must never make a profile look selected when its edit was lost.
+        if let TrayCommand::SelectProfile { id } = &command {
+            if !self.config.profiles.iter().any(|p| p.id == *id) {
+                return Err((400, "unknown profile"));
+            }
+            if self
+                .dispatcher
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .active_profile_id()
+                == id
+            {
+                return Err((409, "profile is already active"));
+            }
+            if self.tray.view().summary.is_shutting_down {
+                return Err((409, "control is shutting down"));
+            }
+            let mut next = self.config.clone();
+            next.active_profile_id.clone_from(id);
+            next.revision = next
+                .revision
+                .checked_add(1)
+                .ok_or((400, "revision overflow"))?;
+            self.store
+                .save(&next)
+                .map_err(|_| (500, "configuration could not be saved"))?;
+            self.config = next;
+        }
+        let Some(command) = self.tray.activate(&command) else {
+            return Err((409, "tray command is no longer available"));
+        };
+        {
+            let mut dispatcher = self.dispatcher.lock().unwrap_or_else(|e| e.into_inner());
+            command.run(&mut DaemonTrayEngine {
+                dispatcher: &mut dispatcher,
+                paused: &mut self.paused,
+                preview: self.preview,
+                exit_requested: &mut self.exit_requested,
+            });
+        }
+        let mut result = self.tray_state()?;
+        result["held_keys_released"] = json!(matches!(
+            command,
+            TrayCommand::Pause | TrayCommand::Shutdown | TrayCommand::SelectProfile { .. }
+        ));
+        Ok(result)
     }
 
     fn simulate(&mut self, raw: &[u8]) -> ApiResult {
@@ -378,9 +509,74 @@ impl Server {
         }
         self.config.active_profile_id = dispatcher.active_profile_id().into();
         Ok(
-            json!({"outcomes":outcomes,"steps":steps,"preview":self.preview,"held_keys_released":true,"released_key_count":dispatcher.backend().released_key_count,"active_profile_id":dispatcher.active_profile_id()}),
+            json!({"outcomes":outcomes,"steps":steps,"preview":self.preview,"paused":self.paused,"held_keys_released":true,"released_key_count":dispatcher.backend().released_key_count,"active_profile_id":dispatcher.active_profile_id()}),
         )
     }
+}
+
+struct DaemonTrayEngine<'a> {
+    dispatcher: &'a mut FlowDispatcher<SimulationBackend>,
+    paused: &'a mut bool,
+    preview: bool,
+    exit_requested: &'a mut bool,
+}
+
+impl TrayEngine for DaemonTrayEngine<'_> {
+    fn open_console(&mut self, _: &str) {}
+    fn select_profile(&mut self, id: &str) {
+        self.dispatcher.switch_profile(id);
+    }
+    fn set_paused(&mut self, paused: bool) {
+        *self.paused = paused;
+        self.dispatcher.set_mode(if paused || self.preview {
+            DispatchMode::EditingPreview
+        } else {
+            DispatchMode::Active
+        });
+    }
+    fn release_all_held(&mut self) {
+        self.dispatcher.release_all_held();
+    }
+    fn exit(&mut self) {
+        *self.exit_requested = true;
+    }
+}
+
+fn command_json(command: &TrayCommand) -> Value {
+    match command {
+        TrayCommand::OpenConsole { .. } => json!({"command":"open_console"}),
+        TrayCommand::SelectProfile { id } => json!({"command":"select_profile", "id":id}),
+        TrayCommand::Pause => json!({"command":"pause"}),
+        TrayCommand::Resume => json!({"command":"resume"}),
+        TrayCommand::Shutdown => json!({"command":"shutdown"}),
+    }
+}
+
+fn menu_json(item: &TrayMenuItem) -> Value {
+    match item {
+        TrayMenuItem::Status { label } => json!({"type":"status", "label":label}),
+        TrayMenuItem::Command {
+            label,
+            is_checked,
+            is_enabled,
+            command,
+        } => {
+            json!({"type":"command", "label":label,"is_checked":is_checked,"is_enabled":is_enabled,"command":command_json(command)})
+        }
+        TrayMenuItem::Submenu { label, items } => {
+            json!({"type":"submenu","label":label,"items":items.iter().map(menu_json).collect::<Vec<_>>()})
+        }
+        TrayMenuItem::Separator => json!({"type":"separator"}),
+    }
+}
+
+fn validate_obs(action: &ActionKind) -> Result<(), (u16, &'static str)> {
+    if matches!(action, ActionKind::ExternalPlugin { plugin_id, .. } if plugin_id == "obs") {
+        IntegrationAction::from_action_kind(action)
+            .and_then(|a| a.validate())
+            .map_err(|_| (400, "invalid OBS action"))?;
+    }
+    Ok(())
 }
 
 fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
@@ -400,6 +596,23 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         }
         let mut controls = std::collections::HashSet::new();
         for binding in &profile.bindings {
+            match &binding.action {
+                hub_flow::BindingAction::Single(action) => validate_obs(action)?,
+                hub_flow::BindingAction::Sequence(sequence) => {
+                    // Inspect the existing sequence JSON without a new macros dependency.
+                    let value =
+                        serde_json::to_value(sequence).map_err(|_| (400, "invalid sequence"))?;
+                    if let Some(steps) = value["steps"].as_array() {
+                        for step in steps {
+                            if let Some(action) = step.get("action") {
+                                let action: ActionKind = serde_json::from_value(action.clone())
+                                    .map_err(|_| (400, "invalid action"))?;
+                                validate_obs(&action)?;
+                            }
+                        }
+                    }
+                }
+            }
             let count = match binding.model {
                 ModuleModel::M4315 => 15,
                 ModuleModel::M003K => 3,
@@ -505,7 +718,9 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
             _ => (),
         }
     }
-    if length > MAX_BODY {
+    if length > MAX_BODY
+        || (request.path == "/api/display/preview" && length > crate::preview::MAX_PREVIEW_BODY)
+    {
         return Err((413, "body too large"));
     }
     request
@@ -606,6 +821,65 @@ mod tests {
     use super::*;
     use hub_flow::{Binding, Profile};
     use hub_modules::{ControlEvent, ControlId};
+
+    #[test]
+    fn tray_commands_release_real_held_keys_before_pause_and_exit() {
+        for command in ["pause", "shutdown"] {
+            let path = std::env::temp_dir()
+                .join(format!("masterhub-tray-{command}-{}", std::process::id()))
+                .join("profiles.json");
+            let mut server = Server::bind(0, false, path.clone()).unwrap();
+            let mut config = AppConfig::default_starter();
+            config.profiles[0].bindings.push(Binding {
+                model: ModuleModel::M4315,
+                control_index: 0,
+                label: "held chord".into(),
+                action: ActionKind::Hotkey {
+                    keys: vec!["Ctrl".into(), "M".into()],
+                }
+                .into(),
+                awaiting_import_consent: false,
+            });
+            server.config = config.clone();
+            {
+                let mut dispatcher = server.dispatcher.lock().unwrap();
+                dispatcher.replace_config(config, true);
+                dispatcher
+                    .handle_event(&ControlEvent::KeyPress(ControlId {
+                        device_id: "test".into(),
+                        model: ModuleModel::M4315,
+                        index: 0,
+                    }))
+                    .unwrap();
+                assert_eq!(dispatcher.backend().released_key_count, 0);
+            }
+            server
+                .tray_command(json!({"command":command}).to_string().as_bytes())
+                .unwrap();
+            assert!(server.paused);
+            assert_eq!(server.exit_requested, command == "shutdown");
+            assert_eq!(
+                server
+                    .dispatcher
+                    .lock()
+                    .unwrap()
+                    .backend()
+                    .released_key_count,
+                2
+            );
+            server.shutdown();
+            assert_eq!(
+                server
+                    .dispatcher
+                    .lock()
+                    .unwrap()
+                    .backend()
+                    .released_key_count,
+                2
+            );
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
 
     #[test]
     fn watcher_switches_idle_dispatcher_and_shutdown_releases_held_keys() {

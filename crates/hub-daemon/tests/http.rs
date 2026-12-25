@@ -7,6 +7,60 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = String::new();
+    for chunk in bytes.chunks(3) {
+        let group = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            result.push(if i <= chunk.len() {
+                char::from(ABC[((group >> (18 - i * 6)) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    result
+}
+
+/// Generate a real 1x1 RGBA PNG with an uncompressed DEFLATE block. No fixture,
+/// binary blob, image encoder dependency, or local path is needed.
+fn tiny_png() -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        out.extend(name);
+        out.extend(data);
+        let mut crc = !0u32;
+        for byte in name.iter().chain(data) {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & (0u32.wrapping_sub(crc & 1)));
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+    }
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::new();
+    header.extend(1u32.to_be_bytes());
+    header.extend(1u32.to_be_bytes());
+    header.extend([8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &header);
+    let pixels = [0u8, 255, 0, 0, 255];
+    let mut zlib = vec![0x78, 0x01, 1, 5, 0, 0xfa, 0xff];
+    zlib.extend(pixels);
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in pixels {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    zlib.extend(((b << 16) | a).to_be_bytes());
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    png
+}
 struct Fixture {
     server: Server,
     path: PathBuf,
@@ -61,6 +115,264 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
     }
+}
+
+#[test]
+fn tray_profiles_pause_resume_and_shutdown_use_live_state() {
+    let mut f = Fixture::new(false);
+    let (status, tray) = f.request("GET", "/api/tray/state", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(tray["summary"]["modules_detected"], 6);
+    assert_eq!(tray["summary"]["paused"], false);
+    assert!(tray["summary"]["official_software_running"].is_boolean());
+    assert!(!tray["summary"].to_string().contains("default"));
+    assert!(tray["menu"].to_string().contains("暫停控制"));
+    let mut config = f.config();
+    config["profiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"live","name":"直播頁","bindings":[]}));
+    config["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,"label":"chord","action":{"type":"hotkey","keys":["Ctrl","M"]}}]);
+    assert_eq!(f.request("PUT", "/api/config", config).0, 200);
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/tray/command",
+            json!({"command":"select_profile","id":"missing"})
+        )
+        .0,
+        400
+    );
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/tray/command",
+            json!({"command":"select_profile","id":"live"})
+        )
+        .0,
+        200
+    );
+    let config = f.config();
+    assert_eq!(config["active_profile_id"], "live");
+    assert_eq!(
+        AtomicProfileStore::new(&f.path)
+            .load_or_recover()
+            .unwrap()
+            .active_profile_id,
+        "live"
+    );
+    let (_, tray) = f.request("GET", "/api/tray/state", Value::Null);
+    let profiles = tray["menu"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "submenu")
+        .unwrap()["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        profiles.iter().filter(|p| p["is_checked"] == true).count(),
+        1
+    );
+    assert_eq!(
+        profiles.iter().find(|p| p["is_checked"] == true).unwrap()["command"]["id"],
+        "live"
+    );
+    let revision = config["revision"].clone();
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/tray/command",
+            json!({"command":"select_profile","id":"live"})
+        )
+        .0,
+        409
+    );
+    assert_eq!(f.config()["revision"], revision);
+    f.request(
+        "POST",
+        "/api/tray/command",
+        json!({"command":"select_profile","id":"default"}),
+    );
+    let (status, paused) = f.request("POST", "/api/tray/command", json!({"command":"pause"}));
+    assert_eq!(status, 200);
+    assert_eq!(paused["summary"]["paused"], true);
+    assert_eq!(paused["held_keys_released"], true);
+    let cfg = f.config();
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    f.request("POST", "/api/mode", json!({"mode":"active"}));
+    let (_, event) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":0}),
+    );
+    assert_eq!(event["paused"], true);
+    assert_eq!(event["released_key_count"], 0);
+    assert!(event["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|o| o["executed"] == false));
+    assert_eq!(
+        f.request("POST", "/api/tray/command", json!({"command":"resume"}))
+            .0,
+        200
+    );
+    let (_, event) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":0}),
+    );
+    assert_eq!(event["released_key_count"], 2);
+    let (_, end) = f.request("POST", "/api/tray/command", json!({"command":"shutdown"}));
+    assert_eq!(end["summary"]["is_shutting_down"], true);
+    assert_eq!(end["held_keys_released"], true);
+    assert_eq!(
+        f.request("POST", "/api/tray/command", json!({"command":"resume"}))
+            .0,
+        409
+    );
+}
+
+#[test]
+fn display_preview_renders_generated_png_and_rejects_bad_or_oversized_inputs() {
+    let mut f = Fixture::new(false);
+    let data = base64(&tiny_png());
+    let (status, image) = f.request("POST", "/api/display/preview", json!({"data_base64":data}));
+    assert_eq!(status, 200, "{image}");
+    assert_eq!(image["frame_count"], 1);
+    assert_eq!(image["width"], 72);
+    assert_eq!(image["height"], 72);
+    assert_eq!(image["cache_key_hex"].as_str().unwrap().len(), 32);
+    assert_eq!(
+        image["rgba_base64"],
+        base64(&[255u8, 0, 0, 255].repeat(72 * 72))
+    );
+    assert_eq!(image.as_object().unwrap().len(), 5);
+    assert!(!image.to_string().contains("path"));
+    let (_, same) = f.request("POST", "/api/display/preview", json!({"data_base64":data}));
+    assert_eq!(image, same);
+    for body in [
+        json!({"data_base64":"!!!!"}),
+        json!({"data_base64":base64(b"not image")}),
+        json!({"data_base64":base64(&tiny_png()[..24])}),
+        json!({"data_base64":data,"width":0}),
+        json!({"data_base64":data,"height":145}),
+        json!({"data_base64":data,"width":1.5}),
+        json!({"path":"not accepted"}),
+    ] {
+        assert_eq!(f.request("POST", "/api/display/preview", body).0, 400);
+    }
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/display/preview",
+            json!({"data_base64":base64(&vec![0;65537])})
+        )
+        .0,
+        413
+    );
+    // Request limit is enforced from headers, before reading a large body.
+    let response = f.raw(format!("POST /api/display/preview HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: 90001\r\n\r\n", f.server.local_addr().unwrap()));
+    assert!(response.starts_with("HTTP/1.1 413"));
+    let mut large = tiny_png();
+    large[16..20].copy_from_slice(&257u32.to_be_bytes());
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/display/preview",
+            json!({"data_base64":base64(&large)})
+        )
+        .0,
+        400
+    );
+}
+
+#[test]
+fn gif_preview_reports_animation_frames() {
+    let mut f = Fixture::new(false);
+    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\xff\0\0\0\0\0".to_vec();
+    for _ in 0..2 {
+        gif.extend_from_slice(
+            b"\x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0",
+        );
+    }
+    gif.push(0x3b);
+    let (status, image) = f.request(
+        "POST",
+        "/api/display/preview",
+        json!({"data_base64":base64(&gif),"width":2,"height":2}),
+    );
+    assert_eq!(status, 200, "{image}");
+    assert_eq!(image["frame_count"], 2);
+    assert_eq!(image["rgba_base64"], base64(&[255u8, 0, 0, 255].repeat(4)));
+}
+
+#[test]
+fn obs_actions_round_trip_and_simulate_without_obs() {
+    use hub_integrations::{IntegrationAction, ObsAction};
+    let mut f = Fixture::new(false);
+    for obs in [
+        ObsAction::SetProgramScene {
+            scene: "直播場景".into(),
+        },
+        ObsAction::StartStream,
+        ObsAction::StopStream,
+        ObsAction::StartRecord,
+        ObsAction::StopRecord,
+        ObsAction::SaveReplayBuffer,
+        ObsAction::ToggleInputMute {
+            input: "麥克風".into(),
+        },
+    ] {
+        let action = IntegrationAction::Obs(obs).to_action_kind().unwrap();
+        let mut config = f.config();
+        config["profiles"][0]["bindings"] =
+            json!([{"model":"M4315","control_index":0,"label":"OBS","action":action}]);
+        let (status, saved) = f.request("PUT", "/api/config", config);
+        assert_eq!(status, 200);
+        assert_eq!(saved["profiles"][0]["bindings"][0]["action"], json!(action));
+        let (status, event) = f.request(
+            "POST",
+            "/api/simulate/event",
+            json!({"model":"M4315","control_index":0}),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(event["outcomes"][0]["summary"], "已模擬派送 OBS 動作");
+    }
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"][0]["action"]["action"] = json!("not_obs_action");
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 400);
+    let mut cfg = f.config();
+    let action = cfg["profiles"][0]["bindings"][0]["action"].clone();
+    cfg["profiles"][0]["bindings"][0]["action"] =
+        json!({"name":"OBS sequence","steps":[{"action":action}],"awaiting_import_consent":false});
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    let (status, event) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":0}),
+    );
+    assert_eq!(status, 200);
+    assert!(event["steps"][0]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("OBS"));
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"][0]["action"]["steps"][0]["action"]["payload"] =
+        json!({"input":""});
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 400);
+    let cfg = f.config();
+    assert_eq!(f.request("POST", "/api/config/import", cfg).0, 200);
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/simulate/event",
+            json!({"model":"M4315","control_index":0})
+        )
+        .0,
+        422
+    );
 }
 
 #[test]

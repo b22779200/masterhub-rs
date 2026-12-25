@@ -4,6 +4,7 @@
 <body>
 <header><a class="brand" href="/">m<span>h</span><small>MASTERHUB<br>我的控制桌</small></a><div class="connection"><i id="signal"></i><span id="connection">正在連接控制桌…</span></div><button id="reload" class="quiet">重新連線</button></header>
 <main>
+<section class="tray-strip" aria-label="系統匣快捷狀態"><span id="tray-modules">正在確認模組…</span><span id="tray-official" role="status"></span><button id="tray-toggle" disabled>暫停控制</button></section>
 <section class="intro"><div><p class="eyebrow">讓每個動作，都順手。</p><h1>你的桌面，你來決定。</h1><p>點選積木上的控制鈕，再為它選一個動作。設定會自動儲存。</p></div><label class="profile-label">目前設定頁<select id="profiles" disabled aria-label="目前設定頁"></select></label></section>
 <details class="profile-rules"><summary>設定頁管理 · 綁定應用程式自動切換</summary><p>開啟指定的程式時，自動換到目前設定頁；離開後回到最後手動選擇的設定頁。</p><label>應用程式檔名<input id="match-process" placeholder="例如 obs64.exe" list="common-apps" disabled></label><datalist id="common-apps"><option value="obs64.exe"><option value="chrome.exe"><option value="Discord.exe"></datalist><div class="rule-buttons"><button id="use-obs" disabled>直播用 OBS</button><button id="use-chrome" disabled>瀏覽網頁</button><button id="clear-rule" disabled>取消綁定</button></div><label>想體驗哪個程式？<input id="foreground-process" placeholder="例如 obs64.exe" disabled></label><div class="rule-buttons"><button id="test-foreground" disabled>模擬切換前景程式</button><button id="leave-foreground" disabled>模擬離開程式</button></div><p id="foreground-result" role="status"></p></details>
 <div class="workspace">

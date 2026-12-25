@@ -11,6 +11,13 @@ const paths = {
   play: '<path d="m7 4 12 8-12 8Z"/><path d="M3 5v14"/>', next: '<path d="m5 4 12 8-12 8ZM20 4v16"/>', mute: '<path d="M10 4 5 8H2v8h3l5 4ZM16 8l6 8m0-8-6 8"/>', volume: '<path d="M10 4 5 8H2v8h3l5 4ZM15 8a6 6 0 0 1 0 8m4-12a11 11 0 0 1 0 16"/>', keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 9h2m3 0h2m3 0h2m2 0h1M5 13h2m3 0h2m3 0h4M7 16h10"/>', web: '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/>', page: '<rect x="3" y="3" width="14" height="14" rx="2"/><path d="M7 21h12a2 2 0 0 0 2-2V7M7 8h6m-6 4h4"/>', empty: '<path d="M12 5v14M5 12h14"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.empty}</svg>`;
+paths.obs = '<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M6 10h6m-6 4h4"/>';
+const obsActions = [
+  ['set_program_scene', '切換場景', { scene: '我的場景' }],
+  ['start_stream', '開始直播', {}], ['stop_stream', '停止直播', {}],
+  ['start_record', '開始錄影', {}], ['stop_record', '停止錄影', {}],
+  ['save_replay_buffer', '儲存重播', {}], ['toggle_input_mute', '來源靜音／取消', { input: '麥克風' }]
+].map(([name, label, payload]) => ({ id: `obs-${name}`, label, action: () => ({ type: 'external_plugin', plugin_id: 'obs', action: name, payload: { ...payload } }) }));
 const actions = [
   { id: 'play', label: '播放／暫停', action: () => ({ type: 'media', command: 'PlayPause' }) },
   { id: 'next', label: '下一首', action: () => ({ type: 'media', command: 'NextTrack' }) },
@@ -25,11 +32,17 @@ const modules = [
   ['M032LE', '雙滾輪', 2, 'rollers', '滾輪'], ['M131E', '螢幕旋鈕', 1, 'screen', '旋鈕'],
   ['M005S', '5 推桿', 5, 'faders', '推桿'], ['M0064', '連接底座', 0, 'base', '']
 ];
+actions.push(...obsActions);
 let config, selected = { model: 'M4315', index: 0 }, connected = false, busy = false, native = false;
+let trayPaused = false;
+// Session-only previews: bounded to 32 keys, never written into shared profiles.
+const iconPreviews = new Map();
+const previewId = () => JSON.stringify([config?.active_profile_id, selected.model, selected.index]);
 const profile = () => config.profiles.find(p => p.id === config.active_profile_id);
 const binding = () => profile()?.bindings.find(b => b.model === selected.model && b.control_index === selected.index);
 function actionId(b) {
   if (!b || !b.action.type) return '';
+  if (b.action.type === 'external_plugin' && b.action.plugin_id === 'obs') return `obs-${b.action.action}`;
   if (b.action.type === 'media') return ({ PlayPause: 'play', NextTrack: 'next', VolumeMute: 'mute' })[b.action.command] || '';
   return ({ audio: 'volume', hotkey: 'keyboard', open_url: 'web', switch_profile: 'page' })[b.action.type] || '';
 }
@@ -46,6 +59,7 @@ function lock(value) {
   document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
   $('test').disabled = value || !connected || native;
   $('preview').disabled = value || !connected;
+  $('tray-toggle').disabled = value || !connected;
   $('test-foreground').disabled = $('leave-foreground').disabled = value || !connected || native;
 }
 function draw() {
@@ -65,7 +79,13 @@ function draw() {
       const isSelected = selected.model === model && selected.index === index;
       button.classList.toggle('selected', isSelected); button.setAttribute('aria-pressed', String(isSelected));
       if (cls === 'keypad' || cls === 'screen') {
-        button.innerHTML = icon(actionId(current));
+        const picture = iconPreviews.get(JSON.stringify([config?.active_profile_id, model, index]));
+        if (picture) {
+          const image = document.createElement('canvas'); image.width = picture.width; image.height = picture.height;
+          image.setAttribute('role', 'img'); image.setAttribute('aria-label', `按鍵圖示，${picture.frame_count} 幀，顯示第一幀`);
+          const bytes = Uint8ClampedArray.from(atob(picture.rgba_base64), c => c.charCodeAt(0));
+          image.getContext('2d').putImageData(new ImageData(bytes, picture.width, picture.height), 0, 0); button.append(image);
+        } else button.innerHTML = icon(actionId(current).startsWith('obs-') ? 'obs' : actionId(current));
         const text = document.createElement('small'); text.textContent = current?.label || '新增動作'; button.append(text);
       }
       const number = document.createElement('span'); number.className = 'number'; number.textContent = index + 1; button.append(number);
@@ -100,7 +120,8 @@ function renderActions() {
     $('details').append(consent);
   }
   for (const item of actions) {
-    const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(item.id);
+    if (item === obsActions[0]) { const heading = document.createElement('h3'); heading.className = 'obs-heading'; heading.textContent = 'OBS 直播控制'; $('actions').append(heading); }
+    const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(item.id.startsWith('obs-') ? 'obs' : item.id);
     const label = document.createElement('span'); label.textContent = item.label; button.append(label);
     button.classList.toggle('chosen', id === item.id); button.setAttribute('aria-pressed', String(id === item.id));
     button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (action.type === 'audio' && selected.model === 'M005S') action.op = { SetPercent: 50 }; if (sequence) { const next = structuredClone(current.action); next.steps.push({ action }); saveBinding(current.label, next); } else saveBinding(item.label, action); }; $('actions').append(button);
@@ -131,9 +152,25 @@ function renderActions() {
     });
     const delay = document.createElement('button'); delay.textContent = '＋ 加入等待'; delay.onclick = () => { const next = structuredClone(current.action); next.steps.push({ delay_ms: 500 }); saveBinding(current.label, next); }; $('details').append(delay);
   } else if (current) actionFields(current.action, next => saveBinding(current.label, next), $('details'));
+  if (['M4315', 'M131E'].includes(selected.model)) {
+    const upload = document.createElement('div'); upload.className = 'icon-upload';
+    const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/gif'; file.hidden = true;
+    const choose = document.createElement('button'); choose.textContent = '上傳按鍵圖示（PNG / GIF 預覽）'; choose.disabled = busy || !connected;
+    choose.onclick = () => file.click(); file.onchange = () => uploadIcon(file.files[0]);
+    const hint = document.createElement('small'), picture = iconPreviews.get(previewId());
+    hint.textContent = picture ? `共 ${picture.frame_count} 幀 · 顯示第一幀 · 本次開啟期間保留` : '最多 64 KB、256 × 256；只在這台電腦處理，預覽於本次開啟期間保留。';
+    upload.append(choose, file, hint); $('details').append(upload);
+  }
 }
 function actionFields(action, save, container) {
   const id = actionId({ action });
+  if (id === 'obs-set_program_scene' || id === 'obs-toggle_input_mute') {
+    const field = id === 'obs-set_program_scene' ? 'scene' : 'input';
+    const label = document.createElement('label'); label.textContent = field === 'scene' ? 'OBS 裡的場景名稱' : 'OBS 裡的聲音來源名稱';
+    const input = document.createElement('input'); input.value = action.payload[field] || ''; input.maxLength = 256;
+    input.onchange = () => { if (!input.value.trim()) return status('請填寫 OBS 裡的名稱。', true); const next = structuredClone(action); next.payload[field] = input.value.trim(); save(next); };
+    label.append(input); container.append(label); return;
+  }
   if (!['keyboard', 'web', 'page', 'volume'].includes(id)) return;
   const label = document.createElement('label'); let input;
   label.textContent = ({ keyboard: '組合鍵（以 + 分隔）', web: '網頁網址', page: '要切換到哪一頁？', volume: '音量數值（-100–100）' })[id];
@@ -176,12 +213,46 @@ async function connect() {
     $('kit-note').textContent = `${devices.devices.length} 個模組 · ${native ? '實機探索' : '虛擬體驗'}`;
     $('preview').checked = health.dispatch_mode === 'editing_preview';
     renderProfiles();
+    await refreshTray();
     $('result').textContent = native ? '已開啟實機探索；此初版尚未接入實體事件。請以虛擬模式體驗動作測試。' : '虛擬體驗只模擬動作，不會改動電腦。';
     status(health.official_software.official_running ? '偵測到官方軟體同時執行。' : '設定已載入，選個動作開始吧。');
   } catch { $('connection').textContent = '尚未連接'; $('signal').classList.remove('online'); status('請啟動 hub-daemon --serve，再按「重新連線」。', true); }
   finally { lock(false); draw(); renderActions(); }
 }
 $('reload').onclick = connect;
+async function refreshTray() {
+  const { summary, device_discovery_available } = await api('tray/state'); trayPaused = summary.paused;
+  $('tray-modules').textContent = device_discovery_available ? `已連接 ${summary.modules_detected} 個模組` : '暫時無法確認模組，仍可暫停控制';
+  $('tray-official').textContent = summary.official_software_running ? '官方軟體也在執行，按鍵可能重複反應' : '官方軟體未執行，可安心控制';
+  $('tray-toggle').textContent = trayPaused ? '恢復控制' : '暫停控制';
+  $('tray-toggle').setAttribute('aria-pressed', String(trayPaused));
+  $('tray-toggle').disabled = busy || !connected || summary.is_shutting_down;
+  return summary;
+}
+setInterval(() => {
+  if (connected && !busy && !document.hidden) refreshTray().catch(() => {
+    $('tray-modules').textContent = '狀態暫時無法更新，請重新連線';
+    $('tray-toggle').disabled = true;
+  });
+}, 10000);
+$('tray-toggle').onclick = async () => {
+  if (busy || !connected) return; lock(true);
+  try { await api('tray/command', 'POST', { command: trayPaused ? 'resume' : 'pause' }); await refreshTray(); status(trayPaused ? '控制已暫停，所有按鍵已放開。' : '控制已恢復。'); }
+  catch (error) { status(error.message, true); } finally { lock(false); }
+};
+async function uploadIcon(file) {
+  if (!file || busy || !connected) return;
+  if (file.size > 65536) return status('圖片太大，請選擇 64 KB 以內的 PNG 或 GIF。', true);
+  const key = previewId(); lock(true); status('正在準備圖示…');
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+    const picture = await api('display/preview', 'POST', { data_base64: btoa(binary), width: 72, height: 72 });
+    iconPreviews.delete(key); if (iconPreviews.size >= 32) iconPreviews.delete(iconPreviews.keys().next().value);
+    iconPreviews.set(key, picture); status(`圖示已準備好，共 ${picture.frame_count} 幀，顯示第一幀。`);
+  } catch { status('無法讀取圖片，請選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。', true); }
+  finally { lock(false); draw(); renderActions(); }
+}
 $('profiles').onchange = async () => {
   lock(true); const next = structuredClone(config); next.active_profile_id = $('profiles').value; next.manual_profile_selection = true;
   if (!next.active_profile_id) {
@@ -207,7 +278,7 @@ $('test').onclick = async () => {
     if (result.active_profile_id !== config.active_profile_id) { config = await api('config'); renderProfiles(); draw(); renderActions(); }
     const control = document.querySelector(`.control[data-model="${selected.model}"][data-index="${selected.index}"]`);
     control?.classList.add('lit'); setTimeout(() => control?.classList.remove('lit'), 900);
-    $('result').textContent = result.preview ? '已收到！編輯保護中，僅亮燈預覽。按鍵已安全釋放。' : `${[...result.outcomes, ...(result.steps || []).map(s => ({ summary: `第 ${s.index + 1} 步：${s.summary}` }))].map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${profile().name}」` : o.summary).join('\n') || '此控制鈕尚未設定動作'}。按鍵已安全釋放。`;
+    $('result').textContent = result.paused ? '控制已暫停，按鍵不會執行動作。' : result.preview ? '已收到！編輯保護中，僅亮燈預覽。按鍵已安全釋放。' : `${[...result.outcomes, ...(result.steps || []).map(s => ({ summary: `第 ${s.index + 1} 步：${s.summary}` }))].map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${profile().name}」` : o.summary).join('\n') || '此控制鈕尚未設定動作'}。按鍵已安全釋放。`;
   } catch (error) { $('result').textContent = error.message; } finally { lock(false); }
 };
 async function saveRule(value) {

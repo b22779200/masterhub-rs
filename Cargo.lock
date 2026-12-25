@@ -121,9 +121,12 @@ name = "hub-daemon"
 version = "0.1.0"
 dependencies = [
  "hub-actions",
+ "hub-display",
  "hub-flow",
  "hub-hal",
+ "hub-integrations",
  "hub-modules",
+ "hub-tray",
  "hub-win32",
  "serde_json",
  "windows",
