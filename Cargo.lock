@@ -173,6 +173,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+ "windows",
 ]
 
 [[package]]
@@ -193,6 +194,21 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "hub-profiles"
+version = "0.1.0"
+dependencies = [
+ "hub-actions",
+ "hub-flow",
+ "hub-hal",
+ "hub-integrations",
+ "hub-macros",
+ "hub-modules",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

@@ -7,12 +7,14 @@
 //! - [`ObsWebSocketRunner`]: moves them, over a small WebSocket client on a standard library
 //!   socket. It stays on this computer unless [`RemoteAccess::Allow`] is given.
 //! - [`SecretStore`]: where passwords and tokens live, apart from `profiles.json`.
+//!   [`OsSecretStore`] keeps them in Windows Credential Manager.
 //!
 //! Discord, Streamlabs and Twitch have action models only; no plugin connects to them yet.
 
 mod action;
 mod base64;
 mod obs;
+mod os_secret;
 mod plugin;
 mod redact;
 mod secret;
@@ -25,6 +27,7 @@ pub use obs::{
     Visibility, DEFAULT_OBS_PORT, MAX_QUEUED_ACTIONS, MAX_VOLUME_DB, MIN_VOLUME_DB,
     OBS_RPC_VERSION,
 };
+pub use os_secret::OsSecretStore;
 pub use plugin::{
     ActionId, ActionResult, ConnectionState, Diagnostics, IntegrationPlugin, IntegrationRegistry,
 };

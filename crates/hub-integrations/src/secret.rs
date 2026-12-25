@@ -64,6 +64,12 @@ pub enum SecretStoreError {
     Unavailable,
     #[error("the credential storage refused access")]
     AccessDenied,
+    #[error("this system has no supported credential storage")]
+    UnsupportedPlatform,
+    #[error("the password or token is too long for the credential storage")]
+    TooLong,
+    #[error("the stored entry is not text that this program wrote")]
+    Unreadable,
 }
 
 /// Credentials kept on this computer only, apart from `profiles.json`.

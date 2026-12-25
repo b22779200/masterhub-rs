@@ -8,6 +8,7 @@ members = [
     "crates/hub-actions",
     "crates/hub-flow",
     "crates/hub-macros",
+    "crates/hub-profiles",
     "crates/hub-win32",
     "crates/hub-tray",
     "crates/hub-daemon",
