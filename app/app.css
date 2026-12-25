@@ -687,3 +687,10 @@ footer a {
 .settings-tools .switch input:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 850px) { .settings-tools, .settings-tools .daily-card { grid-template-columns: 1fr; } }
 @media (max-width: 520px) { .import-decisions { grid-template-columns: 1fr; } #import-dialog { padding: 18px; } }
+.recorder { display: grid; gap: 8px; margin: 16px 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.recorder h3 { margin: 0; font-size: 16px; }
+.recorder p { margin: 0; font-size: 13px; line-height: 1.6; }
+.recorder small { color: var(--muted); line-height: 1.6; }
+.recorder.recording { border-color: var(--green); background: #edf6da; }
+.recorder-keys { font-weight: 600; overflow-wrap: anywhere; }
+.recorder-keys:empty, .recorder [hidden], #details label[hidden] { display: none; }

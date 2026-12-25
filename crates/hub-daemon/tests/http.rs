@@ -1764,3 +1764,79 @@ fn output_switch_and_every_volume_target_are_saved_and_simulated() {
         assert_eq!(result["outcomes"][0]["summary"], *summary);
     }
 }
+
+#[test]
+fn recorder_in_the_page_keeps_the_limits_and_key_names_of_the_engine() {
+    let page = include_str!("../../../app/app.js");
+    let limits = format!(
+        "const recordLimits = {{ steps: {}, sequenceSteps: {}, delayMs: {}, totalDelayMs: {} }};",
+        hub_macros::MAX_STEPS,
+        hub_macros::MAX_SEQUENCE_STEPS,
+        hub_macros::MAX_DELAY_MS,
+        hub_macros::MAX_TOTAL_DELAY_MS
+    );
+    assert!(page.contains(&limits), "{limits}");
+    let table = page
+        .split_once("const keyNames = {")
+        .and_then(|(_, rest)| rest.split_once('}'))
+        .unwrap()
+        .0;
+    let names: Vec<_> = table.split('\'').skip(1).step_by(2).collect();
+    assert_eq!(names.len(), 16);
+    for name in names.into_iter().chain(["Ctrl", "Shift", "Alt", "Win"]) {
+        assert!(hub_win32::keys::key_name_to_vk(name).is_some(), "{name}");
+    }
+}
+
+/// What the recorder saves for Ctrl+Shift+M, 200 ms, F13.
+#[test]
+fn recorded_keys_are_saved_replayed_in_order_and_bounded() {
+    let mut f = Fixture::new(false);
+    let key = |keys: Value| json!({"action":{"type":"hotkey","keys":keys}});
+    let binding = |steps: Value| {
+        json!([{"model":"M4315","control_index":4,"label":"一鍵連發","awaiting_import_consent":false,
+            "action":{"name":"一鍵連發","steps":steps,"awaiting_import_consent":false}}])
+    };
+    let recorded = json!([
+        key(json!(["Ctrl", "Shift", "M"])),
+        {"delay_ms": 200},
+        key(json!(["F13"]))
+    ]);
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"] = binding(recorded.clone());
+    let (status, saved) = f.request("PUT", "/api/config", cfg);
+    assert_eq!(status, 200);
+    assert_eq!(
+        saved["profiles"][0]["bindings"][0]["action"]["steps"],
+        recorded
+    );
+    let started = std::time::Instant::now();
+    let (status, result) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":4}),
+    );
+    assert_eq!(status, 200);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(200));
+    let steps = result["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 3);
+    assert!(steps.iter().all(|step| step["executed"] == true));
+    assert_eq!(result["released_key_count"], 4);
+
+    // One wait, all waits together and the number of steps each have a limit.
+    let wait = |ms: u64| json!({"delay_ms": ms});
+    for steps in [
+        json!([wait(hub_macros::MAX_DELAY_MS + 1)]),
+        json!(vec![wait(hub_macros::MAX_DELAY_MS); 6]),
+        json!(vec![
+            key(json!(["F13"]));
+            hub_macros::MAX_SEQUENCE_STEPS + 1
+        ]),
+    ] {
+        let mut cfg = f.config();
+        cfg["profiles"][0]["bindings"] = binding(steps);
+        assert_eq!(f.request("PUT", "/api/config", cfg).0, 400);
+    }
+    let kept = &f.config()["profiles"][0]["bindings"][0]["action"]["steps"];
+    assert_eq!(kept, &recorded);
+}

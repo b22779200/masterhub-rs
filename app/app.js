@@ -161,6 +161,7 @@ function renderActions() {
   }
   if (sequence) {
     const hint = document.createElement('p'); hint.textContent = '點上方按鈕加入動作，再加入等待。由上往下執行，每次修改都會儲存。'; $('details').append(hint);
+    recorderPanel(current);
     current.action.steps.forEach((step, index) => {
       const row = document.createElement('fieldset'), legend = document.createElement('legend'); legend.textContent = `第 ${index + 1} 步`; row.append(legend);
       const update = replacement => { const next = structuredClone(current.action); next.steps[index] = replacement; saveBinding(current.label, next); };
@@ -304,9 +305,78 @@ function audioFields(action, save, container) {
     status(audioDevices.failed ? '暫時讀不到音訊裝置，請稍後再試。' : '裝置清單已更新。', audioDevices.failed);
   } }));
 }
+// The same limits as hub-macros.
+const recordLimits = { steps: 256, sequenceSteps: 512, delayMs: 60000, totalDelayMs: 300000 };
+const totalDelay = steps => steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0);
+// Browser key codes and the names that hub-win32 can press.
+const keyNames = { Enter: 'Enter', NumpadEnter: 'Enter', Escape: 'Esc', Space: 'Space', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down' };
+const isModifier = ({ key, code }) => /^(Control|Shift|Alt|Meta|OS)(Left|Right)$/.test(code) || ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(key);
+const heldModifiers = event => [['ctrlKey', 'Ctrl'], ['altKey', 'Alt'], ['shiftKey', 'Shift'], ['metaKey', 'Win']].filter(([flag]) => event[flag]).map(([, name]) => name);
+function keyName({ key, code }) {
+  // Windows goes by the letter of the layout. An input method hides it, so then by position.
+  if (/^[a-z]$/i.test(key)) return key.toUpperCase();
+  // Keys that a program sends, MasterHub's own included, can come without a position.
+  const id = code || (key === ' ' ? 'Space' : /^[0-9]$/.test(key) ? `Digit${key}` : key);
+  return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id];
+}
+function recorderPanel(current) {
+  const steps = current.action.steps, panel = make('section', { className: 'recorder' });
+  panel.setAttribute('aria-label', '按鍵錄製');
+  const show = make('p', { className: 'recorder-keys' }), note = make('p');
+  note.setAttribute('role', 'status');
+  const start = make('button', { textContent: '開始錄製' }), stop = make('button', { textContent: '停止錄製並儲存', hidden: true }), cancel = make('button', { textContent: '放棄這次錄製', hidden: true });
+  note.textContent = '按「開始錄製」後，直接在鍵盤上照順序按一遍；按了什麼、中間停多久都會記下來。';
+  const listeners = new AbortController();
+  let recorded = [], last = null, pending = null, keys = 0;
+  const finish = (save, reason = '') => {
+    listeners.abort(); lock(false);
+    if (!save || !keys) { renderActions(); return status(save ? `${reason}沒有錄到按鍵，設定沒有變更。` : '已放棄這次錄製，設定沒有變更。'); }
+    const next = structuredClone(current.action); next.steps.push(...recorded);
+    return saveBinding(current.label, next).then(() => { if (reason && !$('save-status').classList.contains('error')) status(`${reason}已儲存前面錄到的 ${keys} 個按鍵。`); });
+  };
+  const add = (names, time) => {
+    const wait = last === null ? 0 : Math.min(Math.round(time - last), recordLimits.delayMs), added = wait > 0 ? [{ delay_ms: wait }] : [];
+    added.push({ action: { type: 'hotkey', keys: names } });
+    if (totalDelay(steps) + totalDelay(recorded) + wait > recordLimits.totalDelayMs) return finish(true, '等待時間合計已滿五分鐘，錄製自動停止。');
+    if (steps.length + recorded.length + added.length > recordLimits.sequenceSteps) return finish(true, '步驟已滿，錄製自動停止。');
+    recorded.push(...added); last = time; keys++;
+    show.textContent = recorded.slice(-9).map(step => step.action ? step.action.keys.join(' + ') : `等 ${step.delay_ms} 毫秒`).join(' → ');
+    note.textContent = `已錄到 ${keys} 個按鍵。`;
+    if (keys >= recordLimits.steps) finish(true, `已錄滿 ${recordLimits.steps} 個按鍵，錄製自動停止。`);
+  };
+  // Runs before the page and the browser see the key.
+  const take = event => { event.preventDefault(); event.stopImmediatePropagation(); };
+  const down = event => {
+    take(event);
+    if (event.repeat) return;
+    if (isModifier(event)) { pending = heldModifiers(event); return; }
+    pending = null;
+    const name = keyName(event);
+    if (!name) { note.textContent = '這個鍵目前不能用在巨集，已略過。可以用英文字母、數字列、F1–F24、方向鍵與常用編輯鍵。'; return; }
+    add([...heldModifiers(event), name], event.timeStamp);
+  };
+  // A modifier that was pressed and released by itself is a key of its own.
+  const up = event => { take(event); if (isModifier(event) && pending?.length) { const names = pending; pending = null; add(names, event.timeStamp); } };
+  start.onclick = () => {
+    if (busy || !connected) return;
+    if (steps.length >= recordLimits.sequenceSteps) return status('步驟已滿，請先移除一些再錄製。', true);
+    // Keeps every other control and save still until the recording ends.
+    lock(true);
+    start.hidden = true; stop.hidden = cancel.hidden = false; stop.disabled = cancel.disabled = false; stop.focus();
+    panel.classList.add('recording'); note.textContent = '錄製中，請開始按鍵。'; status('正在錄製按鍵…');
+    const options = { capture: true, signal: listeners.signal };
+    addEventListener('keydown', down, options); addEventListener('keyup', up, options); addEventListener('keypress', take, options);
+    addEventListener('blur', () => finish(true, '已離開這個視窗，錄製自動停止。'), { signal: listeners.signal });
+    addEventListener('beforeunload', event => event.preventDefault(), { signal: listeners.signal });
+  };
+  stop.onclick = () => finish(true); cancel.onclick = () => finish(false);
+  start.disabled = busy || !connected;
+  panel.append(make('h3', { textContent: '按鍵錄製' }), note, show, start, stop, cancel, make('small', { textContent: `${steps.length ? '錄到的步驟會接在現有步驟後面。' : ''}錄製時按鍵不會觸發這個網頁的功能；切換到別的視窗就會自動停止並儲存。Ctrl+W、Ctrl+T、Ctrl+N、Alt+Tab、Windows 鍵等由瀏覽器或 Windows 先收走，請不要在錄製時按，改用「快捷鍵」動作輸入。請不要錄密碼。` }));
+  $('details').append(panel);
+}
 async function saveBinding(label, action) {
   if (busy || !connected) return;
-  if (action.steps && (action.steps.length > 512 || action.steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0) > 300000)) return status('步驟太多或等待超過五分鐘，請減少後再試。', true);
+  if (action.steps && (action.steps.length > recordLimits.sequenceSteps || totalDelay(action.steps) > recordLimits.totalDelayMs)) return status('步驟太多或等待超過五分鐘，請減少後再試。', true);
   lock(true); status('正在儲存…');
   const next = structuredClone(config), p = next.profiles.find(p => p.id === next.active_profile_id);
   p.bindings = p.bindings.filter(b => b.model !== selected.model || b.control_index !== selected.index);

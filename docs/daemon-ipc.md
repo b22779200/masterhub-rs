@@ -47,6 +47,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `PUT /api/integrations/obs/config` | 本機 port、選填 password 或 clear_password；密碼只寫憑證庫，不寫 profiles.json |
 | `GET /api/autostart/status` | `{"status":"disabled"}`、`enabled`、`outdated`（登錄的是另一個位置）或 `unsupported`（不是 Windows）；讀不到時回傳 `503` 或 `422` 與可直接顯示的白話原因 |
 | `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的是同資料夾的 `hub-daemon-background.exe`（沒有它時才是 `hub-daemon.exe`），固定實機模式加系統匣，並帶入完整的 `--config` 路徑 |
+| `GET /api/audio/endpoints` | `{simulated, outputs, inputs}`，每個裝置只有不透明 `id` 與友善名稱 `name`。虛擬模式固定回傳示範裝置，不讀取真正的裝置；原生模式列出作用中的裝置，讀不到時（含非 Windows）回傳 `503`。`id` 每次啟動都不同，設定檔只存 `name` |
 | `GET /api/diagnostics/bundle` | 去敏診斷報告，只有數字、是非與程式內建的字詞；列不出裝置時 `modules` 為 `null` |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
@@ -103,6 +104,8 @@ cargo test --workspace
 ## 多動作與自動切換設定頁
 
 右側選擇「多動作（一鍵連發）」，點動作按鈕新增步驟，再點「加入等待」設定毫秒。每一步均可修改、上移、下移或移除，並自動儲存。「立即測試」顯示動作、等待與未執行步驟的結果；虛擬模式仍不會影響桌面。單一等待最多 60,000 毫秒、總等待最多 300,000 毫秒、最多 512 個步驟，沿用 `hub-macros` 的驗證限制。
+
+「按鍵錄製」只在前端進行：按下「開始錄製」後以 `keydown`／`keyup` 記錄，停止時一次以 `PUT /api/config` 存入同一格式，daemon 沒有錄製用的 API，也不記錄按鍵。每組按鍵是一個 `hotkey` 步驟，兩組之間以 `delay_ms` 記下實際間隔。上限與 `hub-macros` 相同：一次錄製 256 組、整個序列 512 步、單一等待 60,000 毫秒（更久以此計）、總等待 300,000 毫秒，到達上限自動停止並儲存已錄到的部分；`tests/http.rs` 會比對前端與 `hub-macros` 的數值。按住不放只算一次，也不記錄按住多久。
 
 原本的單動作 `action` JSON 不需遷移。多動作使用同一欄位，內容如下：
 
