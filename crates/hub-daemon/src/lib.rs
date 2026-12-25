@@ -9,4 +9,3 @@ pub mod pipe_connection;
 mod plugin_inspect;
 mod preview;
 pub mod server;
-mod shutdown;

@@ -1,13 +1,14 @@
 //! Native Windows user-mode backend for masterhub-rs.
 //!
 //! Provides:
-//! - Privacy-preserving dynamic HID device discovery (`Win32HidTransport`)
+//! - Privacy-preserving dynamic HID device discovery (`Win32HidDiscovery`)
 //! - Native desktop action execution (`Win32ActionBackend`: SendInput, Core Audio, URL/App launch)
 //! - Gentle read-only official MasterHUB coexistence detection (`OfficialSoftwareProbe`)
 
 pub mod audio;
 pub mod audio_endpoints;
 pub mod coexistence;
+pub mod console;
 pub mod foreground;
 pub mod hid;
 pub mod keys;
@@ -15,7 +16,7 @@ pub mod privacy;
 pub mod tray_win32;
 
 pub use coexistence::{CoexistenceMode, CoexistenceStatus, OfficialSoftwareProbe};
-pub use hid::{Win32HidTransport, COOLER_MASTER_VID};
+pub use hid::{Win32HidDiscovery, COOLER_MASTER_VID};
 pub use privacy::{is_safe_web_url, OpaqueIdHasher};
 
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};

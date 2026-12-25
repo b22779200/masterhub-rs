@@ -22,7 +22,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 ## 支援範圍
 
 - 虛擬模式提供 M0064、M4315、M003K、M032LE、M131E、M005S 六模組；經由虛擬 transport 注入報告，再經 `StandardModuleCodec` 與 `FlowDispatcher` 處理。
-- 原生模式使用 `Win32HidTransport` 探索並回傳既有去敏裝置描述。既有 transport 的實機輸入輪詢尚未實作，本次不改動該層，`native_input_available` 明確回傳 `false`；介面標示實機探索並停用模擬測試。
+- 原生模式經由 `hub-cmh` 讀取按鍵與傳送圖片，會把 15 鍵面板與螢幕旋鈕切到軟體控制，正常結束時切回內建模式；原廠軟體執行時不接觸任何模組。介面停用模擬測試。設定環境變數 `MASTERHUB_NO_HARDWARE=1` 時完全不接觸實機，供測試使用。
 - 旋鈕預設測試按壓，滾輪預設測試正向轉動，推桿預設測試移至 50%。旋鈕與滾輪也可由 API 傳入正負轉動量。
 - 動作沿用現有 `ActionKind`。音量動作使用設定中的固定百分比／步進量；現有 dispatcher 尚未依轉動方向或推桿位置改寫動作參數。
 - 在「目前設定頁」選單選擇「新增設定頁」即可建立空白頁；「切換設定頁」動作可指定已存在的頁面。此初版尚不提供重新命名或刪除設定頁。
@@ -34,7 +34,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | 方法與路徑 | 用途 |
 | --- | --- |
 | `GET /api/health` | `version`、`mode`、`dispatch_mode`、`active_profile_id`、`native_input_available` 與 `official_software`（呼叫官方軟體唯讀探測器） |
-| `GET /api/devices` | `{"devices":[...]}`；模擬器或 Win32 原生探索結果 |
+| `GET /api/devices` | `{"devices":[...],"modules":[...]}`；見下方「裝置清單」 |
 | `GET /api/config` | 完整 `AppConfig` |
 | `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |
 | `GET /api/config/export` | 呼叫 `hub_profiles::export_verified_clean()`，回傳 `{config, cleaned_count}`，不改動正在使用的設定；下載時只取 `config` |
@@ -78,6 +78,13 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 成功事件回應包含 `outcomes`（動作執行狀態與摘要）、`preview`、`held_keys_released`、`released_key_count`（此服務實例的累計快捷鍵釋放計數）與最新的 `active_profile_id`。每次測試結束都釋放快捷鍵，包含被匯入同意機制阻擋的失敗情況。模擬後切換的設定頁反映於執行中設定，重新啟動前如需保留請再儲存設定。
 
+## 裝置清單
+
+`GET /api/devices` 每次都回傳當下的狀態，模組接上或拔下後再讀一次即可。少了任何模組都是正常狀態，不是錯誤。
+
+- `modules`：固定六筆，依序為每種積木的 `{"model":"M4315","connected":true,"count":1}`，介面用它分辨哪些已接上。
+- `devices`：實際接上的裝置。欄位與先前相同，另加 `placement`：`{"column","row","columns","rows","rotation_degrees"}` 或 `null`。這是由 USB 連接埠推算的底座位置，**未經我們的實機核對**，見 [cmh-sdk 審查](cmh-sdk-review.md)。
+
 ## 套用圖示到螢幕
 
 `POST /api/display/apply`：
@@ -86,11 +93,13 @@ hub-daemon --serve --mode native --config work/profiles.json
 {"logical_id":"sim-m4315-0","model":"M4315","slot_index":0,"width":72,"height":72,"data_base64":"<PNG 或 GIF 的標準 base64>"}
 ```
 
-`logical_id` 取自 `GET /api/devices`，且機型必須相符；`slot_index` 在 M4315 為 0–14、M131E 為 0。圖片與尺寸限制和預覽相同：請求最多 90,000 bytes、檔案最多 65,536 bytes、來源每邊 1–256、目標每邊 1–144（省略時 72）。
+`logical_id` 取自 `GET /api/devices`，且機型必須相符；`slot_index` 在 M4315 為 0–14、M131E 為 0。圖片與尺寸限制和預覽相同：請求最多 90,000 bytes、檔案最多 65,536 bytes、來源每邊 1–256、目標每邊 1–144（省略時 72）。實際送出的尺寸一律是螢幕的尺寸（M4315 為 72×72，M131E 為 240×240），`width`、`height` 只檢查範圍。
 
 ```json
-{"status":"synced","frames":1,"chunks_sent":34,"cache_key_hex":"<32 字元>"}
+{"status":"synced","frames":1,"chunks_sent":7,"cache_key_hex":"<32 字元>"}
 ```
+
+原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。
 
 `frames` 與 `chunks_sent` 是這一次實際送出的幀數與封包數。同一位置的畫面相同時，`status` 為 `skipped_unchanged`，兩者皆為 0。GIF 目前只送第一幀，daemon 不播放動畫，也只保留這一幀。
 
@@ -99,10 +108,10 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `400` | 圖片、尺寸、機型或螢幕位置不正確，或裝置與機型不符 |
 | `404` | 找不到這個 `logical_id`；回應不含收到的內容 |
 | `413` | 請求或檔案太大 |
-| `422` | 這個裝置介面的輸出報告太短，不能接收圖片 |
-| `503` | 列不出裝置，或圖片沒有送完；下次會從第一個封包重送 |
+| `422` | 這個裝置介面不能接收這張圖片 |
+| `503` | 列不出裝置，或圖片沒有送出（例如原廠軟體正在執行）；下次會完整重送 |
 
-虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `Win32HidTransport` 寫入，HID 輪詢發現裝置拔除或讀取失敗時，會清除該裝置的畫面快取，所以重新接上後再套用一次就會完整重畫；daemon 不會自動重送。像素固定為 RGB565、低位元組在前，這是正規化協定的選擇。**實機的尺寸、像素格式與封包格式未經實機驗證**，`synced` 只代表傳輸層已接受，見[螢幕同步文件](display-sync.md)。
+虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `hub-cmh` 傳送。裝置拔除或讀取失敗時會清除該裝置的畫面快取，所以重新接上後再套用一次就會完整重畫；daemon 不會自動重送。圖片以 baseline JPEG 傳送，`chunks_sent` 是它需要的報告數，`synced` 只代表 Windows 已接受，見[螢幕同步文件](display-sync.md)。
 
 ## 外掛清單檢查
 

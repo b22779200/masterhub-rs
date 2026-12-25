@@ -1,6 +1,7 @@
 //! In-memory frame preparation for the display modules (`M4315` LCD keys, `M131E` dial).
 //!
-//! Pixels or whole PNG and GIF files go in, device-ready bytes come out. [`render_icon`]
+//! Pixels or whole PNG and GIF files go in, device-ready bytes come out, and
+//! [`encode_jpeg`] turns a frame into what the screens take. [`render_icon`]
 //! does it in one call. The pipeline is: [`SourceImage`] -> [`render`] (scale, crop, convert) -> [`RenderedFrame`] ->
 //! [`FrameCache`] (skip pictures already on the device). [`AnimatedIcon`] picks the frame to
 //! show at a given time.
@@ -11,6 +12,7 @@ mod animation;
 mod cache;
 mod decode;
 mod image;
+mod jpeg;
 
 pub use animation::{
     AnimatedIcon, AnimationFrame, FrameTick, LoopMode, FAST_FRAME_REPLACEMENT_MS,
@@ -22,6 +24,8 @@ pub use image::{
     render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
     MAX_SOURCE_SIDE, MAX_TARGET_SIDE,
 };
+
+pub use jpeg::encode_jpeg;
 
 use thiserror::Error;
 
@@ -51,6 +55,8 @@ pub enum DisplayError {
         format: &'static str,
         reason: String,
     },
+    #[error("picture cannot be turned into a JPEG of at most {max} bytes")]
+    JpegEncoding { max: usize },
     #[error("GIF has more than {max} frames")]
     TooManyFrames { max: usize },
     #[error("GIF holds more than {max} bytes of pixel data")]

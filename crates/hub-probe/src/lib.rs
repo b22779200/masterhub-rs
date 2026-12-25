@@ -1,17 +1,46 @@
-//! Read-only capture boundary. Never serialize transport descriptors or OS errors wholesale.
+//! Capture boundary. Never serialize transport descriptors or OS errors wholesale.
+//!
+//! `--scan` only lists devices. Everything that opens a real module needs a code that a person
+//! types into the window, see [`consent`].
+#[cfg(windows)]
+mod consent;
+#[cfg(windows)]
+mod control;
+#[cfg(windows)]
+mod pattern;
+
 use hub_hal::{DeviceDescriptor, HidTransport, ModuleModel, VirtualHubTransport};
-use hub_modules::ModuleRegistry;
-use hub_win32::{OfficialSoftwareProbe, OpaqueIdHasher, Win32HidTransport};
+use hub_modules::{ModuleCodec, ModuleRegistry};
+use hub_win32::{OfficialSoftwareProbe, OpaqueIdHasher, Win32HidDiscovery};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "hub-probe --scan [--virtual] | --listen [--virtual] [--max-events N] [--timeout-ms M]\nDefault listen limits: 1000 reports or 30000 ms. Windows native HID; virtual works on all platforms.\nRead-only; no elevation required. IDs change each invocation. --help shows this message.";
+const USAGE: &str = "hub-probe --scan [--virtual]
+hub-probe --listen [--virtual] [--max-events N] [--timeout-ms M]
+hub-probe --control [--virtual [--confirm]]
+
+--scan     lists the modules. Opens nothing for reading or writing.
+--listen   prints input reports. Default limits: 1000 reports or 30000 ms.
+--control  takes instructions from stdin until it ends: record, picture, backlight, light,
+           status, quit.
+Real modules (Windows only) are switched to software control for --listen and --control, because
+they send no input otherwise, and back at the end. This asks for a code in the window first and
+never works without one. No elevation required. IDs change each invocation.
+--virtual  uses simulated modules. --confirm asks for the code even then.";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mode {
+    Scan,
+    Listen,
+    Control,
+}
 
 #[derive(Debug, PartialEq)]
 struct Options {
-    listen: bool,
+    mode: Mode,
     virtual_hub: bool,
+    confirm: bool,
     max_events: u64,
     timeout: Duration,
 }
@@ -21,12 +50,16 @@ impl Options {
         let mut args = args.into_iter();
         let mut mode = None;
         let mut virtual_hub = false;
+        let mut confirm = false;
         let mut max_events = None;
         let mut timeout = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                "--scan" | "--listen" if mode.is_none() => mode = Some(arg == "--listen"),
+                "--scan" if mode.is_none() => mode = Some(Mode::Scan),
+                "--listen" if mode.is_none() => mode = Some(Mode::Listen),
+                "--control" if mode.is_none() => mode = Some(Mode::Control),
                 "--virtual" if !virtual_hub => virtual_hub = true,
+                "--confirm" if !confirm => confirm = true,
                 "--max-events" if max_events.is_none() => {
                     max_events = Some(number(args.next())?);
                 }
@@ -34,13 +67,16 @@ impl Options {
                 _ => return Err(USAGE),
             }
         }
-        let listen = mode.ok_or(USAGE)?;
-        if !listen && (max_events.is_some() || timeout.is_some()) {
+        let mode = mode.ok_or(USAGE)?;
+        let limited = max_events.is_some() || timeout.is_some();
+        if (mode != Mode::Listen && limited) || (confirm && (mode != Mode::Control || !virtual_hub))
+        {
             return Err(USAGE);
         }
         Ok(Self {
-            listen,
+            mode,
             virtual_hub,
+            confirm,
             max_events: max_events.unwrap_or(1000),
             timeout: Duration::from_millis(timeout.unwrap_or(30_000)),
         })
@@ -61,12 +97,24 @@ pub fn run(
         return writeln!(output, "{USAGE}").map_err(|_| "output unavailable");
     }
     let options = Options::parse(args)?;
-    let mut transport: Box<dyn HidTransport> = if options.virtual_hub {
-        Box::new(demo()?)
-    } else {
-        Box::new(Win32HidTransport::default())
-    };
-    capture(&mut *transport, &options, output)
+    match options.mode {
+        Mode::Scan if !options.virtual_hub => {
+            let devices = Win32HidDiscovery::default().discover();
+            scan(&devices.map_err(|_| "HID scan failed")?, false, output)
+        }
+        Mode::Scan => scan(
+            &demo()?.discover().map_err(|_| "HID scan failed")?,
+            true,
+            output,
+        ),
+        Mode::Listen if options.virtual_hub => capture(&mut demo()?, &options, output),
+        #[cfg(windows)]
+        Mode::Listen => control::listen(&options, output),
+        #[cfg(windows)]
+        Mode::Control => control::run(&options, output),
+        #[cfg(not(windows))]
+        _ => Err("real modules and --control need Windows"),
+    }
 }
 
 fn demo() -> Result<VirtualHubTransport, &'static str> {
@@ -109,6 +157,28 @@ fn scan_device(device: &DeviceDescriptor, id: &str) -> Value {
     })
 }
 
+fn scan(
+    devices: &[DeviceDescriptor],
+    virtual_hub: bool,
+    output: &mut impl Write,
+) -> Result<(), &'static str> {
+    let hasher = OpaqueIdHasher::with_random_session_salt();
+    let devices: Vec<_> = devices
+        .iter()
+        .map(|d| scan_device(d, &public_id(&hasher, d)))
+        .collect();
+    emit(
+        output,
+        &json!({
+            "schema_version": 1,
+            "virtual": virtual_hub,
+            "native_supported": cfg!(windows),
+            "official_software": OfficialSoftwareProbe::scan(),
+            "devices": devices,
+        }),
+    )
+}
+
 fn capture(
     transport: &mut dyn HidTransport,
     options: &Options,
@@ -117,18 +187,6 @@ fn capture(
     let devices = transport.discover().map_err(|_| "HID scan failed")?;
     let hasher = OpaqueIdHasher::with_random_session_salt();
     let ids: Vec<_> = devices.iter().map(|d| public_id(&hasher, d)).collect();
-    if !options.listen {
-        return emit(
-            output,
-            &json!({
-                "schema_version": 1,
-                "virtual": options.virtual_hub,
-                "native_supported": cfg!(windows),
-                "official_software": OfficialSoftwareProbe::scan(),
-                "devices": devices.iter().zip(&ids).map(|(d, id)| scan_device(d, id)).collect::<Vec<_>>()
-            }),
-        );
-    }
     let registry = ModuleRegistry::new();
     let start = Instant::now();
     let mut count = 0;
@@ -141,7 +199,6 @@ fn capture(
                 "HID read failed; reconnect or close competing hardware software and retry"
             })?;
             let Some(report) = report else { continue };
-            // An in-flight native read is bounded by hub-win32 (normally 5 ms).
             if start.elapsed() >= options.timeout {
                 break;
             }
@@ -211,16 +268,35 @@ fn report_event(
     let (safe, redacted) = redact_text(report);
     // Decode only sanitized bytes and use the public ID, never transport metadata.
     let semantic = match registry.get(&device.model) {
-        Some(codec) if !redacted => match codec.decode_input(id, &safe) {
-            Ok(events) => json!({"status": "decoded", "events": events}),
-            Err(_) => json!({"status": "unrecognized", "events": []}),
-        },
+        Some(codec) if !redacted => decode(codec, id, &[&safe]),
         _ => json!({"status": if redacted { "redacted" } else { "unsupported" }, "events": []}),
     };
+    event_line(&device.model, id, &safe, redacted, semantic, elapsed)
+}
+
+fn decode(codec: &dyn ModuleCodec, id: &str, frames: &[&[u8]]) -> Value {
+    let mut events = Vec::new();
+    for frame in frames {
+        match codec.decode_input(id, frame) {
+            Ok(more) => events.extend(more),
+            Err(_) => return json!({"status": "unrecognized", "events": []}),
+        }
+    }
+    json!({"status": "decoded", "events": events})
+}
+
+fn event_line(
+    model: &ModuleModel,
+    id: &str,
+    safe: &[u8],
+    redacted: bool,
+    semantic: Value,
+    elapsed: Duration,
+) -> Value {
     let hex: String = safe.iter().map(|b| format!("{b:02x}")).collect();
     json!({
         "elapsed_ms": elapsed.as_millis(), "logical_id": id,
-        "model": safe_model(&device.model), "len": report.len(), "hex": hex,
+        "model": safe_model(model), "len": safe.len(), "hex": hex,
         "payload_redacted": redacted, "semantic": semantic,
     })
 }
@@ -228,6 +304,7 @@ fn report_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_hal::DeviceCommand;
 
     #[test]
     fn arguments_reject_ambiguous_modes_and_unbounded_input() {
@@ -237,6 +314,9 @@ mod tests {
             vec!["--scan", "--max-events", "3"],
             vec!["--listen", "--timeout-ms", "-1"],
             vec!["--listen", "--max-events"],
+            vec!["--control", "--max-events", "3"],
+            vec!["--control", "--confirm"],
+            vec!["--listen", "--virtual", "--confirm"],
             vec!["--listen", "--max-events", "18446744073709551616"],
         ] {
             assert!(Options::parse(args.into_iter().map(String::from)).is_err());
@@ -290,10 +370,7 @@ mod tests {
                 "SYNTHETIC-PRIVATE".into(),
             ))
         }
-        fn write_output(&mut self, _: &str, _: &[u8]) -> Result<(), hub_hal::HalError> {
-            panic!("capture must never write")
-        }
-        fn write_feature(&mut self, _: &str, _: &[u8]) -> Result<(), hub_hal::HalError> {
+        fn send_command(&mut self, _: &str, _: &DeviceCommand) -> Result<(), hub_hal::HalError> {
             panic!("capture must never write")
         }
     }

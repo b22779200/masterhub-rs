@@ -22,4 +22,7 @@ hub-macros = { path = "../hub-macros" }
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.61", features = ["Win32_System_Console"] }
+hub-cmh = { path = "../hub-cmh" }
+
+[target.'cfg(windows)'.dev-dependencies]
+hub-cmh = { path = "../hub-cmh", features = ["simulator"] }

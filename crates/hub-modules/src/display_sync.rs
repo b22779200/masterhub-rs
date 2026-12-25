@@ -1,13 +1,12 @@
-//! Synchronous, caller-clocked display dispatch over the normalized HID protocol.
-//! Firmware compatibility of this envelope and `ReportChunker` is not yet verified.
+//! Synchronous, caller-clocked display dispatch: one JPEG per changed picture.
+//! That a module took a picture does not say that it shows it; the modules never answer.
 
-use crate::{ModuleError, ReportChunker};
-use hub_display::{AnimatedIcon, ByteOrder, ColorFormat, FrameCache, FrameKey, FrameTick};
-use hub_hal::{HidCapabilities, HidTransport, ModuleModel};
+use crate::ModuleError;
+use hub_display::{encode_jpeg, AnimatedIcon, FrameCache, FrameKey, FrameTick};
+use hub_hal::{
+    display_size, DeviceCommand, HidTransport, ModuleModel, IMAGE_BYTES_PER_REPORT, MAX_IMAGE_BYTES,
+};
 use std::collections::HashMap;
-
-/// Normalized display report ID; not a verified firmware command.
-pub const DISPLAY_REPORT_ID: u8 = 0x20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplaySyncOutcome {
@@ -27,7 +26,7 @@ struct DeviceDisplay {
 }
 
 /// Owns bindings and one success-only frame cache per opaque logical device ID.
-/// Calls are synchronous: a frame's reports are written in order without interleaving.
+/// Calls are synchronous: one picture is sent completely before the next.
 #[derive(Debug, Default)]
 pub struct DisplaySyncPipeline {
     devices: HashMap<String, DeviceDisplay>,
@@ -75,9 +74,8 @@ impl DisplaySyncPipeline {
         }
     }
 
-    /// Select a frame, skip confirmed duplicates, or send every chunk before committing.
-    /// `output_report_bytes` comes from the current transport's probed capabilities.
-    #[allow(clippy::too_many_arguments)] // Keep the public dispatch inputs explicit.
+    /// Select a frame, skip confirmed duplicates, or send all of it before committing.
+    /// The frame needs the exact size of the screen, see [`display_size`].
     pub fn sync_frame(
         &mut self,
         transport: &mut dyn HidTransport,
@@ -85,7 +83,6 @@ impl DisplaySyncPipeline {
         model: &ModuleModel,
         slot_index: u8,
         elapsed_ms: u64,
-        output_report_bytes: usize,
     ) -> Result<DisplaySyncOutcome, ModuleError> {
         validate_slot(model, slot_index)?;
         let device = self
@@ -99,51 +96,29 @@ impl DisplaySyncPipeline {
             .ok_or(ModuleError::DisplayIconNotBound { slot_index })?;
         let tick = icon.frame_at(elapsed_ms);
         let frame = &icon.frames()[tick.index].frame;
+        let side = display_size(model).map_or(0, |(_, side)| side);
+        if (frame.target().width(), frame.target().height()) != (side, side) {
+            return Err(ModuleError::DisplaySize { side });
+        }
         let key = frame.key();
         if !device.cache.needs_send(slot_index, key) {
             return Ok(DisplaySyncOutcome::SkippedUnchanged);
         }
-        let chunker = ReportChunker::new(
-            &HidCapabilities {
-                output_report_bytes,
-                input_report_bytes: 0,
-                feature_report_bytes: 0,
-                usage_page: 0,
-                usage: 0,
-            },
-            DISPLAY_REPORT_ID,
-        )?;
-        // Version, slot, dimensions, format, byte order, then device-ready pixels.
-        let target = frame.target();
-        let mut payload = vec![1, slot_index];
-        payload.extend_from_slice(&target.width().to_le_bytes());
-        payload.extend_from_slice(&target.height().to_le_bytes());
-        payload.push(match target.format() {
-            ColorFormat::Rgb565 => 0,
-            ColorFormat::Rgba8 => 1,
-        });
-        payload.push(match target.byte_order() {
-            ByteOrder::LittleEndian => 0,
-            ByteOrder::BigEndian => 1,
-        });
-        payload.extend_from_slice(frame.bytes());
-        let chunks = chunker.chunk(&payload)?;
+        let jpeg = encode_jpeg(frame, MAX_IMAGE_BYTES)?;
+        let reports_written = jpeg.len().div_ceil(IMAGE_BYTES_PER_REPORT);
         device.cache.invalidate(slot_index);
-        for (chunk_index, chunk) in chunks.iter().enumerate() {
-            transport
-                .write_output(logical_id, chunk)
-                .map_err(|source| ModuleError::DisplayWrite {
-                    slot_index,
-                    chunk_index,
-                    total_chunks: chunks.len(),
-                    source,
-                })?;
-        }
+        let command = DeviceCommand::ShowImage {
+            slot: slot_index,
+            jpeg,
+        };
+        transport
+            .send_command(logical_id, &command)
+            .map_err(|source| ModuleError::DisplayWrite { slot_index, source })?;
         device.cache.mark_sent(slot_index, key);
         Ok(DisplaySyncOutcome::Sent {
             frame_key: key,
             tick,
-            reports_written: chunks.len(),
+            reports_written,
         })
     }
 
@@ -157,10 +132,8 @@ impl DisplaySyncPipeline {
 }
 
 fn validate_slot(model: &ModuleModel, slot_index: u8) -> Result<(), ModuleError> {
-    let slots = match model {
-        ModuleModel::M4315 => 15,
-        ModuleModel::M131E => 1,
-        _ => return Err(ModuleError::UnsupportedModel(model.as_code().to_owned())),
+    let Some((slots, _)) = display_size(model) else {
+        return Err(ModuleError::UnsupportedModel(model.as_code().to_owned()));
     };
     if slot_index >= slots {
         return Err(ModuleError::InvalidDisplaySlot {

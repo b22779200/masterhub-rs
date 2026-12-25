@@ -35,6 +35,8 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 ```
 
+15 鍵面板與螢幕旋鈕要由本引擎接手後才會回報按鍵。接手時**面板畫面會先變黑，這是正常的**，套用圖示後才有畫面。從系統匣結束時會還給積木的內建模式；如果程式被強制關閉、面板停在黑畫面，請重新插拔底座的 USB。少接幾種積木沒有關係，接上或拔下時會自動更新。原廠軟體執行時，本引擎不會碰積木。
+
 實體模式會真的執行動作，請先用無風險的按鍵測試；編輯時可勾選「編輯保護」。六種積木都有模擬測試，但不同韌體的顯示、燈光、旋轉方向與推桿校正仍需實機驗證，請勿視為原廠完整替代品。退出本引擎後才能切回原廠軟體。一般操作不要求系統管理員權限，也不會自動提權。
 
 ## 切換耳機與喇叭、調整指定的聲音
@@ -53,11 +55,11 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 適用 15 鍵面板（M4315）與螢幕旋鈕（M131E）：
 
 1. 選一顆按鍵，按「上傳按鍵圖示」，選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。畫面上的積木會先顯示預覽。
-2. 按「套用到硬體螢幕」。成功時會顯示「已同步 1 幀至螢幕」與送出的封包數；圖示沒有改變時會顯示「畫面未變，命中快取略過重傳」。接了多個同款螢幕時，會先請您選擇要用哪一個。
+2. 按「套用到硬體螢幕」。送出後會顯示「已同步 1 幀至螢幕」與送出的封包數，請看積木確認是否真的出現；圖示沒有改變時會顯示「畫面未變，命中快取略過重傳」。接了多個同款螢幕時，會先請您選擇要用哪一個。
 
 請注意：
 
-- **實機螢幕顯示未經實機驗證**，顯示已同步也可能看不到圖示。請先用不重要的按鍵試，並歡迎去識別化後回報結果。虛擬模式只模擬傳送。
+- **實機螢幕顯示未經實機驗證**，顯示已同步只代表已經送出。請先用不重要的按鍵試，並歡迎去識別化後回報結果。虛擬模式只模擬傳送。
 - GIF 目前只會顯示第一幀。
 - 積木拔除後再接上，請重新套用一次。圖示只在本次開啟控制台期間保留，不會寫進設定檔。
 
@@ -159,7 +161,7 @@ Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定
 MasterHub 由 14 個元件組成，一般使用不需要認識它們。想進一步了解時：
 
 - [全部元件一覽](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
-- [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：唯讀的命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
+- [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
 - [`hub-plugins` 外掛開發契約](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)：外掛清單的格式與規則。
 - [本機 API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)：給想自行整合的開發者。
 
@@ -167,7 +169,7 @@ MasterHub 由 14 個元件組成，一般使用不需要認識它們。想進一
 
 1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from this project's Releases. Compare `Get-FileHash` output and extract the whole archive.
 2. In the extracted folder run `powershell -NoProfile -File .\scripts\start-masterhub.ps1`. The launcher waits for local health before opening your browser. No administrator rights or developer tools are required.
-3. Select a virtual control, choose an action and test it. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; firmware behavior still needs physical validation.
+3. Select a virtual control, choose an action and test it. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; the key panel turns black when the engine takes over, until you apply pictures. A normal exit gives it back; after a forced end, unplug the base and plug it in again. Firmware behavior still needs physical validation.
 
 Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
 

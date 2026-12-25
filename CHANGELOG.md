@@ -6,18 +6,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tested with a simulator only, not on hardware.
+- The key panel and the dial are switched to software control in native mode, also after a replug, and back at a normal end, including Ctrl+C, closing the console and signing out. Nothing is touched while the official software runs.
+- `HidTransport` takes a closed list of commands (`DeviceCommand`) instead of raw reports. Firmware updates, permanent memory and factory data cannot be reached.
+- `hub-probe --listen` lists what it will send and needs a code typed in its window before it opens a real module.
+- `quirks.toml`: `M4315`, `M032LE` and `M131E` have no lights.
+- Building needs Rust 1.88.
+
+### Removed
+- `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
+
 ### Added
-- **Modular 14-crate pure-Rust workspace**:
+- `GET /api/devices` also returns `modules` (which of the six are connected) and `placement` per device; `POST /api/display/apply` returns `verified: false` and a message in native mode. Existing fields are unchanged.
+- `hub-probe --control`: recording, test pictures, backlight and lights in one session that restores everything at the end.
+- `THIRD_PARTY_NOTICES.md`, also in the portable ZIP.
+- **Modular 15-crate pure-Rust workspace**:
   - `hub-hal`: dynamic HID capability abstraction, `config/quirks.toml` loader, and built-in 6-module `VirtualHubTransport`.
-  - `hub-modules`: 6-module `ModuleRegistry`, dynamic `ReportChunker` (64/320+ byte report slicing), LED target type mapping (`0=Base / 1=Fader / 2=Knob`), `MultiFaderPickupManager` soft-takeover filter, and `DisplaySyncPipeline` with frame cache.
+  - `hub-modules`: 6-module `ModuleRegistry`, `MultiFaderPickupManager` soft-takeover filter, and `DisplaySyncPipeline` with frame cache.
   - `hub-display`: integer center-crop/contain scaling, `RGB565`/`RGBA8` conversion, pure-Rust PNG/GIF decoding with decompression-bomb limits, animated frame scheduler, and 128-bit `FrameCache`.
   - `hub-actions` & `hub-macros`: everyday desktop actions (hotkeys, media, audio, URLs, app launch, brightness, profile switch), flat multi-action sequences, recorded macros, mid-run cancellation, and automatic anti-stuck-key release.
   - `hub-flow`: decoupled event router, atomic dual-backup profile persistence (`profiles.json` + `.prev.json`), revision conflict guard, and foreground-app auto-profile switching with manual fallback.
   - `hub-profiles`: two-stage community profile import review (`ProfileImportInspector`) with plain-language risk reports, forged-consent protection, Win+Enter Run-box macro detection, and `export_verified_clean` deep sanitizer.
   - `hub-integrations`: pure-Rust zero-async-runtime OBS WebSocket v5 client (RFC 6455 loopback runner), Discord Local RPC and Streamlabs Desktop named-pipe runners, Twitch Helix offline client, and `SecretStore` + Windows Credential Manager `OsSecretStore`.
   - `hub-tray` & `hub-autostart`: zero-WebView bilingual tray menu controller, single-instance mutex (`Local\masterhub-rs-daemon`), zero-UAC `HKCU\...\Run` autostart manager, and allowlist-only de-identified diagnostic bundle.
-  - `hub-win32`: user-mode dynamic `HidP_GetCaps` HID discovery & I/O, salted opaque logical IDs, Windows Core Audio (system, foreground app, named app, named endpoint, default output switcher), `SendInput` hotkeys/media, basename-only foreground window monitor, gentle official-software coexistence probe, and native `Shell_NotifyIconW` tray icon.
-  - `hub-probe`: read-only de-identified hardware scan & JSONL report capture CLI.
+  - `hub-win32`: user-mode dynamic `HidP_GetCaps` HID discovery, salted opaque logical IDs, Windows Core Audio (system, foreground app, named app, named endpoint, default output switcher), `SendInput` hotkeys/media, basename-only foreground window monitor, gentle official-software coexistence probe, and native `Shell_NotifyIconW` tray icon.
+  - `hub-probe`: de-identified hardware scan & JSONL report capture CLI.
   - `hub-plugins`: Phase 2 third-party plugin manifest validator and JSON-RPC 2.0 protocol contracts (preview-only; does not load external code).
   - `hub-daemon` + `hub-daemon-background` + `app/`: lightweight loopback HTTP/JSON IPC engine and browser-based 6-module visual block console (Traditional Chinese) with zero WebView overhead when closed.
 - **Portable Windows packaging & 3-job CI**:
@@ -26,6 +40,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `scripts/check-public-safety.py` and `.githooks/pre-commit` clean-room and de-identification safety gate.
 
 ### Fixed
+- Keys pressed between two reads are no longer missed, and a lost release cannot leave a hotkey held.
+- `3xKnob, 2x2` is recognized as `M003K`. The USB product ID is checked before the name, which is garbled while the key panel is in its built-in mode.
 - Correctly identified physical `M4315` (`15xKey w/ IPS, 4x3`) instead of misclassifying it as `M131E` during real Windows HID enumeration.
 - Shared a single `Win32HidTransport` instance between the native HID polling loop and HTTP server so device disconnect events reliably invalidate display frame caches.
 - Fixed a panic in `hub-macros` path scrubbing when a full-width space (`U+3000`) preceded a home path.

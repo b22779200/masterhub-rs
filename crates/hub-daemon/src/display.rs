@@ -1,9 +1,9 @@
-//! Puts one uploaded picture on a module screen. The normalized wire format is not verified on
-//! hardware, see `docs/display-sync.md`.
-use crate::preview::render_upload;
+//! Puts one uploaded picture on a module screen. Not verified on hardware yet, see
+//! `docs/display-sync.md`.
+use crate::preview::{parse_upload, render_upload};
 use crate::server::ApiResult;
-use hub_display::{AnimatedIcon, ColorFormat, LoopMode};
-use hub_hal::{HidTransport, ModuleModel};
+use hub_display::{AnimatedIcon, LoopMode};
+use hub_hal::{display_size, HidTransport, ModuleModel};
 use hub_modules::{DisplaySyncOutcome, DisplaySyncPipeline, ModuleError};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -16,7 +16,8 @@ pub(crate) fn apply(
     display: &SharedDisplay,
     transport: &mut dyn HidTransport,
 ) -> ApiResult {
-    let (body, icon) = render_upload(raw, ColorFormat::Rgb565)?;
+    let upload = parse_upload(raw)?;
+    let body = &upload.body;
     let id = body["logical_id"].as_str().ok_or((400, "請指定裝置"))?;
     let model = match body["model"].as_str() {
         Some("M4315") => ModuleModel::M4315,
@@ -27,6 +28,9 @@ pub(crate) fn apply(
         .as_u64()
         .and_then(|n| u8::try_from(n).ok())
         .ok_or((400, "這個機型沒有這個螢幕位置"))?;
+    // The picture has to fill the screen, whatever size the preview had.
+    let side = display_size(&model).map_or(0, |(_, side)| side);
+    let icon = render_upload(&upload.file, side, side)?;
     // Nothing plays animations yet, so keep one frame and not up to 120 per key.
     let icon = AnimatedIcon::new(icon.frames()[..1].to_vec(), LoopMode::Forever)
         .map_err(|_| (400, "invalid or unsupported image"))?;
@@ -50,14 +54,7 @@ pub(crate) fn apply(
             .map_err(|error| describe(&error))?;
     }
     let outcome = display
-        .sync_frame(
-            transport,
-            id,
-            &model,
-            slot,
-            0,
-            device.capabilities.output_report_bytes,
-        )
+        .sync_frame(transport, id, &model, slot, 0)
         .map_err(|error| describe(&error))?;
     let (status, frames, chunks) = match outcome {
         DisplaySyncOutcome::Sent {
@@ -79,7 +76,7 @@ fn describe(error: &ModuleError) -> (u16, &'static str) {
             503,
             "圖片沒有送完，請確認裝置已接好、原廠軟體已關閉，再試一次",
         ),
-        ModuleError::MalformedReport(_) => (422, "這個裝置介面不能接收圖片"),
+        ModuleError::DisplayEncoding(_) => (422, "這張圖片太複雜，無法轉成積木螢幕能用的大小"),
         _ => (500, "無法同步螢幕"),
     }
 }

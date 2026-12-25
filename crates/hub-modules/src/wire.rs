@@ -1,44 +1,17 @@
-//! Clean-room, configurable framing tools. Only LED target numbers are hardware-verified;
-//! the default frame layout is a normalized protocol, not a firmware compatibility claim.
-use crate::{
-    ControlEvent, FaderPickupFilter, ModuleCodec, ModuleError, RenderCommand, StandardModuleCodec,
-};
-use hub_hal::{HidCapabilities, ModuleModel};
+//! Per-model decoding of the normalized frames, and the pickup of the five faders.
+use crate::{ControlEvent, FaderPickupFilter, ModuleCodec, ModuleError, StandardModuleCodec};
+use hub_hal::ModuleModel;
 use serde::Deserialize;
 use std::collections::HashMap;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[repr(u8)]
-pub enum LedTargetType {
-    Base = 0,
-    Fader = 1,
-    Knob = 2,
-}
-impl LedTargetType {
-    pub fn for_model(model: &ModuleModel) -> Option<Self> {
-        match model {
-            ModuleModel::M0064 => Some(Self::Base),
-            ModuleModel::M005S => Some(Self::Fader),
-            ModuleModel::M003K | ModuleModel::M131E => Some(Self::Knob),
-            _ => None,
-        }
-    }
-    /// Normalized RGB command: opcode, verified target type, RGB, brightness.
-    pub fn encode_rgb(self, r: u8, g: u8, b: u8, brightness: u8) -> Vec<u8> {
-        vec![0x10, self as u8, r, g, b, brightness]
-    }
-}
 
 /// Per-model normalized wire strategy. Unsupported physical layouts can be supplied
 /// via `ModuleRegistry::register` without changing flow routing.
 pub struct WireModuleCodec {
     standard: StandardModuleCodec,
-    led_target: Option<LedTargetType>,
 }
 impl WireModuleCodec {
     pub fn for_model(model: ModuleModel) -> Result<Self, ModuleError> {
         Ok(Self {
-            led_target: LedTargetType::for_model(&model),
             standard: StandardModuleCodec::for_model(model)?,
         })
     }
@@ -64,20 +37,6 @@ impl ModuleCodec for WireModuleCodec {
             return Err(malformed("event is not supported by this module"));
         }
         self.standard.decode_input(device_id, report)
-    }
-    fn encode_render(&self, command: &RenderCommand) -> Result<Vec<u8>, ModuleError> {
-        match (command, self.led_target) {
-            (
-                RenderCommand::SetRgb {
-                    r,
-                    g,
-                    b,
-                    brightness,
-                },
-                Some(target),
-            ) => Ok(target.encode_rgb(*r, *g, *b, *brightness)),
-            _ => self.standard.encode_render(command),
-        }
     }
 }
 
@@ -115,7 +74,7 @@ impl ModuleRegistry {
     pub fn get(&self, model: &ModuleModel) -> Option<&dyn ModuleCodec> {
         self.codecs.get(model).map(Box::as_ref)
     }
-    /// Atomically apply optional `codec` and `led_target` fields from the existing
+    /// Atomically apply the optional `codec` field from the existing
     /// quirks.toml [[modules]] entries. Missing codec fields preserve current strategies.
     pub fn apply_quirks_toml(&mut self, input: &str) -> Result<(), ModuleError> {
         #[derive(Deserialize)]
@@ -127,30 +86,20 @@ impl ModuleRegistry {
         struct Entry {
             model: ModuleModel,
             codec: Option<String>,
-            led_target: Option<LedTargetType>,
         }
         let config: Config =
             toml::from_str(input).map_err(|_| malformed("invalid codec quirks TOML"))?;
         let mut replacements: Vec<Box<dyn ModuleCodec>> = Vec::new();
         for entry in config.modules {
             let Some(strategy) = entry.codec.as_deref() else {
-                if entry.led_target.is_some() {
-                    return Err(malformed("led_target requires codec = wire"));
-                }
                 continue;
             };
             match strategy {
-                "standard" if entry.led_target.is_none() => {
+                "standard" => {
                     replacements.push(Box::new(StandardModuleCodec::for_model(entry.model)?))
                 }
-                "wire" => {
-                    let mut codec = WireModuleCodec::for_model(entry.model)?;
-                    if entry.led_target.is_some() {
-                        codec.led_target = entry.led_target;
-                    }
-                    replacements.push(Box::new(codec));
-                }
-                _ => return Err(malformed("unsupported codec strategy or LED override")),
+                "wire" => replacements.push(Box::new(WireModuleCodec::for_model(entry.model)?)),
+                _ => return Err(malformed("unsupported codec strategy")),
             }
         }
         for codec in replacements {
@@ -161,80 +110,6 @@ impl ModuleRegistry {
 }
 fn malformed(message: &str) -> ModuleError {
     ModuleError::MalformedReport(message.into())
-}
-
-/// Normalized frame header: report ID (u8), zero-based sequence (u32 LE),
-/// frame count (u32 LE), payload length (u32 LE). Report ID is included in the limit.
-/// Empty payloads emit one header. This framing must be confirmed/overridden for firmware.
-#[derive(Debug, Clone)]
-pub struct ReportChunker {
-    report_bytes: usize,
-    report_id: u8,
-}
-impl ReportChunker {
-    pub const HEADER_BYTES: usize = 13;
-    pub fn new(capabilities: &HidCapabilities, report_id: u8) -> Result<Self, ModuleError> {
-        if capabilities.output_report_bytes <= Self::HEADER_BYTES {
-            return Err(malformed("output report has no payload capacity"));
-        }
-        Ok(Self {
-            report_bytes: capabilities.output_report_bytes,
-            report_id,
-        })
-    }
-    pub fn chunk(&self, payload: &[u8]) -> Result<Vec<Vec<u8>>, ModuleError> {
-        let capacity = (self.report_bytes - Self::HEADER_BYTES).min(u32::MAX as usize);
-        let count = payload.len().div_ceil(capacity).max(1);
-        let count32 = u32::try_from(count).map_err(|_| malformed("too many report chunks"))?;
-        let mut result = Vec::with_capacity(count);
-        for sequence in 0..count {
-            let start = sequence * capacity;
-            let data = &payload[start..payload.len().min(start.saturating_add(capacity))];
-            let mut report = vec![self.report_id];
-            report.extend_from_slice(&(sequence as u32).to_le_bytes());
-            report.extend_from_slice(&count32.to_le_bytes());
-            report.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            report.extend_from_slice(data);
-            result.push(report);
-        }
-        Ok(result)
-    }
-    /// Reassemble ordered reports; reject truncation, duplicates, missing chunks,
-    /// mismatched report IDs/counts, and oversized reports. Zero padding is accepted.
-    pub fn reassemble(&self, reports: &[Vec<u8>]) -> Result<Vec<u8>, ModuleError> {
-        if reports.is_empty() {
-            return Err(malformed("missing reports"));
-        }
-        let mut payload = Vec::new();
-        for (sequence, report) in reports.iter().enumerate() {
-            if report.len() < Self::HEADER_BYTES
-                || report.len() > self.report_bytes
-                || report[0] != self.report_id
-            {
-                return Err(malformed("invalid report boundary or ID"));
-            }
-            let number = |offset| {
-                u32::from_le_bytes([
-                    report[offset],
-                    report[offset + 1],
-                    report[offset + 2],
-                    report[offset + 3],
-                ]) as usize
-            };
-            let length = number(9);
-            if number(1) != sequence
-                || number(5) != reports.len()
-                || length > report.len() - Self::HEADER_BYTES
-                || report[Self::HEADER_BYTES + length..]
-                    .iter()
-                    .any(|b| *b != 0)
-            {
-                return Err(malformed("invalid report sequence or length"));
-            }
-            payload.extend_from_slice(&report[Self::HEADER_BYTES..Self::HEADER_BYTES + length]);
-        }
-        Ok(payload)
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -269,7 +144,7 @@ impl MultiFaderPickupManager {
 mod tests {
     use super::*;
     #[test]
-    fn registry_and_led_mapping() {
+    fn registry_decodes_only_what_each_module_has() {
         let registry = ModuleRegistry::new();
         for (model, opcode, count) in [
             (ModuleModel::M4315, 1, 15),
@@ -297,26 +172,6 @@ mod tests {
         assert!(registry
             .get(&ModuleModel::Unknown("future".into()))
             .is_none());
-        for (model, target) in [
-            (ModuleModel::M0064, 0),
-            (ModuleModel::M005S, 1),
-            (ModuleModel::M003K, 2),
-            (ModuleModel::M131E, 2),
-        ] {
-            assert_eq!(
-                registry
-                    .get(&model)
-                    .unwrap()
-                    .encode_render(&RenderCommand::SetRgb {
-                        r: 1,
-                        g: 2,
-                        b: 3,
-                        brightness: 4
-                    })
-                    .unwrap(),
-                vec![0x10, target, 1, 2, 3, 4]
-            );
-        }
     }
     #[test]
     fn quirks_switch_atomically_and_preserve_existing_config() {
@@ -324,95 +179,22 @@ mod tests {
         registry
             .apply_quirks_toml(include_str!("../../../config/quirks.toml"))
             .unwrap();
+        // Only the wire strategy rejects an event the module does not have.
+        let strict = |registry: &ModuleRegistry| {
+            let codec = registry.get(&ModuleModel::M005S).unwrap();
+            codec.decode_input("sim", &[1, 0, 1]).is_err()
+        };
+        assert!(strict(&registry));
         registry
             .apply_quirks_toml("[[modules]]\nmodel = 'M005S'\ncodec = 'standard'")
             .unwrap();
-        let cmd = RenderCommand::SetRgb {
-            r: 1,
-            g: 2,
-            b: 3,
-            brightness: 4,
-        };
-        assert_eq!(
-            registry
-                .get(&ModuleModel::M005S)
-                .unwrap()
-                .encode_render(&cmd)
-                .unwrap()
-                .len(),
-            5
-        );
+        assert!(!strict(&registry));
         assert!(registry.apply_quirks_toml("[[modules]]\nmodel='M005S'\ncodec='wire'\n[[modules]]\nmodel='M0064'\ncodec='invalid'").is_err());
-        assert_eq!(
-            registry
-                .get(&ModuleModel::M005S)
-                .unwrap()
-                .encode_render(&cmd)
-                .unwrap()
-                .len(),
-            5
-        );
+        assert!(!strict(&registry));
         registry
-            .apply_quirks_toml("[[modules]]\nmodel='M005S'\ncodec='wire'\nled_target='Knob'")
+            .apply_quirks_toml("[[modules]]\nmodel='M005S'\ncodec='wire'")
             .unwrap();
-        assert_eq!(
-            registry
-                .get(&ModuleModel::M005S)
-                .unwrap()
-                .encode_render(&cmd)
-                .unwrap()[1],
-            2
-        );
-    }
-    #[test]
-    fn dynamic_chunk_boundaries_and_reassembly() {
-        for limit in [14, 31, 64, 320, 1024] {
-            let caps = HidCapabilities {
-                input_report_bytes: 0,
-                output_report_bytes: limit,
-                feature_report_bytes: 0,
-                usage_page: 0,
-                usage: 0,
-            };
-            let chunker = ReportChunker::new(&caps, 7).unwrap();
-            let capacity = limit - ReportChunker::HEADER_BYTES;
-            for size in [
-                0,
-                1,
-                capacity - 1,
-                capacity,
-                capacity + 1,
-                capacity * 3,
-                2048,
-            ] {
-                let data: Vec<u8> = (0..size).map(|n| n as u8).collect();
-                let reports = chunker.chunk(&data).unwrap();
-                assert!(reports.iter().all(|r| r.len() <= limit));
-                assert_eq!(reports.len(), size.div_ceil(capacity).max(1));
-                assert_eq!(chunker.reassemble(&reports).unwrap(), data);
-                let mut padded = reports.clone();
-                for report in &mut padded {
-                    report.resize(limit, 0);
-                }
-                assert_eq!(chunker.reassemble(&padded).unwrap(), data);
-                let mut broken = reports.clone();
-                broken[0][1] = 1;
-                assert!(chunker.reassemble(&broken).is_err());
-            }
-            assert!(chunker.reassemble(&[]).is_err());
-            assert!(chunker.reassemble(&[vec![0; limit + 1]]).is_err());
-        }
-        assert!(ReportChunker::new(
-            &HidCapabilities {
-                input_report_bytes: 0,
-                output_report_bytes: 13,
-                feature_report_bytes: 0,
-                usage_page: 0,
-                usage: 0
-            },
-            0
-        )
-        .is_err());
+        assert!(strict(&registry));
     }
     #[test]
     fn five_faders_pick_up_independently_and_reset() {
