@@ -1,9 +1,10 @@
+use crate::audio_devices::{self, AudioLister};
 use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::native_hid_loop::NativeHidLoop;
 use crate::obs_connection::{ObsConnection, ObsSender};
 use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender, SharedStore};
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
@@ -85,6 +86,10 @@ impl ActionBackend for DaemonBackend {
             summary: match action {
                 ActionKind::Hotkey { .. } => "快捷鍵已模擬",
                 ActionKind::Media { .. } => "媒體控制已模擬",
+                ActionKind::Audio {
+                    op: AudioOp::SwitchDefaultOutput(name),
+                    ..
+                } => return Ok(simulated_switch(name)),
                 ActionKind::Audio { .. } => "音量調整已模擬",
                 ActionKind::OpenUrl { .. } => "開啟網頁已模擬",
                 _ => "動作已模擬",
@@ -100,11 +105,19 @@ impl ActionBackend for DaemonBackend {
     }
 }
 
+fn simulated_switch(name: &str) -> ActionOutcome {
+    ActionOutcome {
+        executed: true,
+        summary: format!("已模擬切換預設輸出到「{name}」"),
+    }
+}
+
 /// Everything that belongs to the signed-in user. Tests bring their own.
 pub struct UserServices {
     pub secrets: Box<dyn SecretStore>,
     pub autostart: AutostartFactory,
     pub pipes: PipeFactory,
+    pub audio: AudioLister,
 }
 
 impl UserServices {
@@ -113,16 +126,18 @@ impl UserServices {
             secrets: Box::new(OsSecretStore::new()),
             autostart: Box::new(autostart::of_this_user),
             pipes: pipe_connection::local_pipes(),
+            audio: audio_devices::of_this_computer(),
         }
     }
 
-    /// Autostart reports "unsupported" and no desktop app is ever running, so neither the
-    /// startup list nor the apps of the user are in reach.
+    /// Autostart reports "unsupported", no desktop app is ever running and no sound device can
+    /// be listed, so nothing of the user is in reach.
     pub fn detached(secrets: Box<dyn SecretStore>) -> Self {
         Self {
             secrets,
             autostart: Box::new(autostart::unsupported),
             pipes: pipe_connection::no_pipes(),
+            audio: audio_devices::none(),
         }
     }
 }
@@ -147,6 +162,7 @@ pub struct Server {
     discord: PipeConnection,
     streamlabs: PipeConnection,
     autostart: Autostart,
+    audio: AudioLister,
     pending_imports: HashMap<String, (Instant, PendingImport)>,
     next_review: u64,
 }
@@ -248,6 +264,7 @@ impl Server {
             discord,
             streamlabs,
             autostart,
+            audio: services.audio,
             pending_imports: HashMap::new(),
             next_review: 0,
         })
@@ -428,6 +445,10 @@ impl Server {
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
             ("GET", "/api/autostart/status") => return self.autostart.status(),
             ("PUT", "/api/autostart") => return self.autostart.configure(&req.body),
+            ("GET", "/api/audio/endpoints") => {
+                return audio_devices::describe(self.native, &self.audio)
+                    .map_err(|_| (503, "暫時讀不到這台電腦的音訊裝置"))
+            }
             ("GET", "/api/diagnostics/bundle") => return self.diagnostics(),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
             ("GET", "/api/tray/state") => return self.tray_state(),

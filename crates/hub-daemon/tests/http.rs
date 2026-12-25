@@ -1,11 +1,16 @@
+use hub_actions::ActionError;
 use hub_autostart::{
     AutostartManager, MemoryRegistry, RegistryBackend, RegistryError, SingleInstanceGuard,
     VALUE_NAME,
 };
+use hub_daemon::audio_devices::AudioLister;
 use hub_daemon::autostart::AutostartFactory;
 use hub_daemon::server::{Server, UserServices};
 use hub_flow::{AppConfig, AtomicProfileStore};
 use hub_integrations::MemorySecretStore;
+#[cfg(windows)]
+use hub_win32::audio_endpoints::list_audio_endpoints;
+use hub_win32::audio_endpoints::{AudioEndpoint, AudioFlow};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -98,6 +103,18 @@ impl Fixture {
         };
         Self {
             server: Server::bind_with(0, false, path.clone(), services).unwrap(),
+            path,
+        }
+    }
+    /// A native server that sees these sound devices and not those of the computer.
+    fn with_audio(audio: AudioLister) -> Self {
+        let path = new_config_path();
+        let services = UserServices {
+            audio,
+            ..UserServices::detached(Box::new(MemorySecretStore::new()))
+        };
+        Self {
+            server: Server::bind_with(0, true, path.clone(), services).unwrap(),
             path,
         }
     }
@@ -1606,4 +1623,144 @@ fn a_running_daemon_keeps_the_place_until_it_ends() {
     drop(first);
     Daemon::start(own).assert_serves();
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
+}
+
+fn device(id: &str, name: &str, flow: AudioFlow) -> AudioEndpoint {
+    AudioEndpoint {
+        id: id.into(),
+        name: name.into(),
+        flow,
+    }
+}
+
+#[test]
+fn virtual_mode_offers_invented_sound_devices() {
+    let mut f = Fixture::new(false);
+    let (status, list) = f.request("GET", "/api/audio/endpoints", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(
+        list,
+        json!({
+            "simulated": true,
+            "outputs": [
+                {"id": "virtual-speakers", "name": "主喇叭（模擬）"},
+                {"id": "virtual-headphones", "name": "耳機（模擬）"}
+            ],
+            "inputs": [{"id": "virtual-microphone", "name": "麥克風（模擬）"}]
+        })
+    );
+}
+
+#[test]
+fn native_mode_lists_real_devices_without_their_windows_ids() {
+    const RAW: &str = "{0.0.0.00000000}.{12345678-1234-1234-1234-123456789abc}";
+    let mut f = Fixture::with_audio(Box::new(|flow| {
+        Ok(match flow {
+            AudioFlow::Output => vec![
+                device("audio:0a1b", "耳機 (USB Audio)", flow),
+                device("audio:2c3d", "喇叭 (Realtek)", flow),
+                // None of these may reach the page.
+                device(RAW, "Leaky ID", flow),
+                device("audio:4e5f", RAW, flow),
+                device("audio:6071", "  ", flow),
+                device("audio:8293", "Wrong direction", AudioFlow::Input),
+            ],
+            AudioFlow::Input => vec![device("audio:a4b5", "麥克風 (USB Audio)", flow)],
+        })
+    }));
+    let (status, list) = f.request("GET", "/api/audio/endpoints", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(
+        list,
+        json!({
+            "simulated": false,
+            "outputs": [
+                {"id": "audio:0a1b", "name": "耳機 (USB Audio)"},
+                {"id": "audio:2c3d", "name": "喇叭 (Realtek)"}
+            ],
+            "inputs": [{"id": "audio:a4b5", "name": "麥克風 (USB Audio)"}]
+        })
+    );
+}
+
+#[test]
+fn unreadable_sound_devices_give_a_plain_message_and_no_details() {
+    let mut f = Fixture::with_audio(Box::new(|_| {
+        Err(ActionError::ExecutionFailed("0x80070005 secret".into()))
+    }));
+    let (status, body) = f.request("GET", "/api/audio/endpoints", Value::Null);
+    assert_eq!(status, 503);
+    assert_eq!(body, json!({"error": "暫時讀不到這台電腦的音訊裝置"}));
+}
+
+/// Reads the list of the computer that runs the tests; it changes nothing there.
+#[cfg(windows)]
+#[test]
+fn devices_of_this_computer_never_show_a_windows_id() {
+    let mut f = Fixture::with_audio(Box::new(list_audio_endpoints));
+    let (status, body) = f.request("GET", "/api/audio/endpoints", Value::Null);
+    assert!(status == 200 || status == 503, "{status}");
+    let text = body.to_string().to_ascii_lowercase();
+    assert!(!text.contains("}.{") && !text.contains("{0.0."));
+    if status == 200 {
+        assert!(body["outputs"].is_array() && body["inputs"].is_array());
+    }
+}
+
+#[test]
+fn output_switch_and_every_volume_target_are_saved_and_simulated() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    let audio = |target: Value, op: Value| json!({"type":"audio","target":target,"op":op});
+    let list = [
+        (
+            audio(
+                json!("DefaultOutput"),
+                json!({"SwitchDefaultOutput": "耳機（模擬）"}),
+            ),
+            "已模擬切換預設輸出到「耳機（模擬）」",
+        ),
+        (
+            audio(json!("DefaultInput"), json!("ToggleMute")),
+            "音量調整已模擬",
+        ),
+        (
+            audio(json!("ForegroundApp"), json!({"StepPercent": -5})),
+            "音量調整已模擬",
+        ),
+        (
+            audio(
+                json!({"NamedApp": "Spotify.exe"}),
+                json!({"SetPercent": 40}),
+            ),
+            "音量調整已模擬",
+        ),
+        (
+            audio(
+                json!({"NamedEndpoint": "主喇叭（模擬）"}),
+                json!({"StepPercent": 5}),
+            ),
+            "音量調整已模擬",
+        ),
+    ];
+    cfg["profiles"][0]["bindings"] = list
+        .iter()
+        .enumerate()
+        .map(|(index, (action, _))| {
+            json!({"model":"M4315","control_index":index,"label":"聲音","action":action,"awaiting_import_consent":false})
+        })
+        .collect();
+    let (status, saved) = f.request("PUT", "/api/config", cfg);
+    assert_eq!(status, 200);
+    for (index, (action, summary)) in list.iter().enumerate() {
+        assert_eq!(&saved["profiles"][0]["bindings"][index]["action"], action);
+        let (status, result) = f.request(
+            "POST",
+            "/api/simulate/event",
+            json!({"model":"M4315","control_index":index}),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(result["outcomes"][0]["executed"], true);
+        assert_eq!(result["outcomes"][0]["summary"], *summary);
+    }
 }
