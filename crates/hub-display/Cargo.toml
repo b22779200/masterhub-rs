@@ -6,5 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+gif = { version = "0.14", default-features = false, features = ["std"] }
+png = "0.18"
 serde.workspace = true
 thiserror.workspace = true

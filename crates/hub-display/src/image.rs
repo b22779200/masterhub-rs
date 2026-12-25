@@ -93,12 +93,12 @@ impl DisplayTarget {
     }
 }
 
-/// Decoded picture supplied by the caller, held as RGBA.
+/// Decoded picture, held as RGBA.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceImage {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: Vec<u8>,
 }
 
 impl SourceImage {
@@ -306,7 +306,12 @@ fn pack_rgb565(r: u8, g: u8, b: u8) -> u16 {
     (u16::from(r >> 3) << 11) | (u16::from(g >> 2) << 5) | u16::from(b >> 3)
 }
 
-fn check_size(what: &'static str, width: u32, height: u32, max: u32) -> Result<(), DisplayError> {
+pub(crate) fn check_size(
+    what: &'static str,
+    width: u32,
+    height: u32,
+    max: u32,
+) -> Result<(), DisplayError> {
     if (1..=max).contains(&width) && (1..=max).contains(&height) {
         Ok(())
     } else {

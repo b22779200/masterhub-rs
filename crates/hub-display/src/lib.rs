@@ -1,14 +1,15 @@
 //! In-memory frame preparation for the display modules (`M4315` LCD keys, `M131E` dial).
 //!
-//! Decoded pixels go in, device-ready bytes come out. The pipeline is:
-//! [`SourceImage`] -> [`render`] (scale, crop, convert) -> [`RenderedFrame`] ->
+//! Pixels or whole PNG and GIF files go in, device-ready bytes come out. [`render_icon`]
+//! does it in one call. The pipeline is: [`SourceImage`] -> [`render`] (scale, crop, convert) -> [`RenderedFrame`] ->
 //! [`FrameCache`] (skip pictures already on the device). [`AnimatedIcon`] picks the frame to
 //! show at a given time.
 //!
-//! No system fonts, image decoders, OS calls or external binaries.
+//! No system fonts, C libraries, OS calls or external binaries.
 
 mod animation;
 mod cache;
+mod decode;
 mod image;
 
 pub use animation::{
@@ -16,6 +17,7 @@ pub use animation::{
     MAX_ANIMATION_BYTES, MAX_ANIMATION_FRAMES, MIN_FRAME_DELAY_MS,
 };
 pub use cache::{FrameCache, FrameKey};
+pub use decode::{decode_png, render_icon, MAX_DECODED_BYTES, MAX_DECODE_FRAMES, MAX_DECODE_SIDE};
 pub use image::{
     render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
     MAX_SOURCE_SIDE, MAX_TARGET_SIDE,
@@ -42,4 +44,15 @@ pub enum DisplayError {
     ZeroLoopCount,
     #[error("animation frames have different display targets")]
     MixedTargets,
+    #[error("not a PNG or GIF file")]
+    UnknownImageFormat,
+    #[error("{format} file is damaged or not supported: {reason}")]
+    InvalidImage {
+        format: &'static str,
+        reason: String,
+    },
+    #[error("GIF has more than {max} frames")]
+    TooManyFrames { max: usize },
+    #[error("GIF holds more than {max} bytes of pixel data")]
+    DecodedImageTooLarge { max: usize },
 }
