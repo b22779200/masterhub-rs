@@ -8,6 +8,7 @@ use crate::now_playing::png;
 use crate::pictures::{fit, KEY_SIDE};
 use crate::preview::encode_base64;
 use crate::server::ApiResult;
+use crate::weather::{Report, Sky, Weather, WeatherReader};
 use hub_display::{
     decode_png, render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
 };
@@ -52,6 +53,28 @@ pub(crate) enum Word {
     CodexSession,
     CodexWeek,
     Sessions,
+    Clear,
+    Clouds,
+    Overcast,
+    Fog,
+    Drizzle,
+    Rain,
+    Snow,
+    Thunder,
+    Weather,
+    NoPlace,
+}
+fn sky(sky: Sky) -> (Word, [u8; 3]) {
+    match sky {
+        Sky::Clear => (Word::Clear, AMBER),
+        Sky::Clouds => (Word::Clouds, SOFT),
+        Sky::Overcast => (Word::Overcast, SOFT),
+        Sky::Fog => (Word::Fog, SOFT),
+        Sky::Drizzle => (Word::Drizzle, CYAN),
+        Sky::Rain => (Word::Rain, CYAN),
+        Sky::Snow => (Word::Snow, INK),
+        Sky::Thunder => (Word::Thunder, RED),
+    }
 }
 
 /// One picture of the dial, before it is drawn. Equal ones look the same.
@@ -70,6 +93,7 @@ pub(crate) enum Reading {
     /// `true` for Codex.
     Usage(bool, Option<Usage>),
     Date(Clock),
+    Weather(Report),
 }
 fn doing(agent: Option<Agent>) -> (Word, [u8; 3]) {
     match agent.map_or(Doing::Closed, |agent| agent.doing) {
@@ -151,17 +175,24 @@ pub(crate) struct Gauges {
     shared: Arc<Mutex<Shared>>,
     volume: Arc<VolumeReader>,
     agents: Agents,
+    weather: Arc<WeatherReader>,
     simulated: bool,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Gauges {
     /// `simulated`: invented values for virtual mode. `sensors`: whether this computer may be asked.
-    pub fn new(simulated: bool, sensors: bool, volume: Arc<VolumeReader>) -> Self {
+    pub fn new(
+        simulated: bool,
+        sensors: bool,
+        volume: Arc<VolumeReader>,
+        weather: Arc<WeatherReader>,
+    ) -> Self {
         let mut gauges = Self {
             shared: Arc::default(),
             volume,
             agents: Agents::new(simulated, sensors),
+            weather,
             simulated,
             stop: None,
             thread: None,
@@ -217,6 +248,7 @@ impl Gauges {
         let now = match face {
             DialFace::Clock => return Reading::Clock(sensors::clock()),
             DialFace::Volume => return self.volume(),
+            DialFace::Weather => return Reading::Weather(self.weather.latest()),
             DialFace::Date => return Reading::Date(sensors::clock()),
             DialFace::Claude => {
                 return Reading::Agent(Word::Claude, self.agents.latest(About::Claude).claude)
@@ -285,8 +317,13 @@ impl Gauges {
             DialFace::CodexUsage => (self.agents.latest(About::Usage).codex_usage).map(Usage::json),
             _ => None,
         };
+        let weather = (face == DialFace::Weather).then(|| match self.weather.latest() {
+            Report::Known(weather) => weather.json(),
+            Report::NoPlace => json!("no_place"),
+            Report::Unknown => Value::Null,
+        });
         let now = self.latest(face);
-        json!({"agent": agent, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
+        json!({"weather": weather, "agent": agent, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
             "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory,
             "download": now.download, "upload": now.upload})
     }
@@ -368,7 +405,7 @@ fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
 const SIDE: u32 = 240;
 /// White on black: digits of two sizes, and below them the words, four in a row.
 static GLYPHS: &[u8] = include_bytes!("../assets/dial-glyphs.png");
-const SHEET: (u32, u32) = (960, 532);
+const SHEET: (u32, u32) = (960, 568);
 const LARGE: (u32, u32) = (60, 96);
 const SMALL: (u32, u32) = (26, 40);
 const WORD: (u32, u32) = (210, 36);
@@ -437,6 +474,20 @@ impl Pen {
                 if let Some(count) = several(agent) {
                     sketch.counted(count, 44, SOFT);
                 }
+            }
+            Reading::Weather(Report::Known(weather)) => {
+                let (word, color) = sky(weather.sky);
+                sketch.wide_word(word as u32, 120, 26, color);
+                sketch.text(&format!("{}°", weather.now), LARGE, 126, 74, INK);
+                sketch.text(&range(weather), SMALL, 120, 172, SOFT);
+            }
+            Reading::Weather(report) => {
+                let word = match report {
+                    Report::NoPlace => Word::NoPlace,
+                    _ => Word::Weather,
+                };
+                sketch.text("--", LARGE, 120, 66, INK);
+                sketch.word(word as u32, 164, SOFT);
             }
             Reading::Usage(codex, used) => {
                 let (word, percent, color) = usage(codex, used);
@@ -525,6 +576,19 @@ impl Pen {
                     None => sketch.bar(100, color),
                 }
             }
+            Reading::Weather(Report::Known(weather)) => {
+                let (word, color) = sky(weather.sky);
+                sketch.large_word(word as u32, 14, color);
+                sketch.text(&format!("{}°", weather.now), LARGE, 126, 74, INK);
+                sketch.large_text(&range(weather), 176, SOFT);
+            }
+            Reading::Weather(report) => {
+                let word = match report {
+                    Report::NoPlace => Word::NoPlace,
+                    _ => Word::Weather,
+                };
+                value(word, "--".into(), None, INK, INK);
+            }
             Reading::Usage(codex, used) => {
                 let (word, percent, color) = usage(codex, used);
                 let text = known(percent, "%");
@@ -551,7 +615,12 @@ impl Pen {
         } else if phase == "paused" {
             ([58u8, 60, 69], [15u8, 14, 19], [255u8, 169, 46], "已暫停")
         } else {
-            ([85u8, 54, 18], [15u8, 14, 19], [255u8, 176, 87], "倒數中")
+            let status = if phase == "counting" {
+                "計時中"
+            } else {
+                "倒數中"
+            };
+            ([85u8, 54, 18], [15u8, 14, 19], [255u8, 176, 87], status)
         };
         let mut pixels = vec![0u8; (SIDE * SIDE * 3) as usize];
         for y in 0..SIDE {
@@ -625,6 +694,11 @@ impl Pen {
         );
         SourceImage::from_rgba8(SIDE, SIDE, rgba).ok()
     }
+}
+
+/// The lowest and the highest temperature of the day.
+fn range(weather: Weather) -> String {
+    format!("{}/{}°", weather.low, weather.high)
 }
 
 /// For a processor or graphics card: fine, warm, hot.
@@ -834,6 +908,11 @@ mod tests {
         Arc::new(Box::new(move || level))
     }
 
+    fn nowhere() -> Arc<WeatherReader> {
+        let nowhere = std::path::Path::new("nowhere/profiles.json");
+        Arc::new(WeatherReader::open(nowhere, true, false))
+    }
+
     #[test]
     fn every_value_has_a_picture_of_its_own_that_fits_the_round_screen() {
         let pen = Pen::new().unwrap();
@@ -886,6 +965,15 @@ mod tests {
     fn agents() -> Vec<Reading> {
         let agent = |doing, count| Some(Agent { doing, count });
         let usage = |weekly, percent| Some(Usage { weekly, percent });
+        let weather = |sky, now| {
+            let (low, high) = (-18, 35);
+            Reading::Weather(Report::Known(Weather {
+                sky,
+                now,
+                low,
+                high,
+            }))
+        };
         vec![
             Reading::Agent(Word::Claude, None),
             Reading::Agent(Word::Codex, agent(Doing::Idle, 3)),
@@ -896,6 +984,10 @@ mod tests {
             Reading::Usage(false, None),
             Reading::Usage(false, usage(true, 100)),
             Reading::Usage(true, usage(false, 72)),
+            Reading::Weather(Report::NoPlace),
+            Reading::Weather(Report::Unknown),
+            weather(Sky::Clear, 31),
+            weather(Sky::Drizzle, -12),
         ]
     }
 
@@ -941,10 +1033,10 @@ mod tests {
 
     #[test]
     fn virtual_mode_and_tests_never_ask_this_computer() {
-        let gauges = Gauges::new(true, true, reader(Some((9, true))));
+        let gauges = Gauges::new(true, true, reader(Some((9, true))), nowhere());
         assert!(gauges.thread.is_none());
         assert_eq!(gauges.volume(), Reading::Percent(Word::Volume, Some(50)));
-        let gauges = Gauges::new(false, false, reader(Some((9, true))));
+        let gauges = Gauges::new(false, false, reader(Some((9, true))), nowhere());
         assert!(gauges.thread.is_none());
         assert_eq!(gauges.volume(), Reading::Percent(Word::Muted, Some(9)));
         let none = Reading::Degrees(Word::CpuTemperature, None);

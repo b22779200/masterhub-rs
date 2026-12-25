@@ -20,7 +20,7 @@ use hub_display::{
 };
 use hub_flow::{
     AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, KeyFace, Light,
-    MarqueeSpeed, Profile, Resting,
+    MarqueeSpeed, PictureTurn, Profile, Resting,
 };
 use hub_hal::{display_size, DeviceCommand, HidTransport, ModuleModel};
 use hub_modules::ControlId;
@@ -36,7 +36,7 @@ use std::{fs, io};
 
 /// The blocks of `app/model.js` in the order of the built-in pictures, with their short names.
 /// `tests/console.rs` compares both lists.
-pub const BLOCKS: [(&str, &str); 45] = [
+pub const BLOCKS: [(&str, &str); 46] = [
     ("play", "播放"),
     ("next", "下一首"),
     ("prev", "上一首"),
@@ -75,6 +75,7 @@ pub const BLOCKS: [(&str, &str); 45] = [
     ("dimmer", "暗一點"),
     ("type_text", "常用文字"),
     ("timer", "計時器"),
+    ("stopwatch", "碼表"),
     ("page-next", "下一頁"),
     ("page-prev", "上一頁"),
     ("page-first", "第一頁"),
@@ -146,6 +147,10 @@ pub fn block_of(action: &BindingAction) -> &'static str {
             ActionKind::StepBrightness { step: 0.. } => "brighter",
             ActionKind::StepBrightness { .. } => "dimmer",
             ActionKind::TypeText { .. } => "type_text",
+            ActionKind::Timer {
+                mode: hub_actions::TimerMode::Stopwatch,
+                ..
+            } => "stopwatch",
             ActionKind::Timer { .. } => "timer",
             ActionKind::ScreensOff => "screens-off",
             ActionKind::ExternalPlugin {
@@ -560,7 +565,7 @@ impl Wanted {
         let block = block.unwrap_or(BLOCKS.len() - 1);
         let state_kind = match id {
             "mute" => StateKind::SystemMute,
-            "timer" => StateKind::Timer(binding.control_index),
+            "timer" | "stopwatch" => StateKind::Timer(binding.control_index),
             _ => StateKind::None,
         };
         Self::Key {
@@ -591,6 +596,7 @@ struct Wishes {
     /// dispatcher is busy with the very movement that needs it.
     moved: [Option<Wanted>; 5],
     lights: Vec<Light>,
+    turns: Vec<PictureTurn>,
     /// Keys that show a value instead of their picture.
     key_faces: Vec<KeyFace>,
     resting: Option<Resting>,
@@ -623,6 +629,7 @@ impl Wishes {
             screens: SCREENS.iter().map(on).collect(),
             moved: GESTURES.map(|gesture| moved(gesture).as_ref().map(Wanted::of)),
             lights: page.map(|p| p.lights.clone()).unwrap_or_default(),
+            turns: dispatcher.picture_turns().to_vec(),
             key_faces: page.map(|p| p.key_faces.clone()).unwrap_or_default(),
             resting: page.and_then(|p| p.resting.clone()),
         }
@@ -883,6 +890,8 @@ fn tint_red_border(frame: &RenderedFrame, side: u32) -> RenderedFrame {
         .unwrap_or_else(|| frame.clone())
 }
 
+/// Of a title that moves.
+const MOST_FRAMES: i32 = 150;
 /// Where the title is on a screen of 240 pixels: left, top, right, bottom.
 pub(crate) const SONG_TITLE: [i32; 4] = [26, 152, 214, 182];
 
@@ -1011,7 +1020,8 @@ fn compose_dial_cover_animation(
     let font_px = (side as i32 * 22 / 240).max(12);
     let title_rect: (i32, i32, i32, i32) = SONG_TITLE.map(|n| side as i32 * n / 240).into();
     let avail_w = title_rect.2 - title_rect.0;
-    let title_w = hub_win32::text::measure_text_width(display_title, font_px, true);
+    let width = |text: &str| hub_win32::text::measure_text_width(text, font_px, true);
+    let title_w = width(display_title);
 
     if marquee_speed == MarqueeSpeed::Off || title_w <= avail_w || title_w == 0 {
         hub_win32::text::draw_text_rgba(
@@ -1042,10 +1052,21 @@ fn compose_dial_cover_animation(
         MarqueeSpeed::Fast => (10, 200u32),
         MarqueeSpeed::Off => unreachable!(),
     };
+    // Every step is as wide as any other, whatever the title. So a very long one has to end earlier,
+    // or there would be too many pictures.
+    let most = MOST_FRAMES * step_px - 60;
+    let mut short = display_title.to_owned();
+    while title_w > most && width(&short) > most && short.pop().is_some() {}
+    let display_title = if short.len() < display_title.len() {
+        &format!("{}…", short.trim_end())
+    } else {
+        display_title
+    };
     let spaced = format!("{display_title}      ");
-    let cycle_w = hub_win32::text::measure_text_width(&spaced, font_px, true).max(title_w + 48);
+    let cycle_w =
+        hub_win32::text::measure_text_width(&spaced, font_px, true).max(width(display_title) + 48);
     let doubled = format!("{spaced}{display_title}");
-    let frame_count = (cycle_w / step_px).clamp(16, 60) as usize;
+    let frame_count = (cycle_w / step_px).max(2) as usize;
     let mut frames = Vec::with_capacity(frame_count);
     for i in 0..frame_count {
         let mut bytes = base.clone();
@@ -1089,6 +1110,8 @@ struct Panel {
     simulated: bool,
     /// How its pictures are turned to be upright.
     turns: u8,
+    /// The same, as it follows from how the module is mounted.
+    mounted: u8,
     /// What is bound to each key, `None` before the first round.
     bound: Vec<Option<Source>>,
     sent: Vec<bool>,
@@ -1111,6 +1134,7 @@ impl Panel {
             model,
             simulated,
             turns: 0,
+            mounted: 0,
             bound: vec![None; slots],
             sent: vec![false; slots],
             failures: 0,
@@ -1222,12 +1246,7 @@ impl<T: HidTransport> Keeper<T> {
             let panel = self.panels.entry(id.clone()).or_insert_with(new);
             // While the place is not known, the last one counts.
             let turns = device.placement.map(|p| p.turns_to_upright());
-            if let Some(turns) = turns.filter(|turns| *turns != panel.turns) {
-                panel.turns = turns;
-                lock(display).turn_pictures(id, turns);
-                panel.sent.fill(false);
-                panel.begin_again(now);
-            }
+            panel.mounted = turns.unwrap_or(panel.mounted);
         }
     }
 
@@ -1240,6 +1259,16 @@ impl<T: HidTransport> Keeper<T> {
         moved: Option<(Gesture, Option<u8>)>,
     ) -> Option<Duration> {
         self.look_for_panels(now);
+        for (id, panel) in &mut self.panels {
+            let own = wishes.turns.iter().find(|own| own.model == panel.model);
+            let turns = own.map_or(panel.mounted, |own| own.turns);
+            if turns != panel.turns {
+                panel.turns = turns;
+                lock(&self.display).turn_pictures(id, turns);
+                panel.sent.fill(false);
+                panel.begin_again(now);
+            }
+        }
         let (volume_percent, muted) = self.gauges.volume_state();
         let needs_temp = wishes
             .lights
@@ -1801,6 +1830,7 @@ impl HidTransport for Simulated {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::weather::WeatherReader;
     use hub_flow::Glow;
     use hub_hal::{DeviceCommand, DeviceDescriptor, HalError, VirtualHubTransport};
     use std::sync::atomic::AtomicUsize;
@@ -1911,6 +1941,11 @@ mod tests {
                     false,
                     false,
                     Arc::new(Box::new(|| Some((35, false)))),
+                    Arc::new(WeatherReader::open(
+                        &folder.join("profiles.json"),
+                        false,
+                        false,
+                    )),
                 )),
                 backlight: Arc::new(Backlight::open(&folder.join("profiles.json"))),
                 timers: SharedTimers::default(),
@@ -2376,6 +2411,49 @@ mod tests {
         assert_eq!(sent(&mut bench, 0), [(false, 80), (true, 60)]);
         lock(&bench.keeper.display).on_device_disconnected(PANEL);
         assert_eq!(sent(&mut bench, 0), [(false, 80)]);
+    }
+
+    #[test]
+    fn the_user_can_turn_the_pictures_of_a_module() {
+        let mut bench = Bench::new();
+        bench.bind_dial("播放", play());
+        assert_eq!(bench.after(0).len(), 15);
+        assert_eq!(bench.hub.take(DIAL).len(), 1);
+        let turn = |turns| PictureTurn {
+            model: ModuleModel::M131E,
+            turns,
+        };
+        bench.config.picture_turns = vec![turn(1)];
+        assert_eq!(bench.after(0).len(), 0, "only the dial");
+        assert_eq!(bench.hub.take(DIAL).len(), 1);
+        assert_eq!(bench.keeper.panels[DIAL].turns, 1);
+        assert_eq!(bench.after(0).len() + bench.hub.take(DIAL).len(), 0);
+        bench.config.picture_turns.clear();
+        bench.after(0);
+        assert_eq!(bench.hub.take(DIAL).len(), 1);
+        assert_eq!(bench.keeper.panels[DIAL].turns, 0, "as it is mounted");
+    }
+
+    #[test]
+    fn a_title_moves_as_fast_whatever_its_length() {
+        let song = |title: String| NowPlaying {
+            title,
+            artist: String::new(),
+            playing: true,
+            thumbnail: None,
+        };
+        let step = |letters: usize| {
+            let title = "字".repeat(letters);
+            let icon = song_face(&song(title.clone()), MarqueeSpeed::Normal, 240).unwrap();
+            let frames = icon.frames().len() as i32;
+            assert!(frames <= MOST_FRAMES + 2, "{frames}");
+            let width = hub_win32::text::measure_text_width(&title, 22, true) + 48;
+            (frames, f64::from(width) / f64::from(frames))
+        };
+        let (few, short) = step(10);
+        let (more, long) = step(30);
+        assert!(few < more && (short - long).abs() < 0.8, "{short} {long}");
+        assert!(step(400).0 > 100);
     }
 
     #[test]

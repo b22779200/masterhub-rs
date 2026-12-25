@@ -1,4 +1,4 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
@@ -38,6 +38,8 @@ let liveState = { muted: false, volume_percent: null, temperature_c: null, timer
 // The walls: what the engine has and the first picture of each, the picture or film that is being prepared, and how far that is.
 let wall = null, film = null, making = null; const covers = new Map();
 // How bright the screens are, and what can be opened or makes a sound on this computer. `null` until somebody needs it.
+/** Where the weather is asked for; `undefined` until somebody needs it. `found`: what a search has found. */
+let weather, found = null, elsewhere = false;
 let bright = null, apps = null, loud = [];
 
 const trying = () => ui.mode === 'try';
@@ -106,11 +108,12 @@ function status(text, error = false, saved = false) {
 /* ---------- saving: shown at once, sent one at a time, reported as saved only after the engine says so ---------- */
 const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
-const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id });
+const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns) });
+const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns]);
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
 function change(edit, { typing = null, select = false, delay = 0, always = false, raw = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
-  const before = snapshot(), was = JSON.stringify([config.profiles, config.active_profile_id]);
+  const before = snapshot(), was = wholeText();
   // An edit is for the use that each knob has now, and knows of no other.
   const views = raw ? [] : config.profiles.filter(p => p.bindings.some(b => b.mode)).map(p => {
     const now = new Map(p.bindings.map(b => [cid(b.model, b.control_index), usesOn(p)(b.model, b.control_index)])), of = (model, index) => now.get(cid(model, index)) || 0, all = p.bindings;
@@ -119,7 +122,7 @@ function change(edit, { typing = null, select = false, delay = 0, always = false
   edit(config);
   for (const { p, of, all, text } of views) p.bindings = JSON.stringify(p.bindings) === text ? all : outOfModes(all, p.bindings, of);
   if (page()) sharePages(config, config.active_profile_id);
-  if (JSON.stringify([config.profiles, config.active_profile_id]) === was) return true;
+  if (wholeText() === was) return true;
   if (!typing || typing !== typingKey) { undoStack.push(before); if (undoStack.length > 50) undoStack.shift(); }
   typingKey = typing; if (select) manualPage = true;
   queueSave(delay); refresh();
@@ -155,6 +158,7 @@ function undo() {
   if (!undoStack.length || trying() || recording || !connected) return;
   cut = null; const before = undoStack.pop(), active = config.active_profile_id;
   config.profiles = before.profiles;
+  if (before.turned) config.picture_turns = before.turned; else delete config.picture_turns;
   if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
   queueSave(); refresh(); renderPanel(); toast('已復原');
@@ -280,8 +284,8 @@ function fillPictures(root) {
 }
 
 /* ---------- frame ---------- */
-const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['wall', 'video', '十五屏拼圖牆'], ['rest', 'timer', '待機畫面'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
-const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['rest', 'timer', '待機畫面', '停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間'], ['bright', 'sun', '螢幕亮度', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
+const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['wall', 'video', '十五屏拼圖牆'], ['rest', 'timer', '待機畫面'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度和方向'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
+const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['rest', 'timer', '待機畫面', '停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間'], ['bright', 'sun', '螢幕亮度和方向', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
 function refresh() {
   $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
@@ -357,6 +361,7 @@ function renderModule(box) {
       : `<p class="soft">方向：${turnName(turn)}</p><div class="row-buttons"><button data-do="place:${m}">換位置</button>${turnButton(m)}<button data-do="off:${m}">拿下來</button></div>`) +
     untried(m) + (native && here && HAS_SCREEN.includes(m) ? '<p class="soft">MasterHub 接手後，裝置的螢幕會先變黑，這是正常的。</p>' : '') +
     `<div class="block"><h3>${here ? '設定這個模組' : '沒接上也能先設定、試按'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>` +
+    (HAS_SCREEN.includes(m) ? turnBox(m) : '') +
     (here || !devicesKnown ? '' : `<div class="block"><h3>怎麼接上？</h3><ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈，這裡會自己更新。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul></div>`);
 }
 const knowsPlaces = () => Object.keys(places).length > 0;
@@ -399,12 +404,35 @@ function dialChoice(face) {
     ? `<h3 id="marquee-title">長歌名跑馬燈速度</h3><div class="seg" role="group" aria-labelledby="marquee-title">${[['slow', '慢速'], ['normal', '適中'], ['fast', '快速'], ['off', '不捲動']].map(([val, text]) => `<button data-do="marquee:${val}" aria-pressed="${speed === val}">${text}</button>`).join('')}</div><p class="soft">左邊的圖和旋鈕上的畫面同步。沒有在播歌時，會顯示動作的圖示。</p>`
     : '';
   return `<h3 id="dial-title">平常顯示什麼？</h3><div class="tiles faces" role="group" aria-labelledby="dial-title">${[['icon', '動作的圖示'], ['own', '自己的圖片'], ...DIAL_FACES].map(([kind, text]) => `<button class="tile" data-do="dial:${kind}" aria-pressed="${now === kind}">${text}</button>`).join('')}</div>${marqueeBox}
-  <p class="soft">轉動時會直接顯示目前音量，例如 45%；停手 1.5 秒就回到平常的樣子。${degrees ? ' 溫度大約兩秒更新一次，80 度以上變橘色，90 度以上變紅色。' : ''}${graphics ? ' 顯示卡目前只讀得到 NVIDIA 的。' : ''}${degrees || graphics ? ' 讀不到的會顯示「--」。' : ''}</p>${config.profiles.length > 1 ? '<div class="row-buttons"><button data-do="dialall">每一組按鍵都這樣顯示</button></div>' : ''}`;
+  <p class="soft">轉動時會直接顯示目前音量，例如 45%；停手 1.5 秒就回到平常的樣子。${degrees ? ' 溫度大約兩秒更新一次，80 度以上變橘色，90 度以上變紅色。' : ''}${graphics ? ' 顯示卡目前只讀得到 NVIDIA 的。' : ''}${degrees || graphics ? ' 讀不到的會顯示「--」。' : ''}</p>${now === 'weather' ? weatherBox() : ''}${config.profiles.length > 1 ? '<div class="row-buttons"><button data-do="dialall">每一組按鍵都這樣顯示</button></div>' : ''}`;
 }
 /** What a key with a screen shows: the picture of its action, or a value of this computer. */
 function keyChoice(id) {
   const { index } = parseCid(id), now = page().key_faces?.find(f => f.slot === index)?.face || '';
-  return `<label class="field">這顆平常顯示什麼？<select id="key-face"><option value="">動作的圖示或自己的圖片</option>${KEY_FACES.map(([face, text]) => `<option value="${face}" ${face === now ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now ? '<p class="soft">數值會一直顯示在這顆鍵上，按下去還是做原本設定的事。大約兩秒更新一次；讀不到的會顯示「--」。</p>' : ''}`;
+  return `<label class="field">這顆平常顯示什麼？<select id="key-face"><option value="">動作的圖示或自己的圖片</option>${KEY_FACES.map(([face, text]) => `<option value="${face}" ${face === now ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now ? '<p class="soft">數值會一直顯示在這顆鍵上，按下去還是做原本設定的事。大約兩秒更新一次；讀不到的會顯示「--」。</p>' : ''}${now === 'weather' ? weatherBox() : ''}`;
+}
+/** Which place the weather is for. Nothing is asked from the internet before there is one. */
+function weatherBox() {
+  if (weather === undefined) { quietly(loadWeather()); return '<div class="card"><h3>哪裡的天氣？</h3><p>正在讀…</p></div>'; }
+  const own = weather && !PLACES.some(p => p.name === weather.name), search = elsewhere || own;
+  return `<div class="card"><h3>哪裡的天氣？</h3><label class="field">地點<select id="weather-place"><option value="">不查天氣</option>${PLACES.map(({ name }) => `<option ${!search && weather?.name === name ? 'selected' : ''}>${name}</option>`).join('')}<option value="other" ${search ? 'selected' : ''}>其他地方…</option></select></label>${search ? `${own ? `<p>現在是：<b>${esc(weather.name)}</b></p>` : ''}<div class="find-place"><label class="field">城市名稱<input id="weather-name" data-field="weather-name" maxlength="60" placeholder="例如：東京、Osaka"></label><button data-do="weatherfind">查詢</button></div>${found ? found.length ? `<div class="tiles faces">${found.map((p, i) => `<button class="tile" data-do="weatherpick:${i}">${esc(p.name)}<small>${esc(p.area)}</small></button>`).join('')}</div>` : '<p>找不到，換英文名稱再試一次。</p>' : ''}` : ''}<p class="soft">選了地點才會連網：有畫面在顯示天氣時，大約每 20 分鐘問一次，只送出那個地點的大約座標。資料來源：Open-Meteo.com（CC BY 4.0）。</p></div>`;
+}
+async function loadWeather() { weather = (await api('weather')).place; renderPanel(); }
+async function setWeather(place) {
+  try { weather = (await api('weather', 'PUT', { place })).place; elsewhere = false; found = null; toast(place ? `天氣改成「${place.name}」了，幾秒後就會顯示` : '不查天氣了'); } catch (error) { toast(error.detail || error.message); }
+  renderPanel(); setTimeout(() => { pollActivity(); refreshValues(); }, 2500);
+}
+document.addEventListener('change', event => {
+  if (event.target.id !== 'weather-place') return;
+  const { value } = event.target; found = null; elsewhere = value === 'other';
+  if (elsewhere) renderPanel(); else setWeather(PLACES.find(p => p.name === value) || null);
+});
+document.addEventListener('keydown', event => { if (event.target.id === 'weather-name' && event.key === 'Enter') { event.preventDefault(); DO.weatherfind(); } });
+/** For pictures that stand askew on the real thing: how they are turned before they are sent. */
+const pictureTurn = model => config.picture_turns?.find(t => t.model === model)?.turns ?? null;
+function turnBox(model) {
+  const own = pictureTurn(model), now = own ?? activity.panels.find(p => p.model === model)?.turns ?? 0, choices = [['auto', '自動'], [0, '不轉'], [1, '90 度'], [2, '180 度'], [3, '270 度']];
+  return `<div class="card"><h3>${model === 'M4315' ? '15 鍵螢幕' : '螢幕旋鈕'}的圖歪了？</h3><p class="soft">平常會照模組裝的方向自動轉正。實際看到的圖還是歪的，才需要按這裡；只改裝置上的圖，左邊的預覽一直是正的。</p><div class="row-buttons"><button class="main" data-do="picturn:${model}:${(now + 1) % 4}">${icon('rotate-cw', 16)}圖片轉 90 度</button>${own === null ? '' : `<button data-do="picturn:${model}:auto">回到自動</button>`}</div>${ui.adv ? `<div class="seg" role="group" aria-label="圖片轉幾度">${choices.map(([n, text]) => `<button data-do="picturn:${model}:${n}" aria-pressed="${(own ?? 'auto') === n}">${text}</button>`).join('')}</div>` : ''}<p>現在：${own === null ? '自動' : '自己設定'}，轉了 ${now * 90} 度</p></div>`;
 }
 /** A useful start: the time in the middle, the processor on the left, the graphics card on the right. */
 const restFaces = () => [[0, 'cpu_temperature'], [2, 'clock'], [4, 'gpu_temperature'], [5, 'cpu_load'], [7, 'memory'], [9, 'gpu_load'], [10, 'download'], [12, 'volume'], [14, 'upload']].map(([slot, face]) => ({ slot, face }));
@@ -415,7 +443,7 @@ function renderRest(box) {
   const pick = i => { const own = rest.faces.find(f => f.slot === i)?.face || ''; return `<label class="field">第 ${i + 1} 顆<select data-rest="${i}"><option value="">不顯示</option>${KEY_FACES.map(([face, text]) => `<option value="${face}" ${face === own ? 'selected' : ''}>${text}</option>`).join('')}</select></label>`; };
   box.innerHTML = head('待機畫面', `「${esc(pageName(page()))}」這組按鍵停手一會兒，15 個螢幕就改成顯示你選的數值。`) + `<label class="check"><input id="rest-on" type="checkbox" ${rest ? 'checked' : ''}>使用待機畫面</label>` + (rest ? `
     <label class="field">多久沒按就出現？<select id="rest-after">${[...times, ...times.some(([n]) => n === now) ? [] : [[now, `${now} 秒`]]].map(([n, words]) => `<option value="${n}" ${n === now ? 'selected' : ''}>${words}</option>`).join('')}</select></label>
-    <h3>每一顆顯示什麼？</h3><p class="soft">左邊的圖就是待機時的樣子。</p><div class="rest-keys">${[...Array(15).keys()].map(pick).join('')}</div>
+    <h3>每一顆顯示什麼？</h3><p class="soft">左邊的圖就是待機時的樣子。</p><div class="rest-keys">${[...Array(15).keys()].map(pick).join('')}</div>${rest.faces.some(f => f.face === 'weather') ? weatherBox() : ''}
     <div class="row-buttons"><button data-do="restfill">幫我排好</button>${config.profiles.length > 1 ? '<button data-do="restall">每一組按鍵都這樣</button>' : ''}</div>` : '') +
     '<ul class="bullets soft"><li>第一下按鍵只會叫回平常的畫面，再按一次才執行動作。旋鈕和滾輪不受影響。</li><li>拼圖牆正在播時，先播拼圖牆。</li><li>顯示卡目前只讀得到 NVIDIA 的；讀不到的會顯示「--」。</li></ul>';
   const edit = fn => { change(next => fn(pageOf(next))); renderPanel(); refreshValues(); };
@@ -526,24 +554,27 @@ function actionFields(get, set, box) {
     box.append(make('p', { className: 'soft', textContent: '直接送出文字，不會覆蓋你的剪貼簿。換行會自動按 Enter；匯出乾淨設定檔時會自動清空內容。' }));
   } else if (action.type === 'timer') {
     const mode = field('模式', make('select'), 'timer-mode');
-    mode.append(make('option', { value: 'pomodoro', textContent: '番茄鐘（專注 25 分／休息 5 分）' }), make('option', { value: 'countdown', textContent: '一般倒數計時' }));
+    mode.append(make('option', { value: 'pomodoro', textContent: '番茄鐘（專注 25 分／休息 5 分）' }), make('option', { value: 'countdown', textContent: '一般倒數計時' }), make('option', { value: 'stopwatch', textContent: '碼表（從零往上數）' }));
+    const counts = action.mode === 'stopwatch';
     mode.value = action.mode || 'countdown';
-    mode.onchange = () => edit(next => { next.mode = mode.value; if (mode.value === 'pomodoro' && next.seconds < 60) next.seconds = 1500; }, true);
+    mode.onchange = () => edit(next => { next.mode = mode.value; if (mode.value !== 'stopwatch' && next.seconds < 60) Object.assign(next, { seconds: mode.value === 'pomodoro' ? 1500 : 300, flash_seconds: 6 }); }, true);
+    if (!counts) {
     const mins = field('時間（分鐘）', make('input', { type: 'number', min: 1, max: 1440, value: Math.max(1, Math.round((action.seconds || 300) / 60)) }), 'timer-mins');
     mins.onchange = () => { const n = Number(mins.value); if (!Number.isFinite(n) || n < 1 || n > 1440) return void ($('field-error').textContent = '請填 1 到 1440 分鐘。'); edit(next => { next.seconds = Math.round(n * 60); }); };
     const flash = field('時間到閃燈幾秒？（1 到 30）', make('input', { type: 'number', min: 1, max: 30, value: action.flash_seconds ?? 6 }), 'timer-flash');
     flash.onchange = () => { const n = Number(flash.value); if (!Number.isInteger(n) || n < 1 || n > 30) return void ($('field-error').textContent = '請填 1 到 30 秒。'); edit(next => { next.flash_seconds = n; }); };
+    }
     if (!ui.pending && ui.sel) {
       const { model, index } = parseCid(ui.sel), active = liveState.timers?.find(t => t.model === model && t.control_index === index);
       const badgeText = active ? `${active.phase === 'flashing' ? '時間到！閃燈中' : active.phase === 'paused' ? '已暫停' : '計時中'} ${active.display}` : '尚未啟動';
       const badgeCls = active ? `timer-badge ${active.phase}` : 'timer-badge paused';
       const row = make('div', { className: 'row-buttons' },
-        make('button', { type: 'button', textContent: active?.phase === 'running' ? '暫停計時' : '開始計時', onclick: async () => { try { const r = await api('timers/toggle', 'POST', { model, control_index: index, seconds: action.seconds, mode: action.mode, flash_seconds: action.flash_seconds }); toast(r.summary); await pollActivity(); renderPanel(); } catch (e) { toast(e.detail || e.message); } } }),
+        make('button', { type: 'button', textContent: ['running', 'counting'].includes(active?.phase) ? '暫停計時' : '開始計時', onclick: async () => { try { const r = await api('timers/toggle', 'POST', { model, control_index: index, seconds: action.seconds, mode: action.mode, flash_seconds: action.flash_seconds }); toast(r.summary); await pollActivity(); renderPanel(); } catch (e) { toast(e.detail || e.message); } } }),
         make('button', { type: 'button', textContent: '重設', onclick: async () => { try { await api('timers/reset', 'POST', { model, control_index: index }); toast('已重設計時器'); await pollActivity(); renderPanel(); } catch (e) { toast(e.detail || e.message); } } })
       );
       box.append(make('p', {}, '目前狀態：', make('span', { className: badgeCls, textContent: badgeText })), row);
     }
-    box.append(make('p', { className: 'soft', textContent: '按一下開始或暫停，長按 0.5 秒可直接重設並回到原本圖示；時間到時所有亮燈模組（含底座）會閃燈提醒。' }));
+    box.append(make('p', { className: 'soft', textContent: counts ? '按一下開始或暫停，長按 0.5 秒歸零並回到原本圖示。時間會顯示在這顆鍵上；超過 100 分鐘改成「時:分」。' : '按一下開始或暫停，長按 0.5 秒可直接重設並回到原本圖示；時間到時所有亮燈模組（含底座）會閃燈提醒。' }));
   }
   else if (/_brightness$/.test(action.type)) {
     const steps = action.type === 'step_brightness', now = steps ? Math.abs(action.step) : action.level;
@@ -1026,9 +1057,9 @@ function renderBright(box) {
   if (!bright) { box.innerHTML = head('螢幕亮度', '正在問螢幕…'); return; }
   const now = bright.modules || { keys: 100, dial: 100, dim_after_seconds: null, dim_to: 10 }, level = bright.computer.length ? Math.round(bright.computer.reduce((sum, n) => sum + n, 0) / bright.computer.length) : null, slider = (id, text, value, min) => `<label class="field">${text}　<output id="${id}-text">${value}%</output><input class="slider" id="${id}" type="range" min="${min}" max="100" value="${value}"></label>`;
   const waits = [['', '不要自動變暗'], [60, '1 分鐘'], [300, '5 分鐘'], [600, '10 分鐘'], [1800, '30 分鐘'], [3600, '1 小時']]; if (now.dim_after_seconds && !waits.some(([n]) => n === now.dim_after_seconds)) waits.push([now.dim_after_seconds, `${now.dim_after_seconds} 秒`]);
-  box.innerHTML = head('螢幕亮度', '每一組按鍵都一樣。') + `<div class="card"><h3>MasterHub 的螢幕</h3>${slider('light-keys', '15 鍵螢幕', now.keys, 1)}${slider('light-dial', '螢幕旋鈕', now.dial, 1)}
+  box.innerHTML = head('螢幕亮度和方向', '每一組按鍵都一樣。') + `<div class="card"><h3>MasterHub 的螢幕</h3>${slider('light-keys', '15 鍵螢幕', now.keys, 1)}${slider('light-dial', '螢幕旋鈕', now.dial, 1)}
     <label class="field">多久沒用就變暗？<select id="light-after">${waits.map(([n, text]) => `<option value="${n}" ${n === (now.dim_after_seconds ?? '') ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now.dim_after_seconds ? slider('light-dim', '變暗到', now.dim_to, 1) + '<p class="soft">碰任何一顆按鍵、旋鈕、滾輪或推桿就會亮回來，那一下也照樣有作用。</p>' : ''}<label class="check"><input id="light-away" type="checkbox" ${bright.dark_when_away ? 'checked' : ''}>電腦鎖定、睡眠或螢幕關掉時，裝置的螢幕和燈也關掉</label><p class="soft">回來就自動恢復。想自己關，可以把「關掉裝置的螢幕和燈」放到一顆按鍵上，碰任何一顆就回來。</p>${bright.modules ? '' : '<p class="soft">還沒設定過，現在是裝置自己的亮度。你一調整，之後就照這裡的。</p>'}</div>
-    <div class="card"><h3>電腦的螢幕</h3>${level === null ? '<p>這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕。</p>' : slider('light-computer', bright.computer.length > 1 ? `${bright.computer.length} 個螢幕一起` : '亮度', Math.max(5, level), 5)}<p class="soft">也可以讓旋鈕、滾輪、推桿或按鍵來調：點圖上的那一顆，選「電腦螢幕亮度」。</p></div>`;
+    <div class="card"><h3>電腦的螢幕</h3>${level === null ? '<p>這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕。</p>' : slider('light-computer', bright.computer.length > 1 ? `${bright.computer.length} 個螢幕一起` : '亮度', Math.max(5, level), 5)}<p class="soft">也可以讓旋鈕、滾輪、推桿或按鍵來調：點圖上的那一顆，選「電腦螢幕亮度」。</p></div>${HAS_SCREEN.map(turnBox).join('')}`;
   const wire = (id, send) => { const input = $(id); if (!input) return; input.oninput = () => { $(`${id}-text`).textContent = `${input.value}%`; clearTimeout(wire[id]); wire[id] = setTimeout(async () => { try { await send(Number(input.value)); } catch (error) { toast(error.detail || error.message); } }, 200); }; };
   const save = async more => { bright.modules = await api('brightness/modules', 'PUT', { ...now, ...more }); Object.assign(now, bright.modules); };
   wire('light-keys', keys => save({ keys })); wire('light-dial', dial => save({ dial })); wire('light-dim', dim_to => save({ dim_to }));
@@ -1665,6 +1696,9 @@ const DO = {
   },
   marquee: speed => { change(next => { const p = pageOf(next); if (speed === 'normal') delete p.marquee_speed; else p.marquee_speed = speed; }); renderPanel(); },
   leaf: id => { if (trying()) { ui.tryPage = id; refresh(); } else if (id !== config.active_profile_id) { closeCut(); ui.pending = null; ui.step = null; ui.picking = false; config.active_profile_id = id; manualPage = true; typingKey = null; queueSave(); refresh(); renderPanel(); refreshValues(); } }, leafadd: addLeaf, leafdrop: dropLeaf,
+  picturn: (model, turns) => { change(next => { const others = (next.picture_turns || []).filter(t => t.model !== model); next.picture_turns = turns === 'auto' ? others : [...others, { model, turns: Number(turns) }]; if (!next.picture_turns.length) delete next.picture_turns; }); renderPanel(); toast(turns === 'auto' ? '圖片的方向改回自動了' : `裝置上的圖改成轉 ${turns * 90} 度了`); },
+  weatherfind: async () => { const name = $('weather-name').value.trim(); if (!name) return; try { found = (await api('weather/search', 'POST', { name })).places; } catch (error) { toast(error.detail || error.message); } renderPanel(); if ($('weather-name')) $('weather-name').value = name; },
+  weatherpick: i => { const { name, latitude, longitude } = found[i]; setWeather({ name, latitude, longitude }); },
   restfill: () => { change(next => { pageOf(next).resting.faces = restFaces(); }); renderPanel(); refreshValues(); },
   restall: () => { const { resting: rest } = page(); change(next => { for (const p of next.profiles) p.resting = structuredClone(rest); }); toast('每一組按鍵都改成這樣了'); },
   dialall: () => { const { dial, marquee_speed } = page(); change(next => { for (const p of next.profiles) { if (dial) p.dial = dial; else delete p.dial; if (marquee_speed) p.marquee_speed = marquee_speed; else delete p.marquee_speed; } }); toast('每一組都這樣顯示了，按「復原」可以拿回來'); },

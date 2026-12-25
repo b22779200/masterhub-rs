@@ -49,7 +49,7 @@ export function face(binding, pc, picture, timer, shown) {
   if (timer) {
     const tone = timer.phase === 'flashing' ? 'red' : timer.phase === 'paused' ? 'white' : 'amber';
     const accent = timer.phase === 'flashing' ? '#ff5d55' : timer.phase === 'paused' ? '#ffa92e' : '#ffb057';
-    const sub = timer.phase === 'flashing' ? '時間到' : timer.phase === 'paused' ? '已暫停' : '倒數中';
+    const sub = timer.phase === 'flashing' ? '時間到' : timer.phase === 'paused' ? '已暫停' : timer.phase === 'counting' ? '計時中' : '倒數中';
     const mark = timer.phase === 'paused'
       ? `<rect x="31" y="9" width="3.5" height="9" rx="1" fill="${accent}"/><rect x="37.5" y="9" width="3.5" height="9" rx="1" fill="${accent}"/>`
       : `<circle cx="36" cy="13.5" r="3.8" fill="${accent}"/>`;
@@ -81,7 +81,7 @@ export function dialFace(reading) {
     const singleSize = /[^\x00-\x7f°]/.test(reading.text ?? '') ? 168 / reading.text.length : String(reading.text ?? '').length > 6 ? 28 : String(reading.text ?? '').length > 4 ? 52 : 76;
     inside = reading.time ? text(120, 68, 26, reading.day, TONES.soft) + text(120, 146, 74, reading.time) + text(120, 198, 30, reading.date, TONES.soft)
       : reading.two ? reading.two.map(({ word, text: words, color }, i) => text(36, 92 + i * 74, 22, word, TONES.soft, 'start') + text(148, 104 + i * 74, 56, words, TONES[color])).join('')
-        : reading.bare ? text(120, 134, 76, reading.text) + text(120, 187, 26, reading.word, TONES.soft) : (reading.note ? text(120, 74, 26, reading.note, TONES.soft) : '') + arc(100, '#33313c') + (reading.level > 0 ? arc(Math.min(100, reading.level), TONES[reading.color]) : '') + text(120, 142, singleSize, reading.text, TONES[reading.ink]) + text(120, 191, 26, reading.word, TONES.soft);
+        : reading.bare ? (reading.note ? text(120, 53, 26, reading.word, TONES[reading.tone] || (reading.tone ? undefined : TONES.soft)) + text(120, 134, 76, reading.text) + text(120, 195, 26, reading.note, TONES.soft) : text(120, 134, 76, reading.text) + text(120, 187, 26, reading.word, TONES.soft)) : (reading.note ? text(120, 74, 26, reading.note, TONES.soft) : '') + arc(100, '#33313c') + (reading.level > 0 ? arc(Math.min(100, reading.level), TONES[reading.color]) : '') + text(120, 142, singleSize, reading.text, TONES[reading.ink]) + text(120, 191, 26, reading.word, TONES.soft);
   }
   return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
 }

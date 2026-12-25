@@ -269,6 +269,7 @@ pub enum DialFace {
     ClaudeUsage,
     CodexUsage,
     Date,
+    Weather,
 }
 impl DialFace {
     /// Two temperatures or a song have no room on a key.
@@ -391,6 +392,17 @@ pub struct AppConfig {
     pub revision: u64,
     pub active_profile_id: String,
     pub profiles: Vec<Profile>,
+    /// How the pictures of a kind of module are turned, where the user has said so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picture_turns: Vec<PictureTurn>,
+}
+
+/// Quarter turns clockwise before a picture is sent, instead of those that follow from how the
+/// module is mounted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureTurn {
+    pub model: ModuleModel,
+    pub turns: u8,
 }
 
 impl AppConfig {
@@ -441,6 +453,7 @@ impl AppConfig {
                 page_of: None,
                 back_to_first: false,
             }],
+            picture_turns: Vec::new(),
         }
     }
 
@@ -708,6 +721,10 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     }
 
     /// The first page of the set of keys that is in use.
+    pub fn picture_turns(&self) -> &[PictureTurn] {
+        &self.config.picture_turns
+    }
+
     pub fn active_set(&self) -> &str {
         self.config.set_of(&self.config.active_profile_id)
     }

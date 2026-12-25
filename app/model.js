@@ -102,6 +102,7 @@ const list = [
   ['dimmer', '電腦螢幕暗一點', '暗一點', 'sun', 'white', '電腦操作', () => ({ type: 'step_brightness', step: -10 })],
   ['type_text', '打出常用文字', '常用文字', 'keyboard', 'violet', '電腦操作', () => ({ type: 'type_text', text: '' }), true],
   ['timer', '倒數計時或番茄鐘', '計時器', 'history', 'amber', '更多', () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
+  ['stopwatch', '碼表', '碼表', 'timer', 'cyan', '更多', () => ({ type: 'timer', seconds: 5, mode: 'stopwatch', flash_seconds: 1 })],
   ['page-next', '下一頁', '下一頁', 'chevron-right', 'amber', '分頁', () => ({ type: 'key_page', go: 'next' })],
   ['page-prev', '上一頁', '上一頁', 'chevron-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'previous' })],
   ['page-first', '回第一頁', '第一頁', 'chevrons-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'first' })],
@@ -116,6 +117,7 @@ export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 
 export function blockOf(action) {
   if (!action) return null;
   if (action.steps) return ACTIONS.sequence;
+  if (action.type === 'timer' && action.mode === 'stopwatch') return ACTIONS.stopwatch;
   if (action.type === 'external_plugin') return ACTIONS[`${action.plugin_id}-${action.action}`] || UNKNOWN;
   if (action.type === 'media') return ACTIONS[{ PlayPause: 'play', NextTrack: 'next', PrevTrack: 'prev', Stop: 'stop', VolumeMute: 'mute' }[action.command]] || UNKNOWN;
   if (action.type === 'audio' && action.op.SwitchDefaultOutput !== undefined) return ACTIONS.output;
@@ -186,8 +188,10 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_usage', 'Claude 額度用了多少'], ['codex_usage', 'Codex 額度用了多少'], ['page_number', '第幾頁']];
+const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['weather', '天氣'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_usage', 'Claude 額度用了多少'], ['codex_usage', 'Codex 額度用了多少'], ['page_number', '第幾頁']];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
+/** Where most users are: name, latitude, longitude. Everything else is looked up. */
+export const PLACES = [['基隆市', 25.13, 121.74], ['臺北市', 25.04, 121.56], ['新北市', 25.01, 121.46], ['桃園市', 24.99, 121.3], ['新竹市', 24.8, 120.97], ['新竹縣', 24.84, 121.01], ['苗栗縣', 24.56, 120.82], ['臺中市', 24.15, 120.67], ['彰化縣', 24.08, 120.54], ['南投縣', 23.91, 120.68], ['雲林縣', 23.71, 120.54], ['嘉義市', 23.48, 120.45], ['嘉義縣', 23.46, 120.25], ['臺南市', 22.99, 120.21], ['高雄市', 22.63, 120.3], ['屏東縣', 22.67, 120.49], ['宜蘭縣', 24.76, 121.75], ['花蓮縣', 23.99, 121.6], ['臺東縣', 22.76, 121.14], ['澎湖縣', 23.57, 119.58], ['金門縣', 24.43, 118.32], ['連江縣（馬祖）', 26.16, 119.95]].map(([name, latitude, longitude]) => ({ name, latitude, longitude }));
 export const DIAL_FACES = FACES.filter(([face]) => face !== 'page_number');
 export const KEY_FACES = FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
 /** Bytes a second as gauges.rs writes them: thousands, or tenths of a million. */
@@ -214,6 +218,11 @@ export function readingOf(face, { volume, readings, nowPlaying }, now = new Date
   if (face === 'claude_usage' || face === 'codex_usage') {
     const { percent = null, weekly = false } = readings?.agent || {};
     return { ...levelReading(`${face === 'claude_usage' ? 'Claude' : 'Codex'} ${weekly ? '本週' : '5 小時'}`, percent), color: percent >= 90 ? 'red' : percent >= 70 ? 'amber' : 'cyan' };
+  }
+  if (face === 'weather') {
+    const { weather } = readings || {};
+    if (weather?.sky) return { word: weather.sky, text: `${weather.now}°`, note: `${weather.low}/${weather.high}°`, bare: true, tone: { 晴: 'amber', 毛毛雨: 'cyan', 下雨: 'cyan', 下雪: 'ink', 雷雨: 'red' }[weather.sky] };
+    return { word: weather === 'no_place' ? '還沒選城市' : '天氣', text: '--', bare: true };
   }
   if (face === 'temperatures') return { two: [{ word: 'CPU', ...degrees('cpu_temperature') }, { word: 'GPU', ...degrees('gpu_temperature') }] };
   const word = { cpu_temperature: 'CPU 溫度', gpu_temperature: 'GPU 溫度', cpu_load: 'CPU 使用率', gpu_load: 'GPU 使用率', memory: '記憶體' }[face];
@@ -274,6 +283,7 @@ export function describe(action, config, model) {
     case 'step_brightness': return `電腦螢幕${action.step < 0 ? '調暗' : '調亮'} ${Math.abs(action.step)}%`;
     case 'type_text': return action.text ? `打出「${[...action.text].slice(0, 18).join('')}${action.text.length > 18 ? '…' : ''}」` : '打出常用文字';
     case 'timer': {
+      if (action.mode === 'stopwatch') return '碼表：按一下開始或暫停，長按歸零';
       const m = Math.floor((action.seconds || 0) / 60), s = (action.seconds || 0) % 60;
       const span = m > 0 && s === 0 ? `${m} 分鐘` : `${m} 分 ${s} 秒`;
       return `${action.mode === 'pomodoro' ? '番茄鐘' : '倒數計時'} ${span}（時間到閃燈）`;
@@ -294,6 +304,7 @@ export function labelFor(action, config) {
   if (action.type === 'audio' && action.op.SetPercent !== undefined && action.target !== 'DefaultOutput') return cut(targetName(action.target).replace(/\.exe$/i, ''));
   if (action.type === 'launch_app') return cut(programName(action.program) || block.short);
   if (action.type === 'type_text') return cut(action.text?.trim() || block.short);
+  if (action.type === 'timer' && action.mode === 'stopwatch') return block.short;
   if (action.type === 'timer') return action.mode === 'pomodoro' ? '番茄鐘' : `${Math.max(1, Math.round((action.seconds || 60) / 60))}分計時`;
   if (action.type === 'hotkey' && block.id === 'keyboard') return cut(action.keys.join('+'));
   const field = NAME_FIELDS[block.id]?.[0];

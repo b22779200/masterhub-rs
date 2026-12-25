@@ -20,3 +20,4 @@ pub mod server;
 mod timers;
 mod video;
 mod wall;
+mod weather;

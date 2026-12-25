@@ -76,7 +76,7 @@ impl TimerEngine {
                     entry.advance(now);
                     if entry.phase == TimerPhase::Running {
                         entry.phase = TimerPhase::Paused;
-                        return format!("計時已暫停（剩餘 {}）", format_mmss(entry.remaining_ms));
+                        return entry.tell("計時已暫停");
                     }
                     self.entries.remove(&key);
                     return "計時提醒已關閉".to_string();
@@ -84,12 +84,15 @@ impl TimerEngine {
                 TimerPhase::Paused => {
                     entry.phase = TimerPhase::Running;
                     entry.last_tick = now;
-                    return format!("計時繼續（剩餘 {}）", format_mmss(entry.remaining_ms));
+                    return entry.tell("計時繼續");
                 }
             }
         }
 
-        let remaining_ms = u64::from(focus_seconds) * 1000;
+        let remaining_ms = match mode {
+            TimerMode::Stopwatch => 0,
+            _ => u64::from(focus_seconds) * 1000,
+        };
         self.entries.insert(
             key,
             Entry {
@@ -103,8 +106,11 @@ impl TimerEngine {
                 flash_until: None,
             },
         );
+        if mode == TimerMode::Stopwatch {
+            return "碼表開始了".to_string();
+        }
         let label = match mode {
-            TimerMode::Countdown => "倒數計時",
+            TimerMode::Countdown | TimerMode::Stopwatch => "倒數計時",
             TimerMode::Pomodoro => "番茄鐘專注",
         };
         format!("{label}已開始（{}）", format_mmss(remaining_ms))
@@ -164,7 +170,7 @@ impl TimerEngine {
         let text = if alerting {
             "時間到".to_string()
         } else {
-            format_mmss(entry.remaining_ms)
+            entry.shown()
         };
         Some((text, alerting))
     }
@@ -181,6 +187,7 @@ impl TimerEngine {
         };
         let entry = self.entries.get(&key)?;
         let phase = match entry.phase {
+            TimerPhase::Running if entry.mode == TimerMode::Stopwatch => "counting",
             TimerPhase::Running => "running",
             TimerPhase::Paused => "paused",
             TimerPhase::Flashing => "flashing",
@@ -189,7 +196,7 @@ impl TimerEngine {
         let text = if alerting {
             "00:00".to_string()
         } else {
-            format_mmss(entry.remaining_ms)
+            entry.shown()
         };
         Some((text, phase, alerting))
     }
@@ -210,6 +217,7 @@ impl TimerEngine {
                     "mode": match entry.mode {
                         TimerMode::Countdown => "countdown",
                         TimerMode::Pomodoro => "pomodoro",
+                        TimerMode::Stopwatch => "stopwatch",
                     },
                     "stage": match entry.stage {
                         PomodoroStage::Focus => "focus",
@@ -224,7 +232,7 @@ impl TimerEngine {
                     "display": if entry.phase == TimerPhase::Flashing {
                         "時間到".to_string()
                     } else {
-                        format_mmss(entry.remaining_ms)
+                        entry.shown()
                     },
                     "focus_seconds": entry.focus_seconds,
                 })
@@ -238,12 +246,30 @@ impl TimerEngine {
 }
 
 impl Entry {
+    fn shown(&self) -> String {
+        match self.mode {
+            // A second counts once it is over, not from its beginning.
+            TimerMode::Stopwatch => format_mmss(self.remaining_ms / 1000 * 1000),
+            _ => format_mmss(self.remaining_ms),
+        }
+    }
+    fn tell(&self, what: &str) -> String {
+        let left = match self.mode {
+            TimerMode::Stopwatch => "",
+            _ => "剩餘 ",
+        };
+        format!("{what}（{left}{}）", self.shown())
+    }
     fn advance(&mut self, now: Instant) {
         if self.phase != TimerPhase::Running {
             return;
         }
         let elapsed = now.saturating_duration_since(self.last_tick).as_millis() as u64;
         self.last_tick = now;
+        if self.mode == TimerMode::Stopwatch {
+            self.remaining_ms = (self.remaining_ms + elapsed).min(99 * 3_600_000);
+            return;
+        }
         if elapsed >= self.remaining_ms {
             self.remaining_ms = 0;
             self.phase = TimerPhase::Flashing;
@@ -258,6 +284,10 @@ pub fn format_mmss(ms: u64) -> String {
     let total = ms.div_ceil(1000);
     let mins = total / 60;
     let secs = total % 60;
+    // More has no room on a key.
+    if mins >= 100 {
+        return format!("{}:{:02}", mins / 60, mins % 60);
+    }
     format!("{mins:02}:{secs:02}")
 }
 
@@ -294,6 +324,33 @@ mod tests {
 
         engine.tick(t0 + Duration::from_secs(15));
         assert!(engine.badge_for(&ModuleModel::M4315, 0).is_none());
+    }
+
+    #[test]
+    fn a_stopwatch_counts_up_and_can_be_stopped() {
+        let mut engine = TimerEngine::default();
+        let key = TimerKey {
+            model: ModuleModel::M4315,
+            control_index: 1,
+        };
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let press = |engine: &mut TimerEngine, ms| {
+            engine.toggle(key.clone(), 5, TimerMode::Stopwatch, 5, at(ms))
+        };
+        let shown = |engine: &TimerEngine| engine.active_display(&ModuleModel::M4315, 1).unwrap();
+        press(&mut engine, 0);
+        engine.tick(at(61_900));
+        assert_eq!(shown(&engine), ("01:01".into(), "counting", false));
+        assert_eq!(press(&mut engine, 62_000), "計時已暫停（01:02）");
+        engine.tick(at(90_000));
+        assert_eq!(shown(&engine), ("01:02".into(), "paused", false));
+        press(&mut engine, 90_000);
+        engine.tick(at(90_000 + 7_200_000));
+        assert_eq!(shown(&engine).0, "2:01");
+        assert!(engine.flash_color(at(9_000_000)).is_none());
+        engine.reset(&key);
+        assert!(!engine.has_active());
     }
 
     #[test]

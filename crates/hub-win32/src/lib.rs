@@ -23,6 +23,7 @@ pub mod transcode;
 pub mod tray_win32;
 #[cfg(any(windows, test))]
 mod volume_bar;
+pub mod web;
 
 pub use coexistence::{CoexistenceMode, CoexistenceStatus, OfficialSoftwareProbe};
 pub use hid::{Win32HidDiscovery, COOLER_MASTER_VID};

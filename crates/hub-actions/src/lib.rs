@@ -60,6 +60,8 @@ pub enum TimerMode {
     #[default]
     Countdown,
     Pomodoro,
+    /// Counts up from zero and never ends by itself.
+    Stopwatch,
 }
 
 /// Which page of the same set of keys comes next.

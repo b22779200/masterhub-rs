@@ -743,7 +743,7 @@ fn a_page_says_what_the_dial_shows_and_how_the_lights_shine() {
     assert_eq!(saved["profiles"][0]["dial"], "temperatures");
     assert_eq!(saved["profiles"][0]["lights"][0]["effect"], "rainbow");
     assert_eq!(activity(&mut f)["readings"]["cpu_temperature"], 62);
-    saved["profiles"][0]["dial"] = json!("weather");
+    saved["profiles"][0]["dial"] = json!("moon");
     assert_eq!(f.request("PUT", "/api/config", saved).0, 400);
 }
 

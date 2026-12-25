@@ -14,6 +14,7 @@ use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender,
 use crate::timers::{lock_timers, SharedTimers, TimerKey};
 use crate::video::Converter;
 use crate::wall::Wall;
+use crate::weather::WeatherReader;
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
@@ -292,6 +293,7 @@ pub struct Server {
     wall: Arc<Wall>,
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
+    weather: Arc<WeatherReader>,
     _away: Option<hub_win32::away::AwayWatcher>,
     timers: SharedTimers,
     now_playing: Arc<NowPlayingReader>,
@@ -406,7 +408,13 @@ impl Server {
         let store_of_pictures = Arc::new(Mutex::new(PictureStore::open(&path, &config)));
         let wall = Arc::new(Wall::open(&path));
         let volume = Arc::new(services.volume);
-        let gauges = Gauges::new(!native, services.computer, Arc::clone(&volume));
+        let weather = Arc::new(WeatherReader::open(&path, !native, services.computer));
+        let gauges = Gauges::new(
+            !native,
+            services.computer,
+            Arc::clone(&volume),
+            Arc::clone(&weather),
+        );
         let gauges = Arc::new(gauges);
         let (transport, official): (Box<dyn HidTransport>, Box<dyn Fn() -> bool + Send>) = if native
         {
@@ -473,6 +481,7 @@ impl Server {
             wall,
             gauges,
             backlight,
+            weather,
             _away: away,
             timers,
             now_playing,
@@ -795,6 +804,13 @@ impl Server {
                 self.look_at_pictures();
                 return Ok(result);
             }
+            ("GET", "/api/weather") => return Ok(json!({"place": self.weather.place()})),
+            ("PUT", "/api/weather") => {
+                let result = self.weather.choose(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("POST", "/api/weather/search") => return self.weather.search(&req.body),
             ("PUT", "/api/brightness/away") => {
                 let result = self.backlight.follow(&req.body)?;
                 self.look_at_pictures();
@@ -1163,6 +1179,7 @@ impl Server {
         let seconds = body["seconds"].as_u64().unwrap_or(300).clamp(5, 86_400) as u32;
         let mode = match body["mode"].as_str() {
             Some("pomodoro") => hub_actions::TimerMode::Pomodoro,
+            Some("stopwatch") => hub_actions::TimerMode::Stopwatch,
             _ => hub_actions::TimerMode::Countdown,
         };
         let flash_seconds = body["flash_seconds"].as_u64().unwrap_or(6).clamp(1, 30) as u8;
@@ -1673,6 +1690,12 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     }
     if !config.pages_fit() {
         return Err((400, "a set of keys has at most ten pages"));
+    }
+    let mut turned = std::collections::HashSet::new();
+    let fits =
+        |one: &hub_flow::PictureTurn| one.turns < 4 && hub_hal::display_size(&one.model).is_some();
+    if !(config.picture_turns.iter()).all(|one| fits(one) && turned.insert(&one.model)) {
+        return Err((400, "invalid direction of the pictures"));
     }
     let mut ids = std::collections::HashSet::new();
     for profile in &config.profiles {
