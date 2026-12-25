@@ -18,7 +18,7 @@ export const parseCid = id => { const [model, index] = id.split(':'); return { m
 export const KNOB_PLACES = ['lower-right', 'lower-left', 'top'];
 // What nobody has tried on real modules yet (as of 2026-12-25). Shown wherever the module is set up.
 export const UNTRIED = {
-  M131E: '螢幕旋鈕在真的裝置上大致通過了，只剩顯示數字的圖還沒確認。',
+  M131E: '螢幕旋鈕的旋轉、按壓、顏色圖和亮度，在真的裝置上已通過；圖片方向還沒確認。',
   M003K: '編號 1、2、3 各是真的哪一顆，還沒確認。設好後請轉轉看，不對就換一顆設。'
 };
 // The names hold for every direction a module can be turned to, so they do not say left or right.

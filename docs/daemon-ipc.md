@@ -99,7 +99,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 {"status":"synced","frames":1,"chunks_sent":7,"cache_key_hex":"<32 字元>"}
 ```
 
-原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。這段文字對兩種螢幕都一樣；M4315 的圖片其實已於 2026-12-25 通過實機測試，M131E 大致通過，數字圖尚未確認。
+原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。這段文字對兩種螢幕都一樣；M4315 的圖片其實已於 2026-12-25 通過實機測試，M131E 的顏色圖也通過，但圖片方向還沒確認。
 
 `frames` 與 `chunks_sent` 是這一次實際送出的幀數與封包數。同一位置的畫面相同時，`status` 為 `skipped_unchanged`，兩者皆為 0。GIF 目前只送第一幀，daemon 不播放動畫，也只保留這一幀。
 

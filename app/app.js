@@ -504,7 +504,7 @@ function renderIconUpload(box, id) {
   const buttons = make('div', { className: 'row-buttons' }, make('button', { textContent: picture ? '換一張圖' : '選一張圖來預覽（PNG／GIF）', onclick: () => file.click() }));
   if (picture) buttons.append(make('button', { textContent: '拿掉預覽', onclick: () => { iconPreviews.delete(pictureId(id)); refresh(); renderPanel(); } }));
   part.append(make('h3', { textContent: '預覽自己的圖示' }), make('p', { className: 'tip warn', textContent: '還不能存。圖示只在這個分頁裡看得到，關掉或重新整理就消失。' }), buttons, file, make('p', { className: 'soft', textContent: picture ? `共 ${picture.frame_count} 張畫面，只顯示第一張。` : '最多 64 KB、256 × 256，只在這台電腦處理。' }));
-  if (picture && native && !SENDS.includes(model)) part.append(make('p', { className: 'tip', textContent: `還不能送到真的${MODULES[model].name}：顯示數字的圖還沒確認，先不開放，現在只能在這裡預覽。` }));
+  if (picture && native && !SENDS.includes(model)) part.append(make('p', { className: 'tip', textContent: `還不能送到真的${MODULES[model].name}：圖片方向還沒確認，先不開放，現在只能在這裡預覽。` }));
   if (picture && (!native || SENDS.includes(model))) {
     const screens = devices.filter(d => d.model === model && d.reportBytes > reportHeaderBytes);
     if (screens.length > 1) {
@@ -532,7 +532,7 @@ async function uploadIcon(file, key) {
 }
 // The part of a report that the engine needs for itself; a screen has to accept more than that.
 const reportHeaderBytes = 13;
-// The screens whose pictures are fully confirmed on hardware; only these get pictures in native mode.
+// The screens whose pictures, with their direction, are confirmed on hardware; only these get pictures in native mode.
 const SENDS = ['M4315'];
 /** Sends a picture to a screen and returns what to tell the user. In native mode the engine says what it knows. */
 async function applyIcon(picture, model, slot_index) {
