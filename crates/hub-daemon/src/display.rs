@@ -1,5 +1,5 @@
-//! Puts one uploaded picture on a module screen. Verified on hardware for the M4315 only, see
-//! `docs/display-sync.md`.
+//! Puts one uploaded picture on a module screen. Verified on hardware for the M4315; on the M131E
+//! a picture with digits is not confirmed yet, see `docs/display-sync.md`.
 use crate::preview::{parse_upload, render_upload};
 use crate::server::ApiResult;
 use hub_display::{AnimatedIcon, LoopMode};

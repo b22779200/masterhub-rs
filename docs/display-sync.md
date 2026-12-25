@@ -45,12 +45,13 @@ Preflight validation errors write nothing. Only the affected slot is invalidated
 ## Hardware verification boundary / 實機待驗邊界
 
 The format comes from `cmh-sdk`, whose author observed it on their own modules. Pictures on
-the M4315 passed our test on hardware on 2026-12-25. **The M131E has not been tried yet.**
+the M4315 passed our test on hardware on 2026-12-25. On the M131E plain colour pictures
+passed as well; **a picture with digits is not confirmed yet.**
 A successful `send_command` means that Windows
 took the reports; the modules do not acknowledge a picture. The daemon therefore answers
 `verified: false`, see [daemon-ipc.md](daemon-ipc.md).
 
-格式來自 `cmh-sdk`，由其作者在自己的模組上觀察而得。M4315 的圖片已於 2026-12-25 通過我們的實機測試，**M131E 還沒試過**。`send_command` 成功只表示 Windows 已接受，模組不會回報圖片是否顯示，所以 daemon 固定回覆 `verified: false`，見 [daemon-ipc.md](daemon-ipc.md)。
+格式來自 `cmh-sdk`，由其作者在自己的模組上觀察而得。M4315 的圖片已於 2026-12-25 通過我們的實機測試，M131E 的顏色圖也通過，**數字圖尚未確認**。`send_command` 成功只表示 Windows 已接受，模組不會回報圖片是否顯示，所以 daemon 固定回覆 `verified: false`，見 [daemon-ipc.md](daemon-ipc.md)。
 
 Tests cover both models, frame timing, independent slots and devices, disconnect redraw,
 refused requests, rebinding and full retries after a failure.
