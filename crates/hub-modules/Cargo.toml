@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+hub-display = { path = "../hub-display" }
 hub-hal = { path = "../hub-hal" }
 serde.workspace = true
 thiserror.workspace = true

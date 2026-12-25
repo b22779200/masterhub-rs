@@ -209,6 +209,7 @@ dependencies = [
 name = "hub-modules"
 version = "0.1.0"
 dependencies = [
+ "hub-display",
  "hub-hal",
  "serde",
  "thiserror",
