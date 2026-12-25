@@ -1,7 +1,6 @@
 use crate::{IntegrationAction, IntegrationError, IntegrationKind};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -11,25 +10,6 @@ pub enum ConnectionState {
     Ready,
     /// Do not reconnect by itself: the user has to correct the password or sign in again.
     AuthFailed,
-}
-
-/// Password or token. `Debug` hides it and it cannot be serialised.
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    pub(crate) fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(<redacted>)")
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

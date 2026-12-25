@@ -4,25 +4,32 @@
 //! - [`IntegrationPlugin`] and [`IntegrationRegistry`]: the contract for a connected service.
 //! - [`ObsClient`]: the OBS WebSocket v5 protocol as a state machine without sockets,
 //!   threads or an async runtime. The caller moves the text messages.
+//! - [`ObsWebSocketRunner`]: moves them, over a small WebSocket client on a standard library
+//!   socket. It stays on this computer unless [`RemoteAccess::Allow`] is given.
+//! - [`SecretStore`]: where passwords and tokens live, apart from `profiles.json`.
 //!
 //! Discord, Streamlabs and Twitch have action models only; no plugin connects to them yet.
 
 mod action;
+mod base64;
 mod obs;
 mod plugin;
 mod redact;
+mod secret;
 mod services;
+mod ws;
 
 pub use action::{IntegrationAction, IntegrationKind};
 pub use obs::{
-    KeyModifiers, ObsAction, ObsClient, Visibility, MAX_QUEUED_ACTIONS, MAX_VOLUME_DB,
-    MIN_VOLUME_DB, OBS_RPC_VERSION,
+    KeyModifiers, ObsAction, ObsClient, ObsEndpoint, ObsTimeouts, ObsWebSocketRunner, RemoteAccess,
+    Visibility, DEFAULT_OBS_PORT, MAX_QUEUED_ACTIONS, MAX_VOLUME_DB, MIN_VOLUME_DB,
+    OBS_RPC_VERSION,
 };
 pub use plugin::{
     ActionId, ActionResult, ConnectionState, Diagnostics, IntegrationPlugin, IntegrationRegistry,
-    Secret,
 };
 pub use redact::REDACTED;
+pub use secret::{MemorySecretStore, Secret, SecretKey, SecretStore, SecretStoreError};
 pub use services::{DiscordAction, StreamlabsAction, TwitchAction, VoiceMode};
 
 use thiserror::Error;
@@ -56,4 +63,28 @@ pub enum IntegrationError {
     Rejected(u16),
     #[error("the connection closed before the action finished")]
     ConnectionLost,
+}
+
+/// Why a connection could not be opened or kept. Holds no address and no text from the
+/// other side, so it is safe to log.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ConnectionError {
+    #[error("connecting to another computer has to be allowed first")]
+    RemoteNotAllowed,
+    #[error("the address must be localhost or an IP address, with a port")]
+    InvalidAddress,
+    #[error("the network connection failed: {0}")]
+    Network(std::io::ErrorKind),
+    #[error("no answer in time")]
+    TimedOut,
+    #[error("the program at this address refused the WebSocket connection")]
+    HandshakeRefused,
+    #[error("the service broke a WebSocket rule: {0}")]
+    Protocol(&'static str),
+    #[error("not connected")]
+    NotConnected,
+    #[error("the service closed the connection (code: {0:?})")]
+    Closed(Option<u16>),
+    #[error(transparent)]
+    Service(#[from] IntegrationError),
 }

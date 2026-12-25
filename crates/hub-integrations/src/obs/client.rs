@@ -12,8 +12,8 @@ use std::fmt;
 pub const MAX_QUEUED_ACTIONS: usize = 64;
 
 /// WebSocket close codes defined by obs-websocket.
-const CLOSE_AUTHENTICATION_FAILED: u16 = 4009;
-const CLOSE_UNSUPPORTED_RPC_VERSION: u16 = 4010;
+pub(super) const CLOSE_AUTHENTICATION_FAILED: u16 = 4009;
+pub(super) const CLOSE_UNSUPPORTED_RPC_VERSION: u16 = 4010;
 
 /// Client side of obs-websocket 5.x with JSON text messages.
 ///
@@ -66,6 +66,13 @@ impl ObsClient {
         if self.phase == Phase::AuthFailed {
             self.phase = Phase::Disconnected;
         }
+    }
+
+    /// Id of the request that OBS has to answer next.
+    pub(super) fn open_request(&self) -> Option<&str> {
+        self.active
+            .as_ref()
+            .map(|active| active.request_id.as_str())
     }
 
     fn take_id(&mut self) -> u64 {
