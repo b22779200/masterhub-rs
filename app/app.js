@@ -1,6 +1,7 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
+import { MAX_FILE_MB, drawFace, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -25,9 +26,9 @@ let { layout, repaired } = loadLayout(), layoutBefore = null, layoutStored = tru
 const ui = { adv: false, mode: 'edit', view: 'home', sel: null, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
 let pc = newComputer(), turns = {}, faders = {}, log = [];
-// Session-only previews: bounded to 32 keys, never written into shared profiles.
-const iconPreviews = new Map();
-let chosenScreen = '';
+// The user's own pictures by name, `null` while one is missing, and `cut` for the one that is being cut.
+const images = new Map();
+let cut = null, activity = { events: [], volume: null, panels: [] };
 
 const trying = () => ui.mode === 'try';
 const pageId = () => trying() ? ui.tryPage : config.active_profile_id;
@@ -38,8 +39,7 @@ const awaiting = b => !!(b?.awaiting_import_consent || b?.action.awaiting_import
 const connectedModels = () => detected || new Set();
 const stateOf = model => layout.preview.includes(model) && !connectedModels().has(model) ? 'preview' : !devicesKnown ? 'unknown' : !connectedModels().has(model) ? 'preview' : devices.some(d => d.model === model && d.simulated) ? 'simulated' : 'on';
 const stateText = model => !devicesKnown ? '無法確認' : connectedModels().has(model) ? STATES[stateOf(model)][1] : '還沒接上';
-const pictureId = id => JSON.stringify([pageId(), id]);
-const pictureOf = id => iconPreviews.has(pictureId(id)) ? pictureId(id) : '';
+const pictureOf = id => { if (cut?.id === id && cut.page === pageId()) return 'cut'; const name = find(id)?.picture; return images.get(name) ? name : ''; };
 
 function toast(text) { $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').classList.remove('on'), 3600); }
 function status(text, error = false, saved = false) {
@@ -52,8 +52,8 @@ const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
 const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id });
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
-function change(edit, { typing = null, select = false, delay = 0 } = {}) {
-  if (!connected || recording || trying()) return false;
+function change(edit, { typing = null, select = false, delay = 0, always = false } = {}) {
+  if (!connected || recording || trying() && !always) return false;
   const before = snapshot(), was = JSON.stringify([config.profiles, config.active_profile_id]);
   edit(config);
   if (JSON.stringify([config.profiles, config.active_profile_id]) === was) return true;
@@ -64,14 +64,17 @@ function change(edit, { typing = null, select = false, delay = 0 } = {}) {
 }
 function queueSave(delay = 0) { dirty = true; status('正在存…'); clearTimeout(saveTimer); saveTimer = setTimeout(flush, delay); $('undo').disabled = !undoStack.length; }
 function flush() { clearTimeout(saveTimer); return sending ||= send().finally(() => { sending = null; }); }
+let saves = 0;
 async function send() {
   while (dirty) {
     dirty = false;
     const next = structuredClone(config); if (manualPage) next.manual_profile_selection = true;
     manualPage = false;
     try {
+      // First, so that a key changes its picture once and not twice.
+      await quietly(sendFaces(next.profiles));
       confirmed = await api('config', 'PUT', next);
-      config.revision = confirmed.revision;
+      config.revision = confirmed.revision; saves += 1;
       if (!dirty) { config = structuredClone(confirmed); status('已自動存好', false, true); }
     } catch (error) {
       dirty = false; undoStack.length = 0; typingKey = null;
@@ -81,19 +84,19 @@ async function send() {
       refresh(); renderPanel();
     }
   }
-  $('undo').disabled = !undoStack.length;
+  $('undo').disabled = !undoStack.length; showSent(); setTimeout(pollActivity, 350);
 }
 /** Everything that was changed has reached the engine, or was taken back. */
 const settled = async () => { while (dirty || sending) await flush(); };
 function undo() {
   if (!undoStack.length || trying() || recording || !connected) return;
-  const before = undoStack.pop(), active = config.active_profile_id;
+  cut = null; const before = undoStack.pop(), active = config.active_profile_id;
   config.profiles = before.profiles;
   if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
   queueSave(); refresh(); renderPanel(); toast('已復原');
 }
-addEventListener('beforeunload', event => { if (dirty || sending || recording) event.preventDefault(); });
+addEventListener('beforeunload', event => { if (dirty || sending || recording || cut?.busy) event.preventDefault(); });
 
 /* ---------- key bindings ---------- */
 function bind(id, action, label) {
@@ -101,6 +104,7 @@ function bind(id, action, label) {
   return change(next => {
     const bindings = next.profiles.find(p => p.id === next.active_profile_id).bindings, at = bindings.findIndex(b => b.model === model && b.control_index === control_index);
     const binding = { model, control_index, label: label ?? labelFor(action, next), action, awaiting_import_consent: false };
+    if (bindings[at]?.picture) binding.picture = bindings[at].picture;
     if (at < 0) bindings.push(binding); else bindings[at] = binding;
   });
 }
@@ -165,8 +169,8 @@ function paintDeck() {
 }
 function fillPictures(root) {
   for (const place of root.querySelectorAll('[data-picture]:empty')) {
-    const { width, height, rgba_base64 } = iconPreviews.get(place.dataset.picture), canvas = make('canvas', { width, height });
-    canvas.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(rgba_base64), c => c.charCodeAt(0)), width, height), 0, 0); place.append(canvas);
+    const picture = images.get(place.dataset.picture), { width, height } = picture, canvas = make('canvas', { width, height });
+    canvas.getContext('2d').drawImage(picture, 0, 0); place.append(canvas);
   }
 }
 
@@ -290,14 +294,14 @@ function renderControl(box) {
     if (ui.query) filterTiles(); return;
   }
   editor.innerHTML = `<div class="block"><h3>要做的事</h3><button class="now" data-do="repick">${blockChip(block, 42)}<span><b>${sequence ? '一次做好幾件事' : esc(block.name)}</b>${needs(block) ? `<small>${needs(block)}</small>` : ''}</span><em>換一個</em></button>${needs(block) ? `<p class="tip">還沒連上 ${block.app}，按了不會有作用。<button data-do="links">去連線</button></p>` : ''}<div id="fields"></div><p class="err" id="field-error" role="alert"></p></div>
-  <div class="block"><label class="field">顯示的名字<input id="label" data-field="label" maxlength="40" value="${esc(b.label)}" autocomplete="off"></label><p class="soft">${HAS_SCREEN.includes(model) ? '名字會存起來。圖示和顏色由動作決定，還不能自己選，也不會自動出現在真的螢幕上。' : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
+  <div class="block"><label class="field">顯示的名字<input id="label" data-field="label" maxlength="40" value="${esc(b.label)}" autocomplete="off"></label><p class="soft">${HAS_SCREEN.includes(model) ? model === PANEL ? '名字和圖示會自動出現在 15 鍵螢幕上。' : '名字會存起來，還不會出現在真的螢幕上。' : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
   if (!sequence) actionFields(() => find(id).action, (next, redraw) => {
     const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
     editAction(id, next); if (redraw) renderPanel(); else touchHeader();
   }, $('fields'));
   else if (ui.adv) renderSteps($('fields'), b);
   else $('fields').innerHTML = `<p>${b.action.steps.map(s => s.action ? esc(describe(s.action, config)) : waitText(s.delay_ms)).join(' → ') || '還沒有步驟'}</p><button class="line wide" data-do="level:adv">到進階改步驟</button>`;
-  if (ui.adv && HAS_SCREEN.includes(model)) renderIconUpload(editor, id);
+  if (HAS_SCREEN.includes(model)) renderPicture(editor, b, id);
   editor.append(make('div', { className: 'row-buttons' }, Object.assign(make('button', { className: 'danger', textContent: '清空這顆' }), { onclick: () => { change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = p.bindings.filter(x => cid(x.model, x.control_index) !== id); }); ui.picking = false; renderPanel(); toast('清空了，按「復原」可以拿回來'); } })));
 }
 /** After typing: the header follows without rebuilding what the user is typing in. */
@@ -496,62 +500,119 @@ function recorderPanel(box, current) {
   box.append(panel);
 }
 
-/* ---------- pictures: only a preview in this tab ---------- */
-function renderIconUpload(box, id) {
-  const { model, index } = parseCid(id), picture = iconPreviews.get(pictureId(id)), part = make('div', { className: 'block' });
-  const file = make('input', { type: 'file', accept: 'image/png,image/gif', hidden: true });
-  file.onchange = () => uploadIcon(file.files[0], pictureId(id));
-  const buttons = make('div', { className: 'row-buttons' }, make('button', { textContent: picture ? '換一張圖' : '選一張圖來預覽（PNG／GIF）', onclick: () => file.click() }));
-  if (picture) buttons.append(make('button', { textContent: '拿掉預覽', onclick: () => { iconPreviews.delete(pictureId(id)); refresh(); renderPanel(); } }));
-  part.append(make('h3', { textContent: '預覽自己的圖示' }), make('p', { className: 'tip warn', textContent: '還不能存。圖示只在這個分頁裡看得到，關掉或重新整理就消失。' }), buttons, file, make('p', { className: 'soft', textContent: picture ? `共 ${picture.frame_count} 張畫面，只顯示第一張。` : '最多 64 KB、256 × 256，只在這台電腦處理。' }));
-  if (picture && native && !SENDS.includes(model)) part.append(make('p', { className: 'tip', textContent: `還不能送到真的${MODULES[model].name}：圖片方向還沒確認，先不開放，現在只能在這裡預覽。` }));
-  if (picture && (!native || SENDS.includes(model))) {
-    const screens = devices.filter(d => d.model === model && d.reportBytes > reportHeaderBytes);
-    if (screens.length > 1) {
-      const which = make('select'); which.append(make('option', { value: '', textContent: '請選擇' }), ...screens.map((s, n) => make('option', { value: s.id, textContent: `第 ${n + 1} 個 ${model}` })));
-      which.value = screens.some(s => s.id === chosenScreen) ? chosenScreen : ''; which.onchange = () => { chosenScreen = which.value; }; part.append(make('label', { className: 'field', textContent: '要用哪一個螢幕？' }, which));
-    }
-    const said = make('p', { className: 'note', id: 'sent' }), send = make('button', { className: 'main', textContent: native ? '換掉裝置上這顆鍵的畫面' : '送到模擬螢幕' });
-    said.setAttribute('role', 'status');
-    send.onclick = async () => { send.disabled = true; said.textContent = '正在送…'; said.textContent = await applyIcon(picture, model, index); send.disabled = false; };
-    part.append(make('p', { className: native ? 'tip warn' : 'soft', textContent: native ? '按下去，真的面板上這顆鍵的畫面會馬上換成這張圖。圖不會存起來，拔掉面板或重開 MasterHub 後要再送一次。' : '虛擬體驗只模擬傳送，不會寫入任何裝置。' }), make('div', { className: 'row-buttons' }, send), said);
+/* ---------- pictures on the keys ---------- */
+// The engine keeps them and puts them on the panel by itself. The page draws what they look like.
+const PANEL = 'M4315', sideOf = model => model === 'M131E' ? 240 : 72;
+let known = new Set();
+/** Hands over the usual pictures that the engine does not have yet. Without them it uses simpler ones. */
+async function sendFaces(profiles) {
+  const missing = new Map();
+  for (const b of profiles.flatMap(p => p.bindings)) if (b.model === PANEL && !known.has(lookOf(b))) missing.set(lookOf(b), b);
+  const faces = await Promise.all([...missing].slice(0, 256).map(async ([look, b]) => ({ look, png: await pngOf(drawFace(b)) })));
+  while (faces.length) {
+    const some = []; let size = 0;
+    while (faces.length && some.length < 32 && size + faces[0].png.length < 200000) { size += faces[0].png.length + 200; some.push(faces.shift()); }
+    await api('pictures', 'PUT', { faces: some }); for (const { look } of some) known.add(look);
   }
-  box.append(part);
 }
-async function uploadIcon(file, key) {
-  if (!file || !connected) return;
-  if (file.size > 65536) return toast('圖片太大，請選擇 64 KB 以內的 PNG 或 GIF。');
-  try {
-    let binary = ''; for (const byte of new Uint8Array(await file.arrayBuffer())) binary += String.fromCharCode(byte);
-    const data_base64 = btoa(binary), picture = await api('display/preview', 'POST', { data_base64, width: 72, height: 72 });
-    picture.data_base64 = data_base64;
-    iconPreviews.delete(key); if (iconPreviews.size >= 32) iconPreviews.delete(iconPreviews.keys().next().value);
-    iconPreviews.set(key, picture); toast('可以預覽了。圖示沒有存起來，關掉這個分頁就會消失。');
-  } catch { toast('無法讀取圖片，請選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。'); }
-  lastDeck = ''; refresh(); renderPanel();
+const quietly = async work => { try { await work; } catch { /* the engine has simpler pictures of its own */ } };
+/** Fetches the user's pictures that this page does not have yet. */
+async function loadImages() {
+  const names = new Set(config.profiles.flatMap(p => p.bindings).map(b => b.picture).filter(name => name && !images.has(name)));
+  await Promise.all([...names].map(async name => { images.set(name, null); try { images.set(name, await canvasFrom((await api(`pictures/${name}`)).png)); } catch { /* the usual picture is shown */ } }));
+  if (names.size) { lastDeck = ''; refresh(); renderPanel(); }
 }
-// The part of a report that the engine needs for itself; a screen has to accept more than that.
-const reportHeaderBytes = 13;
-// The screens whose pictures, with their direction, are confirmed on hardware; only these get pictures in native mode.
-const SENDS = ['M4315'];
-/** Sends a picture to a screen and returns what to tell the user. In native mode the engine says what it knows. */
-async function applyIcon(picture, model, slot_index) {
-  if (!connected) return '引擎沒開，沒有送出。';
-  if (native && !SENDS.includes(model)) return '還不能送到這個裝置。';
-  try {
-    const screens = (await readDevices()).devices.filter(d => d.model === model && d.reportBytes > reportHeaderBytes), device = screens.length > 1 ? screens.find(s => s.id === chosenScreen) : screens[0];
-    if (!device) return screens.length ? '請先選擇要用哪一個螢幕。' : `找不到${MODULES[model].name}，請確認已接好。`;
-    const result = await api('display/apply', 'POST', { logical_id: device.id, model, slot_index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
-    const same = result.status === 'skipped_unchanged' ? '和上次同一張圖，這次沒有重送。' : '';
-    if (native) return [result.message || '引擎沒有說明結果，請看裝置確認。', same].filter(Boolean).join('　');
-    return same || `已送 ${result.frames} 張到模擬螢幕（${result.chunks_sent} 個封包）`;
-  } catch (error) { return error.detail || error.message; }
+/** What the engine said before the latest save says nothing about the pictures of that save. */
+function panelNow() {
+  const panel = activity.panels[0]; if (!panel || activity.saves === saves) return panel;
+  return { ...panel, state: 'sending', keys: panel.keys.map(() => 'sending') };
 }
+/** Whether the key on the real panel shows what the page shows. Only the engine knows. */
+function sentText(id) {
+  const { model, index } = parseCid(id);
+  if (cut?.id === id && cut.error) return cut.error;
+  if (model !== PANEL) return '已存在這台電腦。螢幕旋鈕的圖片方向還沒確認，所以先在這裡預覽，還不會送到裝置。';
+  if (dirty || sending || cut?.id === id && cut.busy) return '正在存…';
+  const panel = panelNow(); if (!panel) return devicesKnown ? '15 鍵螢幕沒接上。圖示已經存好，接上後會自動送過去。' : '圖示已經存好。';
+  return { sent: panel.simulated ? '已送出到模擬的螢幕。虛擬體驗不會寫入任何裝置。' : '已送出，請看裝置確認。', sending: '正在送到裝置…', official_software: '官方軟體正在用這個螢幕，等它結束後會自動送出。' }[panel.keys[index]] || '送不出去。請確認 15 鍵螢幕已接好，再按「再送一次」。';
+}
+function showSent() {
+  const place = $('sent'), panel = connected && panelNow(), text = !panel ? '接上 15 鍵螢幕後，圖示和名字會自動出現在上面。' : { sent: panel.simulated ? '圖示已送出到模擬的 15 鍵螢幕。' : '圖示已送出到 15 鍵螢幕。', sending: '正在把圖示送到 15 鍵螢幕…', official_software: '官方軟體正在用 15 鍵螢幕，等它結束後會自動送出圖示。' }[panel.state] || '圖示送不到 15 鍵螢幕。請確認接線後，點圖上的一顆鍵，再按「再送一次」。';
+  if ($('picture-note').textContent !== text) $('picture-note').textContent = text;
+  if (!place) return;
+  const own = sentText(ui.sel), failed = own.startsWith('送不出去'); if (place.textContent !== own) place.textContent = own;
+  $('resend').hidden = !failed;
+}
+function renderPicture(box, b, id) {
+  const { model } = parseCid(id), part = make('div', { className: 'block', id: 'picture' }), editing = cut?.id === id && cut.page === pageId();
+  const file = make('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.bmp,image/png,image/jpeg,image/webp,image/gif,image/bmp', hidden: true, id: 'picture-file' });
+  file.onchange = () => choosePicture(file.files[0], id);
+  const choice = (whole, text) => `<button data-do="fit:${whole ? 'whole' : 'fill'}" aria-pressed="${cut?.whole === whole}">${text}</button>`;
+  part.innerHTML = `<h3>按鍵上的圖</h3><p>${b.picture || editing ? '現在用的是你自己的圖片。' : '現在是預設圖示，會跟著動作和名字自動更新。'}</p>${editing ? `
+  <canvas id="cut" width="240" height="240" tabindex="0" role="img" aria-label="裁切預覽。用方向鍵移動圖片，加號放大，減號縮小"></canvas><div class="seg" role="group" aria-label="怎麼放">${choice(false, '填滿裁切')}${choice(true, '完整放入')}</div>
+  <label class="field">放大<input id="zoom" data-field="zoom" type="range" min="100" max="500" value="${Math.round(cut.zoom * 100)}"></label><p class="soft">在圖上拖曳可以移動，滾輪可以縮放。用鍵盤也行：方向鍵移動，＋、－縮放。${cut.moves ? '這是會動的圖，只用第一張畫面。' : ''}${cut.holes ? '透明的地方已補上底色。' : ''}</p>` : ''}
+  <div class="row-buttons"><button data-do="picture">${b.picture || editing ? '換一張圖片' : '選自己的圖片'}</button>${editing ? '<button data-do="centre">擺回中間</button>' : ''}${b.picture || editing ? '<button data-do="usual">換回預設圖示</button>' : ''}</div>
+  <p class="soft">${b.picture && !editing ? '想重新裁切，請再選一次原圖。' : `任何尺寸都可以，最大 ${MAX_FILE_MB} MB。`}圖片只存在這台電腦，匯出設定檔時不會包含。</p><p id="sent" role="status"></p><div class="row-buttons"><button id="resend" data-do="resend" hidden>再送一次</button></div>`;
+  part.append(file); box.append(part);
+  if (editing) { drawCut($('cut'), cut); wireCut($('cut')); $('zoom').oninput = event => { zoomCut(cut, event.target.value / 100); cutChanged(); }; }
+  showSent();
+}
+let cutTimer = 0;
+async function choosePicture(file, id) {
+  if (!file || !connected || trying()) return;
+  await saveCut();
+  try { const opened = await openPicture(file); if (ui.sel !== id || !find(id)) return; cut = Object.assign(opened, { id, page: pageId(), step: `picture:${++choosePicture.count}` }); }
+  catch (error) { return toast(error.message); }
+  cutChanged(); renderPanel(); $('cut')?.scrollIntoView({ block: 'nearest' });
+}
+choosePicture.count = 0;
+/** Shows it at once, and saves a moment after the last change. */
+function cutChanged() {
+  cut.busy = true; cut.error = ''; images.set('cut', cutTo(cut, sideOf(parseCid(cut.id).model)));
+  if ($('cut')) drawCut($('cut'), cut); if ($('zoom')) $('zoom').value = Math.round(cut.zoom * 100);
+  if (document.querySelector('[data-picture=cut] canvas')) for (const canvas of document.querySelectorAll('[data-picture=cut] canvas')) canvas.getContext('2d').drawImage(images.get('cut'), 0, 0); else { refresh(); touchHeader(); }
+  showSent(); clearTimeout(cutTimer); cutTimer = setTimeout(saveCut, 500);
+}
+async function saveCut() {
+  clearTimeout(cutTimer); const mine = cut; if (!mine?.busy || mine.saving) return mine?.saving;
+  const work = async () => {
+    const { model, index } = parseCid(mine.id), canvas = images.get('cut'), [name] = (await api('pictures', 'PUT', { images: [await pngOf(canvas)] })).images;
+    if (cut === mine && images.get('cut') !== canvas) return; // changed meanwhile; the next round saves that
+    images.set(name, canvas); mine.busy = false;
+    change(next => { const b = next.profiles.find(p => p.id === mine.page)?.bindings.find(b => b.model === model && b.control_index === index); if (b) b.picture = name; }, { typing: mine.step, always: true });
+  };
+  mine.saving = work().catch(error => { mine.busy = false; mine.error = `圖片沒有存成功。${error.detail || error.message}`; }).finally(() => { mine.saving = null; if (mine.busy && cut === mine) saveCut(); showSent(); });
+  return mine.saving;
+}
+/** The picture is done with; what was changed last is still saved. */
+function closeCut() { if (cut) { saveCut(); cut = null; } }
+function wireCut(canvas) {
+  let from = null; const scale = () => canvas.getBoundingClientRect().width;
+  canvas.onpointerdown = event => { if (event.button) return; from = [event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId); canvas.classList.add('moving'); };
+  canvas.onpointermove = event => { if (!from) return; moveCut(cut, (event.clientX - from[0]) / scale(), (event.clientY - from[1]) / scale()); from = [event.clientX, event.clientY]; cutChanged(); };
+  canvas.onpointerup = canvas.onpointercancel = () => { from = null; canvas.classList.remove('moving'); };
+  canvas.addEventListener('wheel', event => { event.preventDefault(); zoomCut(cut, cut.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); cutChanged(); }, { passive: false });
+  canvas.onkeydown = event => {
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key], by = event.shiftKey ? .1 : .02;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (way) moveCut(cut, way[0] * by, way[1] * by); else if (event.key === '+' || event.key === '=') zoomCut(cut, cut.zoom * 1.1); else if (event.key === '-') zoomCut(cut, cut.zoom / 1.1); else return;
+    event.preventDefault(); cutChanged();
+  };
+}
+
+/* ---------- what the real keys do ---------- */
+async function pollActivity() {
+  if (pollActivity.running || document.hidden || !connected) return; pollActivity.running = true;
+  const before = saves; try { activity = { ...await api('activity'), saves: before }; showSent(); } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
+}
+const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
+setInterval(pollActivity, 1000);
 
 /* ---------- trying: happens in this page only and never calls the engine ---------- */
 let run = 0, bubbleTimer = 0;
 const setMode = mode => {
   if (recording || !connected || ui.mode === mode) return;
+  closeCut();
   run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null; ui.ask = null; ui.placing = null;
   ui.tryPage = config.active_profile_id; $('bubble').classList.remove('on'); refresh(); renderPanel(true);
 };
@@ -738,7 +799,7 @@ function newPage() {
 }
 function selectPage(id) {
   if (trying() || recording || !connected) return;
-  ui.pending = null; ui.step = null; ui.picking = false;
+  closeCut(); ui.pending = null; ui.step = null; ui.picking = false;
   if (!id) newPage();
   else if (id !== config.active_profile_id) { config.active_profile_id = id; manualPage = true; typingKey = null; queueSave(); refresh(); }
   renderPanel();
@@ -784,6 +845,7 @@ $('leave-foreground').onclick = () => foreground(null);
 function adopt(latest) {
   if (confirmed && latest.revision !== confirmed.revision) undoStack.length = 0;
   confirmed = latest; config = structuredClone(latest); ui.pending = null; ui.step = null; refresh(); renderPanel();
+  loadImages(); quietly(sendFaces(config.profiles));
 }
 function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
 // The one place that knows the shape of the engine's device list. Fields may be missing.
@@ -807,6 +869,7 @@ async function connect() {
   try {
     const [health, data] = await Promise.all([api('health'), api('config')]);
     native = health.mode === 'native'; version = health.version; protectedMode = health.dispatch_mode === 'editing_preview';
+    known = new Set((await api('pictures')).looks);
     const lost = dirty; dirty = false; clearTimeout(saveTimer); undoStack.length = 0;
     await Promise.all([refreshDevices(), refreshTray()]); protectedMode &&= !trayPaused;
     connected = true; $('preview').checked = protectedMode;
@@ -839,7 +902,7 @@ async function look(all) {
   } catch { /* engineDown has said so */ } finally { looking = false; }
 }
 setInterval(() => look(++looks % 2 === 0), 5000);
-document.addEventListener('visibilitychange', () => look(true));
+document.addEventListener('visibilitychange', () => { look(true); pollActivity(); });
 /** While a service request runs, the static tools wait. Editing keys does not use this. */
 function lock(value) {
   busy = value;
@@ -910,7 +973,7 @@ async function commitImport(decision) {
   try {
     await settled();
     const before = snapshot(), result = await api('profiles/import/commit', 'POST', { review_id, decision, conflict_policy: 'rename_on_conflict' });
-    confirmed = result.config; config = structuredClone(confirmed); undoStack.push(before); typingKey = null; refresh(); renderPanel();
+    confirmed = result.config; config = structuredClone(confirmed); undoStack.push(before); typingKey = null; refresh(); renderPanel(); quietly(sendFaces(config.profiles));
     $('sharing-status').textContent = `已加入 ${result.profiles.length} 組，略過 ${result.skipped_count} 顆需確認的按鍵。原本的都還在，可以從按鍵組切換。`;
     $('import-dialog').close();
   } catch { clearImportReview(); $('import-status').textContent = '未能完成匯入。請重新選擇檔案檢查，再試一次。'; }
@@ -926,7 +989,7 @@ function download(data, name) {
 $('export-clean').onclick = async () => {
   if (busy || !connected) return;
   await settled(); lock(true);
-  try { const result = await api('config/export'); download(result.config, 'masterhub-clean.json'); $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處私密欄位。分享前請再確認檔案內容。`; }
+  try { const result = await api('config/export'); download(result.config, 'masterhub-clean.json'); $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處不適合分享的內容。自己的圖片不包含在內，別人匯入後會看到預設圖示。分享前請再確認檔案內容。`; }
   catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
   finally { lock(false); }
 };
@@ -1049,6 +1112,7 @@ function goTo(view) {
   if (ui.view === 'arrange' && view !== 'arrange') layoutBefore = null;
   if (view === 'arrange') layoutBefore ||= structuredClone(layout);
   if (trying()) setMode('edit');
+  closeCut();
   Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '' });
   refresh(); renderPanel(true); if (view === 'about') loadNotice();
 }
@@ -1064,6 +1128,10 @@ const DO = {
   choose: id => choose(ACTIONS[id]), repick: () => { ui.picking = true; ui.query = ''; renderPanel(true); }, unpick: () => { ui.picking = false; ui.step = null; renderPanel(true); }, unpend: () => { ui.pending = null; renderPanel(true); },
   accept: () => { const { action, adding } = ui.pending, wrong = problem(action, config); if (wrong) return void ($('field-error').textContent = wrong); accept(action, adding); },
   allow: () => { change(next => { const b = next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel); b.awaiting_import_consent = false; if (b.action.steps) b.action.awaiting_import_consent = false; }); renderPanel(); },
+  picture: () => $('picture-file').click(), centre: () => { Object.assign(cut, { zoom: 1, x: 0, y: 0 }); cutChanged(); },
+  fit: how => { Object.assign(cut, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); cutChanged(); renderPanel(); },
+  usual: () => { clearTimeout(cutTimer); cut = null; change(next => { delete next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel).picture; }); renderPanel(); toast('換回預設圖示了，按「復原」可以拿回來'); },
+  resend: async () => { try { await api('pictures/resend', 'POST', {}); } catch (error) { return toast(error.message); } setTimeout(pollActivity, 350); },
   once: () => { run++; pc = newComputer(); runBinding(ui.sel); },
   swap: i => { ui.swap = Number(i); ui.step = 'add'; ui.query = ''; renderPanel(true); },
   step: which => { ui.swap = null; ui.step = which === 'add' ? 'add' : ui.step === Number(which) ? null : Number(which); ui.query = ''; renderPanel(which === 'add'); },
@@ -1089,4 +1157,4 @@ document.addEventListener('keydown', event => {
 $('undo').onclick = undo; $('profiles').onchange = () => selectPage($('profiles').value);
 $('undo').innerHTML = `${icon('undo-2', 17)}復原`; $('tool-back').innerHTML = `${icon('arrow-left', 18)}返回`;
 document.body.insertAdjacentHTML('afterbegin', definitions());
-wireStage(); lock(false); refresh(); connect();
+wireStage(); lock(false); refresh(); connect().then(pollActivity);

@@ -40,3 +40,54 @@ export function drawFace(binding, label = binding.label) {
   }
   return canvas;
 }
+
+/* ---------- the user's own picture ---------- */
+export const MAX_FILE_MB = 20;
+const WORK = 1024, DARK = '#17161b', LIGHT = '#f4f2f7';
+const has = (bytes, text, at = 0, end = at + 1) => { const wanted = [...text].map(c => c.charCodeAt(0)); for (let i = at; i < Math.min(end, bytes.length - wanted.length + 1); i++) if (wanted.every((code, n) => bytes[i + n] === code)) return true; return false; };
+/** What kind of file it really is, whatever it is called. */
+function kindOf(bytes) {
+  if (has(bytes, '\x89PNG')) return { name: 'PNG', moves: has(bytes, 'acTL', 8, 4096) };
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { name: 'JPG' };
+  if (has(bytes, 'GIF8')) { let frames = 0; for (let i = 0; i < bytes.length - 3 && frames < 2; i++) if (bytes[i] === 0x21 && bytes[i + 1] === 0xf9 && bytes[i + 2] === 4) frames++; return { name: 'GIF', moves: frames > 1 }; }
+  if (has(bytes, 'RIFF') && has(bytes, 'WEBP', 8)) return { name: 'WebP', moves: has(bytes, 'ANIM', 12, 64) };
+  if (has(bytes, 'BM')) return { name: 'BMP' };
+  return null;
+}
+/** Reads a picture and returns how it is cut at first. Throws a sentence for the user. */
+export async function openPicture(file) {
+  if (file.size > MAX_FILE_MB * 1048576) throw Error(`這張圖有 ${Math.ceil(file.size / 1048576)} MB，太大了。請選 ${MAX_FILE_MB} MB 以內的圖。`);
+  const kind = kindOf(new Uint8Array(await file.arrayBuffer()));
+  if (!kind) throw Error('這不是可以用的圖片。請選 PNG、JPG、WebP、GIF 或 BMP。');
+  let bitmap;
+  try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw Error('這張圖打不開，可能壞掉了，或尺寸大到瀏覽器讀不了。請換一張。'); }
+  const shrink = Math.min(1, WORK / Math.max(bitmap.width, bitmap.height)), image = canvasOf(Math.max(1, Math.round(bitmap.width * shrink)), Math.max(1, Math.round(bitmap.height * shrink)));
+  const pen = image.getContext('2d'); pen.imageSmoothingQuality = 'high'; pen.drawImage(bitmap, 0, 0, image.width, image.height); bitmap.close();
+  // See-through parts get a background that the visible ones stand out from.
+  const small = canvasOf(64), ink = small.getContext('2d', { willReadFrequently: true }); ink.drawImage(image, 0, 0, 64, 64);
+  const { data } = ink.getImageData(0, 0, 64, 64); let light = 0, seen = 0, holes = false;
+  for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 250) holes = true; light += (data[i] * .3 + data[i + 1] * .59 + data[i + 2] * .11) * data[i + 3]; seen += data[i + 3]; }
+  return { image, kind: kind.name, moves: !!kind.moves, holes, back: holes && seen && light / seen < 110 ? LIGHT : DARK, whole: false, zoom: 1, x: 0, y: 0 };
+}
+const fitted = (cut, side) => { const { width, height } = cut.image, scale = (cut.whole ? Math.min : Math.max)(side / width, side / height) * cut.zoom; return [width * scale, height * scale]; };
+/** Moves by parts of the square, and never so far that an edge comes in without need. */
+export function moveCut(cut, dx, dy) {
+  const [w, h] = fitted(cut, 1), limit = size => Math.abs(size - 1) / 2;
+  cut.x = Math.max(-limit(w), Math.min(limit(w), cut.x + dx)); cut.y = Math.max(-limit(h), Math.min(limit(h), cut.y + dy));
+}
+export function zoomCut(cut, zoom) { const next = Math.max(1, Math.min(5, zoom)), by = next / cut.zoom; cut.zoom = next; cut.x *= by; cut.y *= by; moveCut(cut, 0, 0); }
+/** Draws the cut picture over the whole of a square canvas. */
+export function drawCut(canvas, cut) {
+  const side = canvas.width, pen = canvas.getContext('2d', { alpha: false }), [w, h] = fitted(cut, side);
+  pen.fillStyle = cut.back; pen.fillRect(0, 0, side, side);
+  // Halved until it is close, because one big step leaves out pixels.
+  let from = cut.image;
+  while (from.width > 2 * w && from.height > 2 * h) { const half = canvasOf(Math.ceil(from.width / 2), Math.ceil(from.height / 2)), ink = half.getContext('2d'); ink.imageSmoothingQuality = 'high'; ink.drawImage(from, 0, 0, half.width, half.height); from = half; }
+  pen.imageSmoothingQuality = 'high'; pen.drawImage(from, (side - w) / 2 + cut.x * side, (side - h) / 2 + cut.y * side, w, h);
+  return canvas;
+}
+export const cutTo = (cut, side) => drawCut(canvasOf(side), cut);
+export async function canvasFrom(base64) {
+  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'image/png' })), canvas = canvasOf(bitmap.width, bitmap.height);
+  canvas.getContext('2d').drawImage(bitmap, 0, 0); bitmap.close(); return canvas;
+}

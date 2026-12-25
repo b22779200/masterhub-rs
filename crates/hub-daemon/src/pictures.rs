@@ -16,7 +16,7 @@ use hub_hal::{display_size, HidTransport, ModuleModel};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -634,6 +634,9 @@ pub(crate) struct Pictures {
     thread: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     status: Status,
+    /// Changes that were announced, and how many of them the shown status takes into account.
+    asked: Arc<AtomicU64>,
+    done: Arc<AtomicU64>,
 }
 
 impl Pictures {
@@ -658,17 +661,23 @@ impl Pictures {
             scan: None,
         };
         let ended = Arc::clone(&stop);
+        let (asked, done) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (asked_now, done_now) = (Arc::clone(&asked), Arc::clone(&done));
         let thread = std::thread::Builder::new()
             .name("panel-pictures".into())
             .spawn(move || {
                 let mut last = Vec::new();
                 while !ended.load(Ordering::Acquire) {
+                    let mut seen = asked_now.load(Ordering::Acquire);
                     // While a macro runs, the last known pictures stay.
                     if let Ok(dispatcher) = dispatcher.try_lock() {
                         last = wanted(&dispatcher);
+                    } else {
+                        seen = done_now.load(Ordering::Acquire);
                     }
                     if !last.is_empty() {
                         keeper.round(Instant::now(), &last);
+                        done_now.store(seen, Ordering::Release);
                     }
                     match receiver.recv_timeout(TICK) {
                         Ok(Message::Again) => keeper.forget(),
@@ -682,6 +691,8 @@ impl Pictures {
             thread: Some(thread),
             stop,
             status,
+            asked,
+            done,
         })
     }
 
@@ -689,6 +700,8 @@ impl Pictures {
         if let Some(messages) = &self.messages {
             let _ = messages.send(message);
         }
+        // Afterwards, so that a round that knows of it has the message as well.
+        self.asked.fetch_add(1, Ordering::AcqRel);
     }
     /// Something changed, so there is no need to wait for the next round.
     pub fn look(&self) {
@@ -698,7 +711,14 @@ impl Pictures {
         self.tell(Message::Again);
     }
     pub fn panels(&self) -> Value {
-        Value::Array(lock(&self.status).clone())
+        let mut panels = lock(&self.status).clone();
+        if self.done.load(Ordering::Acquire) != self.asked.load(Ordering::Acquire) {
+            for panel in &mut panels {
+                panel["state"] = json!("sending");
+                panel["keys"] = json!(vec!["sending"; KEYS]);
+            }
+        }
+        Value::Array(panels)
     }
     /// Set it before the modules are given back: nothing is sent after that.
     pub fn stop_flag(&self) -> Arc<AtomicBool> {
