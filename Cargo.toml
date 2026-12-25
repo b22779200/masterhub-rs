@@ -1,10 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/hub-display",
     "crates/hub-hal",
     "crates/hub-modules",
     "crates/hub-actions",
     "crates/hub-flow",
+    "crates/hub-macros",
     "crates/hub-win32",
     "crates/hub-daemon",
 ]

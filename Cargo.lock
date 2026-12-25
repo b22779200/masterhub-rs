@@ -35,6 +35,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-display"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "hub-flow"
 version = "0.1.0"
 dependencies = [
@@ -53,6 +61,16 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "hub-macros"
+version = "0.1.0"
+dependencies = [
+ "hub-actions",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
