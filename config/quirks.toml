@@ -1,0 +1,77 @@
+# Externalized hardware capability defaults & firmware quirks overrides.
+# Runtime HID transport ALWAYS probes live HidP_GetCaps report lengths first;
+# values here provide safe semantic defaults and firmware-specific overrides
+# without hardcoding assumptions into core routing or UI logic.
+
+schema_version = 1
+
+[vendor]
+cooler_master_vid = 0x2516
+# Do NOT require vendor-defined usage page; some firmware revisions expose Consumer (0x0C).
+require_vendor_usage_page = false
+
+[[modules]]
+model = "M0064"
+display_name = "MasterHUB Base"
+kind = "base"
+default_input_report_bytes = 64
+default_output_report_bytes = 64
+default_feature_report_bytes = 32
+controls = 0
+has_display = false
+has_rgb = true
+
+[[modules]]
+model = "M4315"
+display_name = "15-Key LCD Module"
+kind = "key_grid"
+default_input_report_bytes = 64
+default_output_report_bytes = 320
+default_feature_report_bytes = 32
+controls = 15
+has_display = true
+has_rgb = true
+
+[[modules]]
+model = "M003K"
+display_name = "3-Knob Encoder Module"
+kind = "encoders"
+default_input_report_bytes = 64
+default_output_report_bytes = 64
+default_feature_report_bytes = 32
+controls = 3
+has_display = false
+has_rgb = true
+
+[[modules]]
+model = "M032LE"
+display_name = "Dual Roller Module"
+kind = "rollers"
+default_input_report_bytes = 64
+default_output_report_bytes = 64
+default_feature_report_bytes = 32
+controls = 2
+has_display = false
+has_rgb = true
+
+[[modules]]
+model = "M131E"
+display_name = "IPS Display Dial Module"
+kind = "display_dial"
+default_input_report_bytes = 64
+default_output_report_bytes = 320
+default_feature_report_bytes = 32
+controls = 1
+has_display = true
+has_rgb = true
+
+[[modules]]
+model = "M005S"
+display_name = "5-Fader Slider Module"
+kind = "faders"
+default_input_report_bytes = 64
+default_output_report_bytes = 64
+default_feature_report_bytes = 32
+controls = 5
+has_display = false
+has_rgb = true

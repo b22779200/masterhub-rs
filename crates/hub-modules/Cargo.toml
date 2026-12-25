@@ -1,0 +1,10 @@
+[package]
+name = "hub-modules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hub-hal = { path = "../hub-hal" }
+serde.workspace = true
+thiserror.workspace = true

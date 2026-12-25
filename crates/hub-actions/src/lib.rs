@@ -1,0 +1,192 @@
+//! Independent official-parity action plugins & Phase 2 external plugin slot.
+//!
+//! Balanced security model:
+//! - Everyday desktop actions (audio, media, hotkeys, profile switching, brightness,
+//!   standard URLs) execute directly with zero nagging prompts.
+//! - External command launches or third-party scripts carry `RequiresImportConsent`
+//!   so imported community profiles ask once in plain language before running.
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ActionError {
+    #[error("action blocked pending import consent: {0}")]
+    ConsentRequired(String),
+    #[error("action execution failed: {0}")]
+    ExecutionFailed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActionSafetyClass {
+    /// Everyday local hardware control — executes immediately without confirmation.
+    EverydayDirect,
+    /// External executable/script — works freely when created by the user,
+    /// prompts once in plain language when imported from an untrusted shared profile.
+    RequiresImportConsent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaCommand {
+    PlayPause,
+    NextTrack,
+    PrevTrack,
+    Stop,
+    VolumeMute,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioTarget {
+    DefaultOutput,
+    DefaultInput,
+    ForegroundApp,
+    NamedApp(String),
+    NamedEndpoint(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioOp {
+    SetPercent(u8),
+    StepPercent(i8),
+    ToggleMute,
+    SwitchDefaultOutput(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ActionKind {
+    Hotkey {
+        keys: Vec<String>,
+    },
+    Media {
+        command: MediaCommand,
+    },
+    Audio {
+        target: AudioTarget,
+        op: AudioOp,
+    },
+    LaunchApp {
+        program: String,
+        #[serde(default)]
+        args: Vec<String>,
+    },
+    OpenUrl {
+        url: String,
+    },
+    SwitchProfile {
+        profile_id: String,
+    },
+    SetBrightness {
+        level: u8,
+    },
+    /// Reserved Phase 2 extension point (e.g., OBS / Stream Deck compatible plugins).
+    ExternalPlugin {
+        plugin_id: String,
+        action: String,
+        #[serde(default)]
+        payload: serde_json::Value,
+    },
+}
+
+impl ActionKind {
+    pub fn safety_class(&self) -> ActionSafetyClass {
+        match self {
+            Self::LaunchApp { .. } | Self::ExternalPlugin { .. } => {
+                ActionSafetyClass::RequiresImportConsent
+            }
+            Self::Hotkey { .. }
+            | Self::Media { .. }
+            | Self::Audio { .. }
+            | Self::OpenUrl { .. }
+            | Self::SwitchProfile { .. }
+            | Self::SetBrightness { .. } => ActionSafetyClass::EverydayDirect,
+        }
+    }
+
+    /// Returns a privacy-scrubbed copy safe for sharing/exporting to public Git or community.
+    pub fn sanitized_for_export(&self) -> Self {
+        match self {
+            Self::LaunchApp { program, args } => Self::LaunchApp {
+                program: scrub_user_path(program),
+                args: args.iter().map(|a| scrub_user_path(a)).collect(),
+            },
+            other => other.clone(),
+        }
+    }
+}
+
+fn scrub_user_path(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    if let Some(pos) = lower.find("\\users\\") {
+        let after = &raw[pos + 7..];
+        if let Some(next_sep) = after.find('\\') {
+            return format!("{}\\Users\\<user>{}", &raw[..pos], &after[next_sep..]);
+        }
+    }
+    raw.to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionOutcome {
+    pub executed: bool,
+    pub summary: String,
+}
+
+/// Pluggable OS backend trait (Windows native implementation vs in-memory test double).
+pub trait ActionBackend: Send {
+    fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError>;
+    fn release_held_keys(&mut self, keys: &[String]);
+}
+
+#[derive(Debug, Default)]
+pub struct RecordingBackend {
+    pub executed: Vec<ActionKind>,
+    pub released_keys: Vec<Vec<String>>,
+}
+
+impl ActionBackend for RecordingBackend {
+    fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
+        self.executed.push(action.clone());
+        Ok(ActionOutcome {
+            executed: true,
+            summary: format!("recorded {:?}", action.safety_class()),
+        })
+    }
+
+    fn release_held_keys(&mut self, keys: &[String]) {
+        if !keys.is_empty() {
+            self.released_keys.push(keys.to_vec());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safety_classification_balances_everyday_use_and_import_consent() {
+        let media = ActionKind::Media {
+            command: MediaCommand::PlayPause,
+        };
+        assert_eq!(media.safety_class(), ActionSafetyClass::EverydayDirect);
+
+        let launch = ActionKind::LaunchApp {
+            program: "C:\\Users\\alice\\Apps\\tool.exe".to_string(),
+            args: vec![],
+        };
+        assert_eq!(
+            launch.safety_class(),
+            ActionSafetyClass::RequiresImportConsent
+        );
+
+        let scrubbed = launch.sanitized_for_export();
+        assert_eq!(
+            scrubbed,
+            ActionKind::LaunchApp {
+                program: "C:\\Users\\<user>\\Apps\\tool.exe".to_string(),
+                args: vec![],
+            }
+        );
+    }
+}
