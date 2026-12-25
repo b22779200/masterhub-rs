@@ -2,6 +2,7 @@
 //!
 //! The engine draws it, because no page has to be open. Digits and words come from one picture that
 //! `scripts/draw-default-faces.mjs` makes.
+use crate::agents::{About, Agent, Agents, Doing, Usage};
 use crate::audio_devices::VolumeReader;
 use crate::now_playing::png;
 use crate::pictures::{fit, KEY_SIDE};
@@ -39,6 +40,18 @@ pub(crate) enum Word {
     UploadKilo,
     UploadMega,
     PageNumber = 23,
+    Claude,
+    Codex,
+    Busy,
+    Waiting,
+    Done,
+    Idle,
+    Closed,
+    ClaudeSession,
+    ClaudeWeek,
+    CodexSession,
+    CodexWeek,
+    Sessions,
 }
 
 /// One picture of the dial, before it is drawn. Equal ones look the same.
@@ -52,6 +65,40 @@ pub(crate) enum Reading {
     Traffic(bool, Option<Speed>),
     /// Number and count.
     Page(u8, u8),
+    /// The name of the program, and what it does if that is known.
+    Agent(Word, Option<Agent>),
+    /// `true` for Codex.
+    Usage(bool, Option<Usage>),
+    Date(Clock),
+}
+fn doing(agent: Option<Agent>) -> (Word, [u8; 3]) {
+    match agent.map_or(Doing::Closed, |agent| agent.doing) {
+        Doing::Waiting => (Word::Waiting, AMBER),
+        Doing::Busy => (Word::Busy, CYAN),
+        Doing::Done => (Word::Done, GREEN),
+        Doing::Idle => (Word::Idle, SOFT),
+        Doing::Closed => (Word::Closed, SOFT),
+    }
+}
+/// How many of them there are, when that says anything.
+fn several(agent: Option<Agent>) -> Option<u8> {
+    let known = agent.filter(|a| a.count > 1 && a.doing > Doing::Idle);
+    known.map(|agent| agent.count)
+}
+fn usage(codex: bool, usage: Option<Usage>) -> (Word, Option<u8>, [u8; 3]) {
+    let word = match (codex, usage.is_some_and(|usage| usage.weekly)) {
+        (false, false) => Word::ClaudeSession,
+        (false, true) => Word::ClaudeWeek,
+        (true, false) => Word::CodexSession,
+        (true, true) => Word::CodexWeek,
+    };
+    let percent = usage.map(|usage| usage.percent);
+    let color = match percent {
+        Some(90..) => RED,
+        Some(70..) => AMBER,
+        _ => CYAN,
+    };
+    (word, percent, color)
 }
 
 /// As it is written, so that a change nobody can read is none: thousands of bytes a second, or
@@ -103,6 +150,7 @@ struct Shared {
 pub(crate) struct Gauges {
     shared: Arc<Mutex<Shared>>,
     volume: Arc<VolumeReader>,
+    agents: Agents,
     simulated: bool,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -113,6 +161,7 @@ impl Gauges {
         let mut gauges = Self {
             shared: Arc::default(),
             volume,
+            agents: Agents::new(simulated, sensors),
             simulated,
             stop: None,
             thread: None,
@@ -168,6 +217,19 @@ impl Gauges {
         let now = match face {
             DialFace::Clock => return Reading::Clock(sensors::clock()),
             DialFace::Volume => return self.volume(),
+            DialFace::Date => return Reading::Date(sensors::clock()),
+            DialFace::Claude => {
+                return Reading::Agent(Word::Claude, self.agents.latest(About::Claude).claude)
+            }
+            DialFace::Codex => {
+                return Reading::Agent(Word::Codex, self.agents.latest(About::Codex).codex)
+            }
+            DialFace::ClaudeUsage => {
+                return Reading::Usage(false, self.agents.latest(About::Usage).claude_usage)
+            }
+            DialFace::CodexUsage => {
+                return Reading::Usage(true, self.agents.latest(About::Usage).codex_usage)
+            }
             _ => self.latest(face),
         };
         match face {
@@ -214,8 +276,17 @@ impl Gauges {
     /// For the page, which shows the same: `null` for what is not known.
     pub fn describe(&self, face: Option<DialFace>) -> Value {
         let Some(face) = face else { return Value::Null };
+        let agent = match face {
+            DialFace::Claude => (self.agents.latest(About::Claude).claude).map(Agent::json),
+            DialFace::Codex => (self.agents.latest(About::Codex).codex).map(Agent::json),
+            DialFace::ClaudeUsage => {
+                (self.agents.latest(About::Usage).claude_usage).map(Usage::json)
+            }
+            DialFace::CodexUsage => (self.agents.latest(About::Usage).codex_usage).map(Usage::json),
+            _ => None,
+        };
         let now = self.latest(face);
-        json!({"cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
+        json!({"agent": agent, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
             "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory,
             "download": now.download, "upload": now.upload})
     }
@@ -297,7 +368,7 @@ fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
 const SIDE: u32 = 240;
 /// White on black: digits of two sizes, and below them the words, four in a row.
 static GLYPHS: &[u8] = include_bytes!("../assets/dial-glyphs.png");
-const SHEET: (u32, u32) = (960, 352);
+const SHEET: (u32, u32) = (960, 532);
 const LARGE: (u32, u32) = (60, 96);
 const SMALL: (u32, u32) = (26, 40);
 const WORD: (u32, u32) = (210, 36);
@@ -357,6 +428,25 @@ impl Pen {
                 let text = speed.map_or("--".into(), Speed::text);
                 sketch.text(&text, LARGE, 120, 66, if up { AMBER } else { CYAN });
                 sketch.word(traffic_word(up, speed) as u32, 164, SOFT);
+            }
+            Reading::Agent(name, agent) => {
+                let (word, color) = doing(agent);
+                sketch.ring(100, color);
+                sketch.wide_word(word as u32, 168, 88, color);
+                sketch.word(name as u32, 172, SOFT);
+                if let Some(count) = several(agent) {
+                    sketch.counted(count, 44, SOFT);
+                }
+            }
+            Reading::Usage(codex, used) => {
+                let (word, percent, color) = usage(codex, used);
+                sketch.gauge(word, percent, "%", color);
+            }
+            Reading::Date(now) => {
+                let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
+                let date = format!("{}/{}", now.month, now.day);
+                sketch.text(&date, LARGE, 120, 58, INK);
+                sketch.word(day, 160, SOFT);
             }
             Reading::Page(number, count) => {
                 sketch.text(&format!("{number}/{count}"), LARGE, 120, 66, INK);
@@ -425,6 +515,25 @@ impl Pen {
                 let text = speed.map_or("--".into(), Speed::text);
                 let color = if up { AMBER } else { CYAN };
                 value(traffic_word(up, speed), text, None, color, color);
+            }
+            Reading::Agent(name, agent) => {
+                let (word, color) = doing(agent);
+                sketch.large_word(name as u32, 14, SOFT);
+                sketch.wide_word(word as u32, 204, 92, color);
+                match several(agent) {
+                    Some(count) => sketch.counted(count, 178, SOFT),
+                    None => sketch.bar(100, color),
+                }
+            }
+            Reading::Usage(codex, used) => {
+                let (word, percent, color) = usage(codex, used);
+                let text = known(percent, "%");
+                value(word, text, Some(percent.unwrap_or(0)), INK, color);
+            }
+            Reading::Date(now) => {
+                let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
+                sketch.text(&format!("{}/{}", now.month, now.day), LARGE, 120, 52, INK);
+                sketch.large_word(day, 162, SOFT);
             }
             Reading::Page(number, count) => {
                 let text = format!("{number}/{count}");
@@ -630,6 +739,20 @@ impl Sketch<'_> {
     fn large_word(&mut self, word: u32, y: u32, color: [u8; 3]) {
         self.enlarge(self.word_cut(word), 1.8, y, color);
     }
+    /// As wide as this, or as high as a word can well be.
+    fn wide_word(&mut self, word: u32, width: u32, y: u32, color: [u8; 3]) {
+        let cut = self.word_cut(word);
+        self.enlarge(cut, (width as f32 / cut.2 as f32).min(2.2), y, color);
+    }
+    /// For example `3 個對話`.
+    fn counted(&mut self, count: u8, y: u32, color: [u8; 3]) {
+        let cut = self.word_cut(Word::Sessions as u32);
+        let digits = count.to_string();
+        let width = digits.len() as u32 * SMALL.0 * 3 / 4;
+        let left = SIDE / 2 - (width + 8 + cut.2) / 2;
+        self.text(&digits, SMALL, left + width / 2, y, color);
+        self.stamp(cut, left + width + 8, y + 1, color);
+    }
     /// Digits as large as such a word.
     fn large_text(&mut self, text: &str, y: u32, color: [u8; 3]) {
         // Written once in the usual size on a sheet of its own.
@@ -730,6 +853,11 @@ mod tests {
             all.push(Reading::Degrees(Word::CpuTemperature, level));
             all.push(Reading::Temperatures(level, Some(88)));
         }
+        all.extend(agents());
+        let Reading::Clock(today) = clock(58, 6) else {
+            unreachable!()
+        };
+        all.push(Reading::Date(today));
         let mut seen = std::collections::HashSet::new();
         for reading in all {
             let image = pen.draw(&reading).unwrap();
@@ -755,6 +883,22 @@ mod tests {
         }
     }
 
+    fn agents() -> Vec<Reading> {
+        let agent = |doing, count| Some(Agent { doing, count });
+        let usage = |weekly, percent| Some(Usage { weekly, percent });
+        vec![
+            Reading::Agent(Word::Claude, None),
+            Reading::Agent(Word::Codex, agent(Doing::Idle, 3)),
+            Reading::Agent(Word::Claude, agent(Doing::Busy, 1)),
+            Reading::Agent(Word::Claude, agent(Doing::Busy, 12)),
+            Reading::Agent(Word::Claude, agent(Doing::Waiting, 2)),
+            Reading::Agent(Word::Codex, agent(Doing::Done, 1)),
+            Reading::Usage(false, None),
+            Reading::Usage(false, usage(true, 100)),
+            Reading::Usage(true, usage(false, 72)),
+        ]
+    }
+
     #[test]
     fn a_key_has_room_for_every_value() {
         let pen = Pen::new().unwrap();
@@ -776,6 +920,7 @@ mod tests {
             all.push(Reading::Traffic(false, Some(Speed::of(speed))));
             all.push(Reading::Traffic(true, Some(Speed::of(speed))));
         }
+        all.extend(agents());
         let mut seen = std::collections::HashSet::new();
         for reading in all {
             let image = pen.draw_key(&reading).unwrap();

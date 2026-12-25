@@ -186,7 +186,7 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['page_number', '第幾頁']];
+const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_usage', 'Claude 額度用了多少'], ['codex_usage', 'Codex 額度用了多少'], ['page_number', '第幾頁']];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
 export const DIAL_FACES = FACES.filter(([face]) => face !== 'page_number');
 export const KEY_FACES = FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
@@ -201,11 +201,20 @@ export const levelReading = (word, level, muted = false) => ({ word: muted ? '�
 /** `known`: { volume: { percent, muted }, readings, nowPlaying }, as the engine tells them. */
 export function readingOf(face, { volume, readings, nowPlaying }, now = new Date()) {
   if (face === 'clock') return { day: `星期${'日一二三四五六'[now.getDay()]}`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, date: `${now.getMonth() + 1}/${now.getDate()}` };
+  if (face === 'date') return { text: `${now.getMonth() + 1}/${now.getDate()}`, word: `星期${'日一二三四五六'[now.getDay()]}`, bare: true };
   if (face === 'volume') return levelReading('音量', volume?.percent ?? null, !!volume?.muted);
   // Without a track the dial keeps the icon of its action.
   if (face === 'now_playing') return nowPlaying?.available ? { nowPlaying: true } : undefined;
   const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
   if (face === 'download' || face === 'upload') return speedReading(face === 'upload', get(face));
+  if (face === 'claude' || face === 'codex') {
+    const { doing = 'closed', count = 0 } = readings?.agent || {}, [text, color] = { waiting: ['等您確認', 'amber'], busy: ['執行中', 'cyan'], done: ['已完成', 'green'], idle: ['閒置', 'soft'] }[doing] || ['沒在執行', 'soft'];
+    return { word: face === 'claude' ? 'Claude' : 'Codex', text, level: 100, color, ink: color, note: count > 1 && ['waiting', 'busy', 'done'].includes(doing) ? `${count} 個對話` : '' };
+  }
+  if (face === 'claude_usage' || face === 'codex_usage') {
+    const { percent = null, weekly = false } = readings?.agent || {};
+    return { ...levelReading(`${face === 'claude_usage' ? 'Claude' : 'Codex'} ${weekly ? '本週' : '5 小時'}`, percent), color: percent >= 90 ? 'red' : percent >= 70 ? 'amber' : 'cyan' };
+  }
   if (face === 'temperatures') return { two: [{ word: 'CPU', ...degrees('cpu_temperature') }, { word: 'GPU', ...degrees('gpu_temperature') }] };
   const word = { cpu_temperature: 'CPU 溫度', gpu_temperature: 'GPU 溫度', cpu_load: 'CPU 使用率', gpu_load: 'GPU 使用率', memory: '記憶體' }[face];
   return /_temperature$/.test(face) ? { word, level: get(face) ?? 0, ...degrees(face) } : levelReading(word, get(face));

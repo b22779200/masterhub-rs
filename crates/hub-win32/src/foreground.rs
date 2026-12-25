@@ -27,6 +27,19 @@ pub fn foreground_process_name() -> Option<String> {
     }
 }
 
+/// Whether there is a process with this number that this user may ask about.
+pub fn process_is_running(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        process_name_for_pid(pid).is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn foreground_process_id() -> Option<u32> {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};

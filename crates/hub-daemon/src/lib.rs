@@ -1,5 +1,6 @@
 //! Loopback-only, bounded synchronous HTTP settings service.
 mod activity;
+mod agents;
 pub mod audio_devices;
 pub mod autostart;
 mod backlight;

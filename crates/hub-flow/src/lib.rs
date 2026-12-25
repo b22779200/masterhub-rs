@@ -263,6 +263,12 @@ pub enum DialFace {
     Upload,
     /// Which page of the set of keys is in use, for a key.
     PageNumber,
+    /// What Claude Code or Codex is doing, and how much of the account is used.
+    Claude,
+    Codex,
+    ClaudeUsage,
+    CodexUsage,
+    Date,
 }
 impl DialFace {
     /// Two temperatures or a song have no room on a key.
