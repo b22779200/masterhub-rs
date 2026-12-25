@@ -14,12 +14,14 @@ pub mod hid;
 pub mod keys;
 pub mod privacy;
 pub mod tray_win32;
+#[cfg(any(windows, test))]
+mod volume_bar;
 
 pub use coexistence::{CoexistenceMode, CoexistenceStatus, OfficialSoftwareProbe};
 pub use hid::{Win32HidDiscovery, COOLER_MASTER_VID};
 pub use privacy::{is_safe_web_url, OpaqueIdHasher};
 
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, MediaCommand};
 use std::process::Command;
 
 /// Native Windows `ActionBackend` requiring zero UAC elevation.
@@ -33,7 +35,7 @@ impl ActionBackend for Win32ActionBackend {
                 keys::send_hotkey_chord(keys)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: format!("sent hotkey ({} keys)", keys.len()),
+                    summary: format!("已按 {}", keys.join(" + ")),
                 })
             }
             ActionKind::Media { command } => {
@@ -41,7 +43,14 @@ impl ActionBackend for Win32ActionBackend {
                 keys::send_single_vk(vk)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: format!("sent media command {command:?}"),
+                    summary: match command {
+                        MediaCommand::PlayPause => "已按播放／暫停",
+                        MediaCommand::NextTrack => "已跳到下一首",
+                        MediaCommand::PrevTrack => "已回到上一首",
+                        MediaCommand::Stop => "已按停止",
+                        MediaCommand::VolumeMute => "已切換電腦靜音",
+                    }
+                    .into(),
                 })
             }
             ActionKind::Audio { target, op } => {
@@ -60,7 +69,7 @@ impl ActionBackend for Win32ActionBackend {
                 open_url_safely(url)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "opened web URL".to_string(),
+                    summary: "已打開網頁".to_string(),
                 })
             }
             ActionKind::LaunchApp { program, args } => {
@@ -75,7 +84,7 @@ impl ActionBackend for Win32ActionBackend {
                     .map_err(|e| ActionError::ExecutionFailed(format!("launch failed: {e}")))?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "launched application".to_string(),
+                    summary: "已打開程式".to_string(),
                 })
             }
             ActionKind::SwitchProfile { profile_id } => Ok(ActionOutcome {
@@ -84,7 +93,7 @@ impl ActionBackend for Win32ActionBackend {
             }),
             ActionKind::SetBrightness { level } => Ok(ActionOutcome {
                 executed: true,
-                summary: format!("brightness request ({level}%)"),
+                summary: format!("亮度 {level}%：引擎還不會真的調整"),
             }),
             ActionKind::ExternalPlugin { plugin_id, .. } => Err(ActionError::ExecutionFailed(
                 format!("external plugin '{plugin_id}' requires Phase 2 plugin host"),

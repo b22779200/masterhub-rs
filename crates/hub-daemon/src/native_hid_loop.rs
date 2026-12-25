@@ -1,4 +1,5 @@
 //! Bounded HID polling with interruptible idle waits and no raw device logging.
+use crate::activity::{self, Activity};
 use crate::display::SharedDisplay;
 use hub_actions::ActionBackend;
 use hub_flow::{DispatchMode, FlowDispatcher, PlaybackControl};
@@ -218,6 +219,7 @@ impl NativeHidLoop {
         dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
         enabled: Arc<AtomicBool>,
         display: SharedDisplay,
+        activity: Activity,
     ) -> io::Result<Self> {
         let (stop, receiver) = mpsc::channel();
         let (sender, events) = mpsc::sync_channel::<(u64, ControlEvent)>(64);
@@ -257,7 +259,7 @@ impl NativeHidLoop {
                                     | ControlEvent::DeviceDisconnected { .. }
                             ))
                     {
-                        let _ = dispatcher.handle_event(&event);
+                        let _ = activity::handle(&mut dispatcher, &event, &activity);
                     }
                 }
                 dispatcher
@@ -554,6 +556,7 @@ mod tests {
             Arc::clone(&dispatcher),
             Arc::new(AtomicBool::new(true)),
             SharedDisplay::default(),
+            Activity::default(),
         )
         .unwrap();
         receive.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -588,6 +591,7 @@ mod tests {
             dispatcher,
             Arc::new(AtomicBool::new(true)),
             SharedDisplay::default(),
+            Activity::default(),
         )
         .unwrap();
         drop(worker);

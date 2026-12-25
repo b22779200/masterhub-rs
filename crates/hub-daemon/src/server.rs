@@ -1,4 +1,5 @@
-use crate::audio_devices::{self, AudioLister};
+use crate::activity::{self, Activity};
+use crate::audio_devices::{self, AudioLister, VolumeReader};
 use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
@@ -167,6 +168,8 @@ pub struct UserServices {
     pub pipes: PipeFactory,
     pub audio: AudioLister,
     /// Used in native mode only.
+    pub volume: VolumeReader,
+    /// Used in native mode only.
     pub hid: HidFactory,
 }
 
@@ -177,6 +180,7 @@ impl UserServices {
             autostart: Box::new(autostart::of_this_user),
             pipes: pipe_connection::local_pipes(),
             audio: audio_devices::of_this_computer(),
+            volume: audio_devices::volume_of_this_computer(),
             hid: hid_of_this_computer(),
         }
     }
@@ -189,6 +193,7 @@ impl UserServices {
             autostart: Box::new(autostart::unsupported),
             pipes: pipe_connection::no_pipes(),
             audio: audio_devices::none(),
+            volume: Box::new(|| None),
             hid: no_hid(),
         }
     }
@@ -220,6 +225,8 @@ pub struct Server {
     streamlabs: PipeConnection,
     autostart: Autostart,
     audio: AudioLister,
+    volume: VolumeReader,
+    activity: Activity,
     pending_imports: HashMap<String, (Instant, PendingImport)>,
     next_review: u64,
 }
@@ -293,12 +300,14 @@ impl Server {
             .unwrap_or_else(|e| e.into_inner())
             .playback_control();
         let display = SharedDisplay::default();
+        let activity = Activity::default();
         let native_hid_loop = if native {
             Some(NativeHidLoop::start(
                 (services.hid)(),
                 Arc::clone(&dispatcher),
                 Arc::clone(&input_enabled),
                 Arc::clone(&display),
+                Arc::clone(&activity),
             )?)
         } else {
             None
@@ -344,6 +353,8 @@ impl Server {
             streamlabs,
             autostart,
             audio: services.audio,
+            volume: services.volume,
+            activity,
             pending_imports: HashMap::new(),
             next_review: 0,
         })
@@ -563,6 +574,7 @@ impl Server {
             ("GET", "/api/diagnostics/bundle") => return self.diagnostics(),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
             ("POST", "/api/display/apply") => return self.apply_display(&req.body),
+            ("GET", "/api/activity") => return Ok(self.recent_activity()),
             ("GET", "/api/pictures") => {
                 let mut list = self.lock_pictures().list();
                 list["panels"] = self.panels();
@@ -731,6 +743,14 @@ impl Server {
         if let Some(pictures) = &self.pictures {
             pictures.look();
         }
+    }
+
+    /// Asked for about once a second while the page is in view, so it waits for nothing.
+    fn recent_activity(&self) -> Value {
+        let volume = self.native.then(|| (self.volume)()).flatten();
+        let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
+        json!({"events": activity::describe(&self.activity), "volume": volume,
+            "panels": self.panels()})
     }
 
     /// The panels that show pictures, and whether they got them.
@@ -1073,7 +1093,7 @@ impl Server {
         let mut steps = Vec::new();
         let mut failure = false;
         for event in events {
-            match dispatcher.handle_event(&event) {
+            match activity::handle(&mut dispatcher, &event, &self.activity) {
                 Ok(Some(outcome)) => outcomes.push(outcome),
                 Ok(None) => (),
                 Err(_) => failure = true,

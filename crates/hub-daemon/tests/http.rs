@@ -574,6 +574,64 @@ fn keys_show_their_pictures_by_themselves_and_again_after_every_interruption() {
 }
 
 #[test]
+fn the_page_can_see_what_a_real_key_did_and_the_volume() {
+    let hub = PluggableHub::new();
+    let plugged = hub.clone();
+    let path = new_config_path();
+    let services = UserServices {
+        hid: Box::new(move || Box::new(plugged.clone())),
+        volume: Box::new(|| Some((35, false))),
+        ..UserServices::detached(Box::new(MemorySecretStore::new()))
+    };
+    let mut f = Fixture {
+        server: Server::bind_with(0, true, path.clone(), services).unwrap(),
+        path,
+    };
+    let quiet = f.request("GET", "/api/activity", Value::Null).1;
+    assert_eq!(quiet["events"], json!([]));
+    assert_eq!(quiet["volume"], json!({"percent":35, "muted":false}));
+
+    // Nothing is set, so nothing happens on this computer.
+    let press = |device: &str, report: [u8; 3]| {
+        let mut hub = hub.hub.lock().unwrap();
+        hub.inject_input(device, report.to_vec()).unwrap();
+    };
+    press("sim-m4315-0", [1, 4, 1]);
+    press("sim-m4315-0", [1, 4, 0]);
+    for delta in [1, 1, 255] {
+        press("sim-m003k-0", [2, 2, delta]);
+    }
+    let mut events = Value::Null;
+    wait_until("both are there", || {
+        events = f.request("GET", "/api/activity", Value::Null).1["events"].clone();
+        events[0]["value"] == -1 && events[1]["kind"] == "press"
+    });
+    assert_eq!(events.as_array().unwrap().len(), 2, "one turn, one press");
+    assert_eq!(
+        (&events[0]["model"], &events[0]["control_index"]),
+        (&json!("M003K"), &json!(2))
+    );
+    assert_eq!(events[0]["text"], "這顆還沒設定");
+    assert_eq!(events[1]["control_index"], 4);
+
+    // Virtual mode never looks at this computer.
+    let mut f = Fixture::new(false);
+    let mut config = f.config();
+    config["profiles"][0]["bindings"] = json!([{"model":"M003K","control_index":1,"label":"大聲",
+        "action":{"type":"audio","target":"DefaultOutput","op":{"StepPercent":5}}}]);
+    f.request("PUT", "/api/config", config);
+    let turn = json!({"model":"M003K","control_index":1,"kind":"rotate","value":3});
+    f.request("POST", "/api/simulate/event", turn);
+    let seen = f.request("GET", "/api/activity", Value::Null).1;
+    assert!(seen["volume"].is_null());
+    let event = &seen["events"][0];
+    assert_eq!(
+        (&event["label"], &event["ok"], &event["value"]),
+        (&json!("大聲"), &json!(true), &json!(3))
+    );
+}
+
+#[test]
 fn own_pictures_are_kept_checked_and_never_exported() {
     let mut f = Fixture::new(false);
     let square = hub_display_png(72);

@@ -7,6 +7,16 @@ use serde_json::{json, Value};
 pub type AudioLister =
     Box<dyn Fn(AudioFlow) -> Result<Vec<AudioEndpoint>, ActionError> + Send + Sync>;
 
+/// Volume in percent and mute of the default output, only for showing. Tests bring their own.
+pub type VolumeReader = Box<dyn Fn() -> Option<(u8, bool)> + Send + Sync>;
+
+pub(crate) fn volume_of_this_computer() -> VolumeReader {
+    Box::new(|| {
+        let look = std::thread::spawn(hub_win32::audio::computer_volume_now);
+        look.join().ok().flatten()
+    })
+}
+
 /// The devices of this computer. A fresh thread keeps COM out of the thread of the tray.
 pub(crate) fn of_this_computer() -> AudioLister {
     Box::new(|flow| {
