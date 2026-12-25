@@ -57,10 +57,11 @@ fn run_diagnose() -> Result<(), Box<dyn std::error::Error>> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let result = match args.get(1).map(String::as_str) {
+        Some("--serve") => hub_daemon::server::serve_args(&args[2..]),
         Some("--diagnose") => run_diagnose(),
         Some("--virtual-self-test") | None => run_virtual_self_test(),
         Some(other) => {
-            eprintln!("Usage: hub-daemon [--virtual-self-test | --diagnose] (got: {other})");
+            eprintln!("Usage: hub-daemon [--virtual-self-test | --diagnose | --serve [--port 17890] [--mode virtual|native] [--config path]] (got: {other})");
             std::process::exit(2);
         }
     };

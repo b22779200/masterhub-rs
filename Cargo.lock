@@ -31,6 +31,7 @@ dependencies = [
  "hub-flow",
  "hub-hal",
  "hub-modules",
+ "hub-win32",
  "serde_json",
 ]
 

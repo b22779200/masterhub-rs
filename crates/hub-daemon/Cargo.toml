@@ -10,4 +10,5 @@ hub-actions = { path = "../hub-actions" }
 hub-flow = { path = "../hub-flow" }
 hub-hal = { path = "../hub-hal" }
 hub-modules = { path = "../hub-modules" }
+hub-win32 = { path = "../hub-win32" }
 serde_json.workspace = true
