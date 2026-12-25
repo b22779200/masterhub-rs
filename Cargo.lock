@@ -126,6 +126,7 @@ dependencies = [
  "hub-modules",
  "hub-win32",
  "serde_json",
+ "windows",
 ]
 
 [[package]]

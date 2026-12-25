@@ -70,6 +70,7 @@ fn health_devices_and_embedded_app_are_available() {
     assert_eq!(status, 200);
     assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(health["mode"], "virtual");
+    assert_eq!(health["foreground_watcher_active"], false);
     assert!(health["official_software"]["official_running"].is_boolean());
     assert_eq!(health["active_profile_id"], "default");
     let (status, devices) = f.request("GET", "/api/devices", Value::Null);
@@ -433,4 +434,81 @@ fn sequence_import_consent_preview_and_invalid_limits_are_enforced() {
     bad["profiles"][0]["bindings"][0]["action"]["steps"] = json!([{"delay_ms":60001}]);
     assert_eq!(f.request("PUT", "/api/config", bad).0, 400);
     assert_eq!(f.config(), saved);
+}
+
+#[test]
+fn serve_mode_options_validate_native_and_virtual_flags() {
+    use hub_daemon::server::ServeOptions;
+    let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
+    assert!(!ServeOptions::parse(&[]).unwrap().native);
+    let options = ServeOptions::parse(&args(&[
+        "--mode",
+        "native",
+        "--port",
+        "0",
+        "--config",
+        "test.json",
+    ]))
+    .unwrap();
+    assert!(options.native);
+    assert_eq!(options.port, 0);
+    assert_eq!(options.path, PathBuf::from("test.json"));
+    assert!(
+        !ServeOptions::parse(&args(&["--mode", "virtual"]))
+            .unwrap()
+            .native
+    );
+    for values in [
+        vec!["--mode"],
+        vec!["--mode", "invalid"],
+        vec!["--port", "invalid"],
+        vec!["--unknown", "x"],
+    ] {
+        assert!(ServeOptions::parse(&args(&values)).is_err());
+    }
+}
+
+#[test]
+fn native_watcher_health_and_shutdown_are_platform_aware_and_idempotent() {
+    let mut f = Fixture::new(true);
+    let health = f.request("GET", "/api/health", Value::Null).1;
+    assert_eq!(health["foreground_watcher_active"], cfg!(windows));
+    f.server.shutdown();
+    assert!(!f.server.foreground_watcher_active());
+    assert_eq!(
+        f.request("GET", "/api/health", Value::Null).1["foreground_watcher_active"],
+        false
+    );
+    f.server.shutdown();
+}
+
+#[test]
+fn idle_native_server_stops_and_joins_watcher_gracefully() {
+    use std::sync::{atomic::AtomicBool, mpsc, Arc};
+    use std::time::Duration;
+    let mut f = Fixture::new(true);
+    let address = f.server.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let requested = Arc::clone(&stop);
+    let (send, receive) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        f.server.serve_until(&requested).unwrap();
+        assert!(!f.server.foreground_watcher_active());
+        send.send(()).unwrap();
+    });
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /api/health HTTP/1.1\r\nHost: {address}\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"));
+    stop.store(true, Ordering::Release);
+    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
 }

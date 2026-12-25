@@ -12,3 +12,6 @@ hub-hal = { path = "../hub-hal" }
 hub-modules = { path = "../hub-modules" }
 hub-win32 = { path = "../hub-win32" }
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = ["Win32_System_Console"] }
