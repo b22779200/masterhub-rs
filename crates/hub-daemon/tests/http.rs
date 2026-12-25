@@ -345,6 +345,7 @@ fn apply_body(id: &str, model: &str, slot: u8, image: &[u8]) -> Value {
 #[test]
 fn display_apply_sends_once_then_skips_the_unchanged_picture() {
     let mut f = Fixture::new(false);
+    wait_until("the usual pictures", || panel_state(&mut f) == "sent");
     for (id, model, slot) in [
         ("sim-m4315-0", "M4315", 0),
         ("sim-m4315-0", "M4315", 14),
@@ -443,16 +444,12 @@ fn display_apply_rejects_bad_pictures_targets_and_foreign_requests() {
 struct PluggableHub {
     hub: Arc<Mutex<VirtualHubTransport>>,
     connected: Arc<AtomicBool>,
-    polls: Arc<AtomicUsize>,
-    scans: Arc<AtomicUsize>,
 }
 impl PluggableHub {
     fn new() -> Self {
         Self {
             hub: Arc::new(Mutex::new(VirtualHubTransport::full_six_module_kit())),
             connected: Arc::new(AtomicBool::new(true)),
-            polls: Arc::default(),
-            scans: Arc::default(),
         }
     }
     fn pictures(&self) -> usize {
@@ -461,16 +458,13 @@ impl PluggableHub {
 }
 impl HidTransport for PluggableHub {
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
-        let devices = if self.connected.load(Ordering::SeqCst) {
+        if self.connected.load(Ordering::SeqCst) {
             self.hub.lock().unwrap().discover()
         } else {
             Ok(vec![])
-        };
-        self.scans.fetch_add(1, Ordering::SeqCst);
-        devices
+        }
     }
     fn poll_input(&mut self, id: &str) -> Result<Option<Vec<u8>>, HalError> {
-        self.polls.fetch_add(1, Ordering::SeqCst);
         if self.connected.load(Ordering::SeqCst) {
             self.hub.lock().unwrap().poll_input(id)
         } else {
@@ -482,57 +476,187 @@ impl HidTransport for PluggableHub {
     }
 }
 
-/// Waits until the polling thread has raised a counter by `more`.
-fn wait_for(counter: &AtomicUsize, more: usize) {
-    let goal = counter.load(Ordering::SeqCst) + more;
+/// The keys whose pictures were sent since `from`, sorted.
+fn drawn(hub: &PluggableHub, from: usize) -> Vec<u8> {
+    let hub = hub.hub.lock().unwrap();
+    let sent = hub.sent_commands("sim-m4315-0")[from..].iter();
+    let mut slots: Vec<_> = sent
+        .map(|command| match command {
+            DeviceCommand::ShowImage { slot, .. } => *slot,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    slots.sort();
+    slots
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let started = std::time::Instant::now();
-    while counter.load(Ordering::SeqCst) < goal {
-        assert!(started.elapsed() < std::time::Duration::from_secs(20));
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    while !done() {
+        assert!(started.elapsed().as_secs() < 20, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+fn native_with(hub: &PluggableHub, path: &Path) -> Fixture {
+    let plugged = hub.clone();
+    let services = UserServices {
+        hid: Box::new(move || Box::new(plugged.clone())),
+        ..UserServices::detached(Box::new(MemorySecretStore::new()))
+    };
+    Fixture {
+        server: Server::bind_with(0, true, path.into(), services).unwrap(),
+        path: path.into(),
+    }
+}
+
+fn panel_state(f: &mut Fixture) -> Value {
+    f.request("GET", "/api/pictures", Value::Null).1["panels"][0]["state"].clone()
+}
+
+#[test]
+fn keys_show_their_pictures_by_themselves_and_again_after_every_interruption() {
+    let all: Vec<u8> = (0..15).collect();
+    let hub = PluggableHub::new();
+    let path = new_config_path();
+    let mut f = native_with(&hub, &path);
+    wait_until("every key gets a picture", || hub.pictures() == 15);
+    assert_eq!(drawn(&hub, 0), all);
+    wait_until("it says so", || panel_state(&mut f) == "sent");
+    let dial = || hub.hub.lock().unwrap().sent_commands("sim-m131e-0").len();
+    assert_eq!(dial(), 0, "the direction of its pictures is not known");
+
+    // A new action, with the picture that the page drew for it.
+    let mut config = f.config();
+    config["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":3,"label":"播放",
+        "action":{"type":"media","command":"PlayPause"}}]);
+    let (status, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200, "{saved}");
+    wait_until("the key changes", || hub.pictures() == 16);
+    assert_eq!(drawn(&hub, 15), [3]);
+
+    // Out and in again, noticed by whoever looks first.
+    let before = hub.pictures();
+    hub.connected.store(false, Ordering::SeqCst);
+    wait_until("the panel is gone", || {
+        let list = f.request("GET", "/api/pictures", Value::Null).1;
+        list["panels"].as_array().unwrap().is_empty()
+    });
+    hub.connected.store(true, Ordering::SeqCst);
+    wait_until("everything is there again", || {
+        hub.pictures() >= before + 15
+    });
+    wait_until("it says so", || panel_state(&mut f) == "sent");
+    assert_eq!(drawn(&hub, before)[..15].len(), 15);
+
+    for (method, path, body) in [
+        ("POST", "/api/pictures/resend", json!({})),
+        ("POST", "/api/tray/command", json!({"command":"pause"})),
+        ("POST", "/api/tray/command", json!({"command":"resume"})),
+    ] {
+        let before = hub.pictures();
+        assert_eq!(f.request(method, path, body.clone()).0, 200);
+        if body["command"] != "pause" {
+            wait_until("drawn again", || hub.pictures() == before + 15);
+            assert_eq!(drawn(&hub, before), all);
+        }
+    }
+
+    // A restart, and no page is ever opened.
+    f.server.shutdown();
+    let before = hub.pictures();
+    let mut f = native_with(&hub, &path);
+    wait_until("drawn after a restart", || hub.pictures() == before + 15);
+    f.server.shutdown();
+    let end = hub.pictures();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(hub.pictures(), end, "nothing is sent after the end");
+}
+
+#[test]
+fn own_pictures_are_kept_checked_and_never_exported() {
+    let mut f = Fixture::new(false);
+    let square = hub_display_png(72);
+    let (status, answer) = f.request("PUT", "/api/pictures", json!({"images":[base64(&square)]}));
+    assert_eq!(status, 200, "{answer}");
+    let name = answer["images"][0].as_str().unwrap().to_owned();
+    let (status, file) = f.request("GET", &format!("/api/pictures/{name}"), Value::Null);
+    assert_eq!(
+        (status, file["png"].as_str()),
+        (200, Some(&*base64(&square)))
+    );
+    assert_eq!(
+        f.request("GET", "/api/pictures/..%2Fprofiles", Value::Null)
+            .0,
+        404
+    );
+    let small = json!({"images":[base64(&tiny_png())]});
+    assert_eq!(f.request("PUT", "/api/pictures", small).0, 400);
+
+    let mut config = f.config();
+    let key = |model: &str, picture: &str| {
+        json!([{"model":model,"control_index":0,"label":"x",
+            "action":{"type":"media","command":"PlayPause"},"picture":picture}])
+    };
+    for (model, picture) in [("M4315", "../x"), ("M003K", &*name)] {
+        config["profiles"][0]["bindings"] = key(model, picture);
+        assert_eq!(f.request("PUT", "/api/config", config.clone()).0, 400);
+    }
+    config["profiles"][0]["bindings"] = key("M4315", &name);
+    assert_eq!(f.request("PUT", "/api/config", config).0, 200);
+    let saved = f.config();
+    assert_eq!(saved["profiles"][0]["bindings"][0]["picture"], name);
+    let export = f.request("GET", "/api/config/export", Value::Null).1;
+    assert!(!export.to_string().contains(&name));
+    assert!(!export["config"].to_string().contains("picture"));
+    let review = f.request("POST", "/api/profiles/import/inspect", saved).1;
+    let commit = json!({"review_id":review["review_id"],"decision":"approve_all"});
+    let result = f.request("POST", "/api/profiles/import/commit", commit).1;
+    let imported = &result["config"]["profiles"][1]["bindings"][0];
+    assert!(imported["label"] == "x" && imported.get("picture").is_none());
+}
+
+/// A plain square PNG.
+fn hub_display_png(side: u32) -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, side, side);
+    encoder.set_color(png::ColorType::Grayscale);
+    let mut writer = encoder.write_header().unwrap();
+    writer
+        .write_image_data(&vec![99; (side * side) as usize])
+        .unwrap();
+    writer.finish().unwrap();
+    file
 }
 
 #[test]
 fn native_display_is_redrawn_completely_after_the_device_was_unplugged() {
     let hub = PluggableHub::new();
     let path = new_config_path();
-    let plugged = hub.clone();
-    let services = UserServices {
-        hid: Box::new(move || Box::new(plugged.clone())),
-        ..UserServices::detached(Box::new(MemorySecretStore::new()))
-    };
-    let mut f = Fixture {
-        server: Server::bind_with(0, true, path.clone(), services).unwrap(),
-        path,
-    };
+    let mut f = native_with(&hub, &path);
+    wait_until("the usual pictures", || panel_state(&mut f) == "sent");
     let body = apply_body("sim-m4315-0", "M4315", 3, &tiny_png());
     let mut apply = || f.request("POST", "/api/display/apply", body.clone());
     let (status, first) = apply();
-    assert_eq!(status, 200, "{first}");
+    assert_eq!(
+        (status, &first["status"]),
+        (200, &json!("synced")),
+        "{first}"
+    );
     // Nobody knows whether the picture is really there.
     assert_eq!(first["verified"], false);
     let message = first["message"].as_str().unwrap();
-    assert!(message.contains("尚未經實機驗證") && !message.contains("已顯示"));
-    assert_eq!(hub.pictures(), 1);
+    assert!(message.contains("請看裝置") && !message.contains("已顯示"));
+    let sent = hub.pictures();
     assert_eq!(apply().1["status"], "skipped_unchanged");
-    assert_eq!(hub.pictures(), 1);
+    assert_eq!(hub.pictures(), sent);
 
-    // No request while the plug is out, so only the polling thread can notice. The second scan
-    // starts after everything about the removal is done.
-    wait_for(&hub.polls, 6);
-    hub.connected.store(false, Ordering::SeqCst);
-    wait_for(&hub.scans, 2);
-    hub.connected.store(true, Ordering::SeqCst);
-
-    assert_eq!(apply().1, first);
-    assert_eq!(hub.pictures(), 2);
-    assert_eq!(apply().1["status"], "skipped_unchanged");
-
-    // A request that finds the device gone forgets the screen too.
+    // It stays on that key when the panel comes back.
     hub.connected.store(false, Ordering::SeqCst);
     assert_eq!(apply().0, 404);
     hub.connected.store(true, Ordering::SeqCst);
-    assert_eq!(apply().1, first);
+    wait_until("everything is there again", || hub.pictures() == sent + 15);
+    assert_eq!(apply().1["status"], "skipped_unchanged");
 }
 
 /// The real transport on simulated modules, through the HTTP service.
@@ -582,7 +706,11 @@ fn modules_come_and_go_and_their_screens_are_given_back() {
     let list = connected(&mut f, &["M4315", "M131E"]);
     assert!(!list.to_string().contains("PRIVATE"));
 
+    let usual = || keys.pictures().len();
+    wait_until("the usual pictures", || usual() == 15);
+    assert!(dial.pictures().is_empty());
     for (module, model, slot) in [(&keys, "M4315", 14), (&dial, "M131E", 0)] {
+        let before = module.pictures().len();
         let devices = list["devices"].as_array().unwrap();
         let device = devices.iter().find(|d| d["model"] == model).unwrap();
         assert!(device["placement"].is_null());
@@ -592,9 +720,9 @@ fn modules_come_and_go_and_their_screens_are_given_back() {
         assert_eq!(status, 200, "{result}");
         // The SDK takes nothing but a baseline JPEG in the size of the screen.
         let pictures = module.pictures();
-        assert_eq!(pictures.len(), 1);
-        assert_eq!(pictures[0].0, slot);
-        let reports = pictures[0].1.len().div_ceil(312);
+        assert_eq!(pictures.len(), before + 1);
+        assert_eq!(pictures[before].0, slot);
+        let reports = pictures[before].1.len().div_ceil(312);
         assert_eq!(result["chunks_sent"], reports);
     }
 
@@ -1000,6 +1128,7 @@ fn export_uses_verified_clean_and_does_not_mutate_config() {
         }
         .into(),
         awaiting_import_consent: false,
+        picture: None,
     });
     assert_eq!(f.request("PUT", "/api/config", json!(cfg)).0, 200);
     let (_, exported) = f.request("GET", "/api/config/export", Value::Null);

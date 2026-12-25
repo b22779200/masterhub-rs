@@ -45,7 +45,9 @@ impl ProfileImportInspector {
         let mut risky = HashSet::new();
         for (page, profile) in profiles.iter_mut().enumerate() {
             let mut used = HashSet::new();
-            for binding in std::mem::take(&mut profile.bindings) {
+            for mut binding in std::mem::take(&mut profile.bindings) {
+                // It names a file of the computer that the profile comes from.
+                binding.picture = None;
                 let place = Place {
                     profile_name: report.profile_names[page].clone(),
                     position: position(&binding),

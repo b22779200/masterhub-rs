@@ -75,8 +75,8 @@ const list = [
   ['streamlabs-toggle_source_mute', '某個聲音來源靜音', '來源靜音', 'mic-off', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
-const OTHER = { launch_app: { id: 'launch_app', name: '打開程式', icon: 'app-window', color: 'blue' }, set_brightness: { id: 'set_brightness', name: '調整亮度', icon: 'sun', color: 'amber' } };
-const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
+export const OTHER = { launch_app: { id: 'launch_app', name: '打開程式', icon: 'app-window', color: 'blue' }, set_brightness: { id: 'set_brightness', name: '調整亮度', icon: 'sun', color: 'amber' } };
+export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
 
 /** The block that an action of a saved profile belongs to. */
 export function blockOf(action) {
@@ -92,6 +92,8 @@ export function blockOf(action) {
   }
   return { open_url: ACTIONS.web, switch_profile: ACTIONS.page }[action.type] || OTHER[action.type] || UNKNOWN;
 }
+/** Everything that the usual picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
+export const lookOf = binding => `1|${blockOf(binding.action).id}|${[...binding.label].slice(0, 16).join('')}`;
 export const pageName = page => !page ? '不存在的一組' : page.name === 'Default' ? '我的日常' : page.name;
 const host = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 function targetName(target) {

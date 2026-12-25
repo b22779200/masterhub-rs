@@ -219,6 +219,7 @@ dependencies = [
  "hub-profiles",
  "hub-tray",
  "hub-win32",
+ "png",
  "serde_json",
 ]
 

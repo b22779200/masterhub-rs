@@ -24,6 +24,7 @@ fn configured(action: impl Into<BindingAction>) -> AppConfig {
         label: "Test".into(),
         action: action.into(),
         awaiting_import_consent: false,
+        picture: None,
     });
     cfg
 }

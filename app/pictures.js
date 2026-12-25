@@ -1,0 +1,42 @@
+// Pictures for the keys that have a screen: the usual picture of an action drawn into pixels, and the
+// user's own pictures cut to size. Everything happens in this page; the engine keeps the result.
+import { ICONS } from './icons.js';
+import { blockOf } from './model.js';
+import { COLORS, labelOnFace } from './deck.js';
+
+export const toBase64 = bytes => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
+const canvasOf = (width, height = width) => Object.assign(document.createElement('canvas'), { width, height });
+export async function pngOf(canvas) { const blob = await new Promise(done => canvas.toBlob(done, 'image/png')); return toBase64(new Uint8Array(await blob.arrayBuffer())); }
+
+/* ---------- the usual picture, the same as `face` in deck.js ---------- */
+const shapes = new Map();
+/** The parts of an icon with their top and bottom, which the colours run between. */
+function partsOf(name) {
+  if (shapes.has(name)) return shapes.get(name);
+  const box = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); box.setAttribute('class', 'measure'); box.innerHTML = ICONS[name]; document.body.append(box);
+  const parts = [...box.children].map(e => {
+    const n = key => Number(e.getAttribute(key) || 0), path = new Path2D(), { y, height } = e.getBBox(), kind = e.tagName;
+    if (kind === 'path') path.addPath(new Path2D(e.getAttribute('d')));
+    if (kind === 'rect') path.roundRect(n('x'), n('y'), n('width'), n('height'), n('rx'));
+    if (kind === 'circle') path.arc(n('cx'), n('cy'), n('r'), 0, 7);
+    if (kind === 'line') { path.moveTo(n('x1'), n('y1')); path.lineTo(n('x2'), n('y2')); }
+    return { path, top: y, bottom: y + height, filled: kind === 'rect' || kind === 'circle' || kind === 'path' && /z$/i.test(e.getAttribute('d')), first: kind === 'rect' };
+  }).sort((a, b) => b.first - a.first);
+  box.remove(); shapes.set(name, parts); return parts;
+}
+/** 72 × 72 pixels of what a key without a picture of its own shows. */
+export function drawFace(binding, label = binding.label) {
+  const { icon, color } = blockOf(binding.action), [light, main, dark, back] = COLORS[color], canvas = canvasOf(72), pen = canvas.getContext('2d'), glyph = canvasOf(72), ink = glyph.getContext('2d');
+  const run = (context, top, bottom, stops) => { const fill = context.createLinearGradient(0, top, 0, bottom); for (const [at, tone] of stops) fill.addColorStop(at, tone); return fill; };
+  pen.fillStyle = run(pen, 0, 72, [[0, back], [1, '#0f0e13']]); pen.fillRect(0, 0, 72, 72);
+  if (label) { ink.translate(19, 10); ink.scale(1.42, 1.42); } else { ink.translate(14, 14); ink.scale(1.85, 1.85); }
+  Object.assign(ink, { strokeStyle: light, lineWidth: 2, lineCap: 'round', lineJoin: 'round' });
+  for (const { path, top, bottom, filled } of partsOf(icon)) { if (filled) { ink.fillStyle = run(ink, top, bottom, [[0, light], [.45, main], [1, dark]]); ink.fill(path); } ink.stroke(path); }
+  pen.save(); Object.assign(pen, { shadowColor: '#000000bf', shadowBlur: 3.2, shadowOffsetY: 1.5 }); pen.drawImage(glyph, 0, 0); pen.restore();
+  if (label) {
+    const { shown, size } = labelOnFace(label);
+    Object.assign(pen, { font: `600 ${size}px "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif`, textAlign: 'center', lineJoin: 'round', lineWidth: 2.4, strokeStyle: '#0009', fillStyle: '#fff' });
+    pen.strokeText(shown, 36, 62); pen.fillText(shown, 36, 62);
+  }
+  return canvas;
+}

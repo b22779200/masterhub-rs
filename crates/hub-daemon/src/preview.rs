@@ -107,7 +107,7 @@ pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     output
 }
 
-fn decode_base64(input: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(input: &str) -> Option<Vec<u8>> {
     if input.is_empty() || !input.len().is_multiple_of(4) {
         return None;
     }

@@ -5,7 +5,7 @@ import { ICONS } from './icons.js';
 import { MODULES, KNOB_PLACES, cid, blockOf } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
 
-const COLORS = {
+export const COLORS = {
   red: ['#ffb3a8', '#ff5d55', '#a81f2c', '#5a1f2c'], amber: ['#ffe2a6', '#ffa92e', '#a85a00', '#553612'], green: ['#c0f5c9', '#3fce78', '#0d7a47', '#14492f'],
   cyan: ['#b8f3f5', '#2fc4d6', '#0b6f8a', '#124652'], blue: ['#c3d9ff', '#4b8dff', '#1d45b5', '#1c3263'], violet: ['#e0cfff', '#9a6bff', '#5327b8', '#38255f'],
   pink: ['#ffd0e6', '#ff6aae', '#a81e6a', '#562040'], white: ['#ffffff', '#d5d8e0', '#878c9a', '#3a3c45']
@@ -32,6 +32,11 @@ function glyph(name, color) {
   const body = parts.replace(/<(rect|circle|ellipse|polygon) /g, `<$1 fill="url(#g-${color})" `).replace(/<path d="([^"]*[zZ])"/g, `<path fill="url(#g-${color})" d="$1"`);
   return `<g fill="none" stroke="${COLORS[color][0]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</g>`;
 }
+/** What of a name fits on a key, and how big. */
+export function labelOnFace(label) {
+  const units = [...label].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
+  return { shown: units > 8 ? `${[...label].slice(0, 7).join('')}…` : label, size: Math.min(13, 62 / Math.max(1, Math.min(units, 8))).toFixed(1) };
+}
 /** 72 × 72. `pc` is the simulated computer while trying. `picture`: the id of an uploaded picture. */
 export function face(binding, pc, picture) {
   if (!binding) return '<rect width="72" height="72" fill="#111015"/>';
@@ -45,9 +50,8 @@ export function face(binding, pc, picture) {
     if (/-(start|toggle)_stream$/.test(block.id) && pc.live || /-(start|toggle)_record$/.test(block.id) && pc.record) on = true;
     if (action.payload?.scene && action.payload.scene === pc.scene) on = true;
   }
-  const units = [...label].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
-  const shown = units > 8 ? `${[...label].slice(0, 7).join('')}…` : label, size = Math.min(13, 62 / Math.max(1, Math.min(units, 8)));
-  return `<rect width="72" height="72" fill="url(#b-${color})"/>${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}<g filter="url(#f-pop)"><g transform="translate(${label ? '19 10) scale(1.42' : '14 14) scale(1.85'})">${glyph(name, color)}</g></g>${label ? `<text x="36" y="62" text-anchor="middle" font-size="${size.toFixed(1)}" class="face-label">${esc(shown)}</text>` : ''}`;
+  const { shown, size } = labelOnFace(label);
+  return `<rect width="72" height="72" fill="url(#b-${color})"/>${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}<g filter="url(#f-pop)"><g transform="translate(${label ? '19 10) scale(1.42' : '14 14) scale(1.85'})">${glyph(name, color)}</g></g>${label ? `<text x="36" y="62" text-anchor="middle" font-size="${size}" class="face-label">${esc(shown)}</text>` : ''}`;
 }
 export const chip = (binding, size, pc, picture) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true">${face(binding, pc, picture)}</svg>`;
 export const blockChip = (block, size) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" fill="url(#b-${block.color})"/><g transform="translate(14 14) scale(1.85)">${glyph(block.icon, block.color)}</g></svg>`;

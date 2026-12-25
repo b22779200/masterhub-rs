@@ -21,6 +21,9 @@ hub-plugins = { path = "../hub-plugins" }
 hub-macros = { path = "../hub-macros" }
 serde_json.workspace = true
 
+[dev-dependencies]
+png = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 hub-cmh = { path = "../hub-cmh" }
 

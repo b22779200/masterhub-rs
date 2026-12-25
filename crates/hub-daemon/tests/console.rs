@@ -39,3 +39,33 @@ fn modules_sit_only_where_their_contacts_meet() {
     );
     println!("{}", String::from_utf8_lossy(&output.stdout));
 }
+
+/// The engine has to find the picture that the page drew for a key.
+#[test]
+fn page_and_engine_agree_on_the_picture_of_a_key() {
+    use hub_daemon::pictures::{look_of, BLOCKS};
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(std::env::var_os("CI").is_none(), "CI has to run this");
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("console-looks");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    std::fs::copy(root.join("../../app/model.js"), copy.join("model.js")).unwrap();
+    let output = Command::new("node")
+        .arg(root.join("tests/console/looks.mjs"))
+        .arg(&copy)
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+    let page: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(page["blocks"], serde_json::json!(BLOCKS.as_slice()));
+    let bindings = page["bindings"].as_array().unwrap();
+    assert!(bindings.len() > 80);
+    for pair in bindings {
+        let binding: hub_flow::Binding = serde_json::from_value(pair[0].clone()).unwrap();
+        assert_eq!(pair[1], look_of(&binding), "{binding:?}");
+    }
+}

@@ -4,6 +4,7 @@ use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::native_hid_loop::NativeHidLoop;
 use crate::obs_connection::{ObsConnection, ObsSender};
+use crate::pictures::{self, PictureStore, Pictures};
 use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender, SharedStore};
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
@@ -209,6 +210,8 @@ pub struct Server {
     /// The same modules once more, for giving them back while the server is busy.
     release_transport: Option<Box<dyn HidTransport>>,
     display: SharedDisplay,
+    store_of_pictures: Arc<Mutex<PictureStore>>,
+    pictures: Option<Pictures>,
     tray: TrayController,
     paused: bool,
     exit_requested: bool,
@@ -262,7 +265,7 @@ impl Server {
         };
         let discord = connect(App::Discord, "discord-local.json")?;
         let streamlabs = connect(App::Streamlabs, "streamlabs-local.json")?;
-        let store = AtomicProfileStore::new(path);
+        let store = AtomicProfileStore::new(path.clone());
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
         let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
@@ -300,6 +303,22 @@ impl Server {
         } else {
             None
         };
+        // Only once the port is ours: another copy could be using the same folder.
+        let store_of_pictures = Arc::new(Mutex::new(PictureStore::open(&path, &config)));
+        let (transport, official): (Box<dyn HidTransport>, Box<dyn Fn() -> bool + Send>) = if native
+        {
+            let official = || OfficialSoftwareProbe::scan().official_running;
+            ((services.hid)(), Box::new(official))
+        } else {
+            (Box::new(pictures::Simulated), Box::new(|| false))
+        };
+        let pictures = Pictures::start(
+            transport,
+            Arc::clone(&dispatcher),
+            Arc::clone(&display),
+            Arc::clone(&store_of_pictures),
+            official,
+        )?;
         Ok(Self {
             listener,
             native,
@@ -315,6 +334,8 @@ impl Server {
             native_transport: (services.hid)(),
             release_transport: native.then(|| (services.hid)()),
             display,
+            store_of_pictures,
+            pictures: Some(pictures),
             tray: TrayController::new(TrayState::default()),
             paused: false,
             exit_requested: false,
@@ -343,6 +364,9 @@ impl Server {
     pub fn shutdown(&mut self) {
         self.paused = true;
         self.suspend_input();
+        if let Some(pictures) = &self.pictures {
+            pictures.stop_flag().store(true, Ordering::Release);
+        }
         // First, because an action that is still running can hold up everything below. Switches
         // the screens back to the built-in mode.
         self.native_transport.release();
@@ -351,6 +375,7 @@ impl Server {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_mode(DispatchMode::EditingPreview);
+        self.pictures.take();
         self.native_hid_loop.take();
         self.foreground_watcher.take();
         self.dispatcher
@@ -381,6 +406,7 @@ impl Server {
         let dispatcher = Arc::clone(&self.dispatcher);
         let input_enabled = Arc::clone(&self.input_enabled);
         let playback = self.playback_control.clone();
+        let pictures = self.pictures.as_ref().map(Pictures::stop_flag);
         let (served, serving) = std::sync::mpsc::channel::<()>();
         std::thread::scope(|scope| {
             scope.spawn(move || {
@@ -394,6 +420,9 @@ impl Server {
                 }
                 input_enabled.store(false, Ordering::Release);
                 playback.set_mode(DispatchMode::EditingPreview);
+                if let Some(pictures) = pictures {
+                    pictures.store(true, Ordering::Release);
+                }
                 if let Some(modules) = &mut modules {
                     modules.release();
                 }
@@ -534,6 +563,25 @@ impl Server {
             ("GET", "/api/diagnostics/bundle") => return self.diagnostics(),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
             ("POST", "/api/display/apply") => return self.apply_display(&req.body),
+            ("GET", "/api/pictures") => {
+                let mut list = self.lock_pictures().list();
+                list["panels"] = self.panels();
+                return Ok(list);
+            }
+            ("PUT", "/api/pictures") => {
+                let result = self.lock_pictures().put(&req.body, &self.config)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("POST", "/api/pictures/resend") => {
+                if let Some(pictures) = &self.pictures {
+                    pictures.send_again();
+                }
+                return Ok(json!({"requested": true}));
+            }
+            ("GET", path) if path.starts_with("/api/pictures/") => {
+                return self.lock_pictures().get(&path["/api/pictures/".len()..]);
+            }
             ("POST", "/api/plugins/inspect") => return crate::plugin_inspect::inspect(&req.body),
             ("GET", "/api/tray/state") => return self.tray_state(),
             ("POST", "/api/tray/command") => return self.tray_command(&req.body),
@@ -625,6 +673,7 @@ impl Server {
                     DispatchMode::Active
                 });
                 self.config = config;
+                self.look_at_pictures();
                 Ok(json!(self.config))
             }
             ("POST", "/api/mode") => {
@@ -673,6 +722,22 @@ impl Server {
         }
     }
 
+    fn lock_pictures(&self) -> std::sync::MutexGuard<'_, PictureStore> {
+        let store = self.store_of_pictures.lock();
+        store.unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn look_at_pictures(&self) {
+        if let Some(pictures) = &self.pictures {
+            pictures.look();
+        }
+    }
+
+    /// The panels that show pictures, and whether they got them.
+    fn panels(&self) -> Value {
+        self.pictures.as_ref().map_or(json!([]), Pictures::panels)
+    }
+
     fn apply_display(&mut self, body: &[u8]) -> ApiResult {
         // The pipeline remembers what is on the virtual screens; the reports are not kept.
         let mut simulated = VirtualHubTransport::full_six_module_kit();
@@ -685,7 +750,7 @@ impl Server {
         if self.native {
             // A module never says whether it shows a picture.
             result["verified"] = json!(false);
-            result["message"] = json!("已送出，尚未經實機驗證，請看積木確認");
+            result["message"] = json!("已送出，請看裝置確認");
         }
         Ok(result)
     }
@@ -816,6 +881,7 @@ impl Server {
             DispatchMode::Active
         });
         self.config = outcome.config;
+        self.look_at_pictures();
         Ok(json!({"config":self.config, "profiles":outcome.profiles, "skipped_count":skipped}))
     }
 
@@ -889,6 +955,12 @@ impl Server {
         };
         if matches!(command, TrayCommand::Pause | TrayCommand::Shutdown) {
             self.suspend_input();
+        }
+        if matches!(command, TrayCommand::Resume) {
+            // Whatever else used the panel meanwhile may have left something on it.
+            if let Some(pictures) = &self.pictures {
+                pictures.send_again();
+            }
         }
         self.tray_state()?;
         // Validate before persisting, and persist before changing the engine. A failed
@@ -1145,6 +1217,12 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
                 ModuleModel::M005S => 5,
                 _ => 0,
             };
+            let picture = binding.picture.as_deref();
+            if picture.is_some_and(|name| {
+                !pictures::is_name(name) || hub_hal::display_size(&binding.model).is_none()
+            }) {
+                return Err((400, "invalid picture"));
+            }
             if binding.control_index >= count
                 || !controls.insert((&binding.model, binding.control_index))
             {
@@ -1172,6 +1250,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
+        "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
         "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
         "/notice.txt" => (
             "text/plain; charset=utf-8",
@@ -1447,6 +1526,7 @@ mod tests {
                 }
                 .into(),
                 awaiting_import_consent: false,
+                picture: None,
             });
             server.config = config.clone();
             {
@@ -1515,6 +1595,7 @@ mod tests {
             }
             .into(),
             awaiting_import_consent: false,
+            picture: None,
         }];
         config.profiles.push(Profile {
             id: "test-app".into(),

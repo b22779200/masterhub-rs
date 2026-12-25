@@ -33,6 +33,10 @@ pub struct Binding {
     /// True only for imported untrusted community actions that need one-time user consent.
     #[serde(default)]
     pub awaiting_import_consent: bool,
+    /// The user's own picture for a key with a screen: the name of a file that the engine keeps.
+    /// Without one the screen shows the usual picture of the action. Never shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,9 +101,16 @@ impl AppConfig {
         Ok(config)
     }
 
+    fn has_pictures(&self) -> bool {
+        let mut bindings = self.profiles.iter().flat_map(|p| &p.bindings);
+        bindings.any(|b| b.picture.is_some())
+    }
+
     pub fn mark_imported(&mut self) {
         for profile in &mut self.profiles {
             for binding in &mut profile.bindings {
+                // The file with the picture stays on the computer it belongs to.
+                binding.picture = None;
                 binding.awaiting_import_consent |=
                     binding.action.requires_consent() || binding.action.awaiting_import_consent();
                 if let BindingAction::Sequence(sequence) = &mut binding.action {
@@ -140,7 +151,15 @@ impl AtomicProfileStore {
         // Preserve existing valid primary into backup before replacing.
         if self.primary.is_file() {
             if let Ok(existing) = fs::read_to_string(&self.primary) {
-                if serde_json::from_str::<AppConfig>(&existing).is_ok() {
+                if let Ok(old) = serde_json::from_str::<AppConfig>(&existing) {
+                    // Older versions read the new file too, but lose the pictures when they save.
+                    // So the last file without any is kept once.
+                    let kept = self.primary.with_extension("before-pictures.json");
+                    if config.has_pictures() && !old.has_pictures() && !kept.exists() {
+                        let tmp = self.temp_path(&kept);
+                        fs::write(&tmp, &existing)?;
+                        fs::rename(&tmp, &kept)?;
+                    }
                     let tmp_bak = self.temp_path(&self.backup);
                     fs::write(&tmp_bak, existing)?;
                     fs::rename(&tmp_bak, &self.backup)?;
@@ -229,6 +248,12 @@ impl<B: ActionBackend> FlowDispatcher<B> {
 
     pub fn active_profile_id(&self) -> &str {
         &self.config.active_profile_id
+    }
+
+    /// The page of keys that is in use now.
+    pub fn active_profile(&self) -> Option<&Profile> {
+        let id = &self.config.active_profile_id;
+        self.config.profiles.iter().find(|p| p.id == *id)
     }
 
     /// Apply edits without turning an automatically selected page into the manual fallback.
@@ -447,12 +472,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     }
 
     fn find_binding(&self, model: &ModuleModel, index: u8) -> Option<&Binding> {
-        let profile = self
-            .config
-            .profiles
-            .iter()
-            .find(|p| p.id == self.config.active_profile_id)?;
-        profile
+        self.active_profile()?
             .bindings
             .iter()
             .find(|b| b.model == *model && b.control_index == index)
@@ -479,6 +499,7 @@ mod tests {
             }
             .into(),
             awaiting_import_consent: false,
+            picture: None,
         });
 
         let mut dispatcher = FlowDispatcher::new(cfg, RecordingBackend::default());
@@ -526,6 +547,43 @@ mod tests {
         let recovered = store.load_or_recover().unwrap();
         assert_eq!(recovered.revision, 1);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn older_files_work_as_they_are_and_are_kept_before_the_first_picture() {
+        let dir = std::env::temp_dir().join(format!("masterhub-upgrade-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // As version 0.1.0 wrote it.
+        let old = r#"{"schema_version":1,"revision":7,"active_profile_id":"default","profiles":[{"id":"default","name":"Default","match_process":null,"bindings":[{"model":"M4315","control_index":0,"label":"Play","action":{"type":"media","command":"PlayPause"},"awaiting_import_consent":false}]}]}"#;
+        fs::write(dir.join("profiles.json"), old).unwrap();
+        let store = AtomicProfileStore::new(dir.join("profiles.json"));
+        let kept = dir.join("profiles.before-pictures.json");
+        let mut config = store.load_or_recover().unwrap();
+        assert_eq!((config.revision, config.profiles[0].bindings.len()), (7, 1));
+
+        store.save(&config).unwrap();
+        let same = fs::read_to_string(dir.join("profiles.json")).unwrap();
+        assert!(!same.contains("picture") && !kept.exists());
+
+        let name = "ab".repeat(16);
+        config.profiles[0].bindings[0].picture = Some(name.clone());
+        store.save(&config).unwrap();
+        assert_eq!(store.load_or_recover().unwrap(), config);
+        assert_eq!(fs::read_to_string(&kept).unwrap(), same);
+        config.profiles[0].bindings[0].picture = None;
+        store.save(&config).unwrap();
+        config.revision = 9;
+        config.profiles[0].bindings[0].picture = Some(name.clone());
+        store.save(&config).unwrap();
+        assert_eq!(fs::read_to_string(&kept).unwrap(), same, "kept only once");
+
+        // Pictures are not part of a file for others, and one from others cannot name any.
+        let shared = serde_json::to_string(&config.export_sanitized()).unwrap();
+        assert!(!shared.contains(&name) && !shared.contains("picture"));
+        let raw = serde_json::to_string(&config).unwrap();
+        assert!(!AppConfig::import_json(&raw).unwrap().has_pictures());
         let _ = fs::remove_dir_all(&dir);
     }
 }

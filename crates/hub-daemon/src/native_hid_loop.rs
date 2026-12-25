@@ -389,6 +389,7 @@ mod tests {
             label: "test".into(),
             action: action.into(),
             awaiting_import_consent: false,
+            picture: None,
         });
         let mut poller = Poller::new(Mock {
             hub: VirtualHubTransport::full_six_module_kit(),
@@ -528,6 +529,7 @@ mod tests {
             control_index: 0,
             label: "cancel test".into(),
             awaiting_import_consent: false,
+            picture: None,
             action: serde_json::from_value(serde_json::json!({"name":"long delay", "steps":[
                 {"action":action}, {"delay_ms":60000}, {"action":action} ]}))
             .unwrap(),

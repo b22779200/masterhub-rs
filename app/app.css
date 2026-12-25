@@ -1,6 +1,6 @@
 :root{--lamp:#ffb057;--desk:#1c1b20;--panel:#232228;--raise:#2e2d35;--raise2:#393842;--well:#17161a;--line:#45434f;--text:#f4f2f7;--sub:#b9b5c4;--ok:#58d68d;--bad:#ff8f85;--ink:#19171c;--font:"Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif;color-scheme:dark}
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{background:var(--desk);color:var(--text);font:400 15px/1.55 var(--font);overflow:hidden}
-[hidden]{display:none!important}.defs{position:absolute}
+[hidden]{display:none!important}.defs,.measure{position:absolute}.measure{visibility:hidden}
 button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0}button:disabled{cursor:default;opacity:.42}
 h2,h3,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}small{display:block;color:var(--sub);font-size:13px;line-height:1.45}
 :focus-visible{outline:2px solid var(--lamp);outline-offset:2px}h2:focus{outline:0}

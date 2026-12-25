@@ -23,6 +23,8 @@ struct DeviceDisplay {
     model: ModuleModel,
     icons: HashMap<u8, AnimatedIcon>,
     cache: FrameCache,
+    /// How often the screens were forgotten.
+    resets: u64,
 }
 
 /// Owns bindings and one success-only frame cache per opaque logical device ID.
@@ -54,6 +56,7 @@ impl DisplaySyncPipeline {
                 model: model.clone(),
                 icons: HashMap::new(),
                 cache: FrameCache::new(),
+                resets: 0,
             });
         validate_model(&device.model, model)?;
         device.cache.invalidate(slot_index);
@@ -100,6 +103,9 @@ impl DisplaySyncPipeline {
         if (frame.target().width(), frame.target().height()) != (side, side) {
             return Err(ModuleError::DisplaySize { side });
         }
+        // After fitting and before the comparison and the JPEG, so that "unchanged" means what the
+        // screen really got.
+        let frame = &*frame.turned(correction(model));
         let key = frame.key();
         if !device.cache.needs_send(slot_index, key) {
             return Ok(DisplaySyncOutcome::SkippedUnchanged);
@@ -127,8 +133,20 @@ impl DisplaySyncPipeline {
     pub fn on_device_disconnected(&mut self, logical_id: &str) {
         if let Some(device) = self.devices.get_mut(logical_id) {
             device.cache.clear();
+            device.resets += 1;
         }
     }
+
+    /// Changes whenever everything on the device has to be drawn again.
+    pub fn resets(&self, logical_id: &str) -> u64 {
+        self.devices.get(logical_id).map_or(0, |d| d.resets)
+    }
+}
+
+/// Quarter turns clockwise that a picture needs to be upright on the screen of this model. The only
+/// place that knows. Pictures of the M4315 are right as they are; for the M131E nobody knows yet.
+fn correction(_model: &ModuleModel) -> u8 {
+    0
 }
 
 fn validate_slot(model: &ModuleModel, slot_index: u8) -> Result<(), ModuleError> {
