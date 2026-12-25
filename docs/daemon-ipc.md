@@ -33,13 +33,16 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 | 方法與路徑 | 用途 |
 | --- | --- |
-| `GET /api/health` | `version`、`mode`、`dispatch_mode`、`active_profile_id`、`native_input_available` 與 `official_software`（呼叫官方軟體唯讀探測器） |
+| `GET /api/health` | `app`（固定為 `masterhub-rs`，供啟動腳本辨認）、`version`、`mode`、`dispatch_mode`、`active_profile_id`、`native_input_available` 與 `official_software`（呼叫官方軟體唯讀探測器） |
 | `GET /api/devices` | `{"devices":[...]}`；模擬器或 Win32 原生探索結果 |
 | `GET /api/config` | 完整 `AppConfig` |
 | `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |
 | `GET /api/config/export` | 呼叫 `hub_profiles::export_verified_clean()`，回傳 `{config, cleaned_count}`，不改動正在使用的設定；下載時只取 `config` |
 | `POST /api/profiles/import/inspect` | 接受社群設定 JSON，回傳 `review_id`、`report` 與繁體中文 `summary`；不存檔、不執行 |
 | `POST /api/profiles/import/commit` | 確認已檢查的 `review_id`，只新增或自動更名，原子存檔並熱更新；詳見控制台整合文件 |
+| `GET /api/integrations/status` | `{obs, discord, streamlabs}`，各有 `state`、白話 `last_error` 與 `token_configured`，永不回傳密碼或權杖；保管庫讀不到時回傳 `503` |
+| `PUT /api/integrations/discord/config` | 選填 `application_id`（數字字串）、`token` 或 `clear_token`、`enabled`；權杖只寫憑證庫 |
+| `PUT /api/integrations/streamlabs/config` | 選填 `token` 或 `clear_token`、`enabled`；`{}` 就是連接這台電腦的 Streamlabs Desktop |
 | `GET /api/integrations/obs/status` | 本機 endpoint、port、password_configured、最後連線 state 與白話 last_error，永不回傳密碼 |
 | `PUT /api/integrations/obs/config` | 本機 port、選填 password 或 clear_password；密碼只寫憑證庫，不寫 profiles.json |
 | `GET /api/autostart/status` | `{"status":"disabled"}`、`enabled`、`outdated`（登錄的是另一個位置）或 `unsupported`（不是 Windows）；讀不到時回傳 `503` 或 `422` 與可直接顯示的白話原因 |

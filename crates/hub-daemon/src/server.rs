@@ -2,11 +2,12 @@ use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::native_hid_loop::NativeHidLoop;
 use crate::obs_connection::{ObsConnection, ObsSender};
+use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender, SharedStore};
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
-use hub_integrations::{IntegrationAction, OsSecretStore, SecretStore};
+use hub_integrations::{IntegrationAction, IntegrationError, OsSecretStore, SecretStore};
 use hub_modules::{ModuleCodec, StandardModuleCodec};
 use hub_profiles::{ConflictPolicy, ConsentDecision, PendingImport, ProfileImportInspector};
 use hub_tray::{TrayCommand, TrayController, TrayEngine, TrayMenuItem, TrayProfile, TrayState};
@@ -32,21 +33,52 @@ struct DaemonBackend {
     released_key_count: u64,
     native: bool,
     obs: Option<ObsSender>,
+    discord: Option<PipeSender>,
+    streamlabs: Option<PipeSender>,
+}
+impl DaemonBackend {
+    /// `None` for an action that belongs to Windows and not to another app.
+    fn run_in_app(&self, action: &ActionKind) -> Option<Result<ActionOutcome, ActionError>> {
+        let app = connected_app(action)?;
+        let failed = |text: String| ActionError::ExecutionFailed(text);
+        let action = match IntegrationAction::from_action_kind(action) {
+            Ok(action) => action,
+            Err(_) => return Some(Err(failed(format!("無法辨識 {app} 動作")))),
+        };
+        let missing = || Err(failed(format!("{app} 尚未設定")));
+        Some(match &action {
+            IntegrationAction::Obs(_) => match &self.obs {
+                Some(obs) => obs.run(action),
+                None => missing(),
+            },
+            IntegrationAction::Discord(_) => match &self.discord {
+                Some(discord) => discord.run(action),
+                None => missing(),
+            },
+            IntegrationAction::Streamlabs(_) => match &self.streamlabs {
+                Some(streamlabs) => streamlabs.run(action),
+                None => missing(),
+            },
+            IntegrationAction::Twitch(_) => missing(),
+        })
+    }
 }
 impl ActionBackend for DaemonBackend {
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
         if self.native {
-            if matches!(action, ActionKind::ExternalPlugin { plugin_id, .. } if plugin_id == "obs")
-            {
-                let action = IntegrationAction::from_action_kind(action)
-                    .map_err(|_| ActionError::ExecutionFailed("無法辨識 OBS 動作".into()))?;
-                return self
-                    .obs
-                    .as_ref()
-                    .ok_or_else(|| ActionError::ExecutionFailed("OBS 尚未設定".into()))?
-                    .run(action);
+            if let Some(outcome) = self.run_in_app(action) {
+                return outcome;
             }
             return hub_win32::Win32ActionBackend.execute(action);
+        }
+        if let Some(app) = connected_app(action) {
+            IntegrationAction::from_action_kind(action)
+                .and_then(|a| a.validate())
+                .map_err(|_| ActionError::ExecutionFailed(format!("invalid {app} action")))?;
+            return Ok(ActionOutcome {
+                executed: true,
+                summary: format!("已模擬派送 {app} 動作"),
+            });
         }
         Ok(ActionOutcome {
             executed: true,
@@ -55,12 +87,6 @@ impl ActionBackend for DaemonBackend {
                 ActionKind::Media { .. } => "媒體控制已模擬",
                 ActionKind::Audio { .. } => "音量調整已模擬",
                 ActionKind::OpenUrl { .. } => "開啟網頁已模擬",
-                ActionKind::ExternalPlugin { plugin_id, .. } if plugin_id == "obs" => {
-                    IntegrationAction::from_action_kind(action)
-                        .and_then(|a| a.validate())
-                        .map_err(|_| ActionError::ExecutionFailed("invalid OBS action".into()))?;
-                    "已模擬派送 OBS 動作"
-                }
                 _ => "動作已模擬",
             }
             .into(),
@@ -71,6 +97,33 @@ impl ActionBackend for DaemonBackend {
             hub_win32::Win32ActionBackend.release_held_keys(keys);
         }
         self.released_key_count = self.released_key_count.saturating_add(keys.len() as u64);
+    }
+}
+
+/// Everything that belongs to the signed-in user. Tests bring their own.
+pub struct UserServices {
+    pub secrets: Box<dyn SecretStore>,
+    pub autostart: AutostartFactory,
+    pub pipes: PipeFactory,
+}
+
+impl UserServices {
+    fn of_this_user() -> Self {
+        Self {
+            secrets: Box::new(OsSecretStore::new()),
+            autostart: Box::new(autostart::of_this_user),
+            pipes: pipe_connection::local_pipes(),
+        }
+    }
+
+    /// Autostart reports "unsupported" and no desktop app is ever running, so neither the
+    /// startup list nor the apps of the user are in reach.
+    pub fn detached(secrets: Box<dyn SecretStore>) -> Self {
+        Self {
+            secrets,
+            autostart: Box::new(autostart::unsupported),
+            pipes: pipe_connection::no_pipes(),
+        }
     }
 }
 
@@ -91,6 +144,8 @@ pub struct Server {
     paused: bool,
     exit_requested: bool,
     obs: ObsConnection,
+    discord: PipeConnection,
+    streamlabs: PipeConnection,
     autostart: Autostart,
     pending_imports: HashMap<String, (Instant, PendingImport)>,
     next_review: u64,
@@ -99,44 +154,44 @@ pub struct Server {
 impl Server {
     /// Always binds IPv4 loopback; port zero is supported for integration tests.
     pub fn bind(port: u16, native: bool, path: PathBuf) -> io::Result<Self> {
-        Self::bind_with(
-            port,
-            native,
-            path,
-            Box::new(OsSecretStore::new()),
-            Box::new(autostart::of_this_user),
-        )
+        Self::bind_with(port, native, path, UserServices::of_this_user())
     }
 
     /// Test callers must inject MemorySecretStore to avoid the real user's credential vault.
-    /// Autostart reports "unsupported", so the real startup list is out of reach.
     pub fn bind_with_secret_store(
         port: u16,
         native: bool,
         path: PathBuf,
         secrets: Box<dyn SecretStore>,
     ) -> io::Result<Self> {
-        Self::bind_with(
-            port,
-            native,
-            path,
-            secrets,
-            Box::new(autostart::unsupported),
-        )
+        Self::bind_with(port, native, path, UserServices::detached(secrets))
     }
 
-    /// Everything that belongs to the signed-in user comes from the caller.
     pub fn bind_with(
         port: u16,
         native: bool,
         path: PathBuf,
-        secrets: Box<dyn SecretStore>,
-        autostart: AutostartFactory,
+        services: UserServices,
     ) -> io::Result<Self> {
         // Windows starts programs in a folder of its own choice, so autostart needs all of it.
         let path = path::absolute(path)?;
-        let autostart = Autostart::new(autostart, &path);
-        let obs = ObsConnection::new(path.with_file_name("obs-local.json"), secrets)?;
+        let autostart = Autostart::new(services.autostart, &path);
+        let secrets = SharedStore::new(services.secrets);
+        let obs = ObsConnection::new(
+            path.with_file_name("obs-local.json"),
+            Box::new(secrets.clone()),
+        )?;
+        let connect = |app, file: &str| {
+            PipeConnection::new(
+                app,
+                path.with_file_name(file),
+                secrets.clone(),
+                Arc::clone(&services.pipes),
+                pipe_connection::RETRY,
+            )
+        };
+        let discord = connect(App::Discord, "discord-local.json")?;
+        let streamlabs = connect(App::Streamlabs, "streamlabs-local.json")?;
         let store = AtomicProfileStore::new(path);
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
@@ -145,6 +200,8 @@ impl Server {
             DaemonBackend {
                 native,
                 obs: Some(obs.sender()),
+                discord: Some(discord.sender()),
+                streamlabs: Some(streamlabs.sender()),
                 ..Default::default()
             },
         )));
@@ -188,6 +245,8 @@ impl Server {
             paused: false,
             exit_requested: false,
             obs,
+            discord,
+            streamlabs,
             autostart,
             pending_imports: HashMap::new(),
             next_review: 0,
@@ -221,6 +280,8 @@ impl Server {
             .release_all_held();
         self.native_tray.take();
         self.obs.shutdown();
+        self.discord.shutdown();
+        self.streamlabs.shutdown();
     }
 
     fn suspend_input(&self) {
@@ -356,6 +417,13 @@ impl Server {
         match (req.method.as_str(), req.path.as_str()) {
             ("POST", "/api/profiles/import/inspect") => return self.inspect_import(&req.body),
             ("POST", "/api/profiles/import/commit") => return self.commit_import(&req.body),
+            ("GET", "/api/integrations/status") => return self.integrations(),
+            ("PUT", "/api/integrations/discord/config") => {
+                return self.discord.configure(&req.body)
+            }
+            ("PUT", "/api/integrations/streamlabs/config") => {
+                return self.streamlabs.configure(&req.body)
+            }
             ("GET", "/api/integrations/obs/status") => return self.obs.status(),
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
             ("GET", "/api/autostart/status") => return self.autostart.status(),
@@ -375,14 +443,16 @@ impl Server {
                 self.config.active_profile_id = dispatcher.active_profile_id().into();
             }
             return match req.path.as_str() {
-                "/api/health" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),
+                "/api/health" => Ok(
+                    json!({"app":"masterhub-rs", "version":env!("CARGO_PKG_VERSION"),
                     "mode":if self.native {"native"} else {"virtual"},
                     "dispatch_mode":if self.preview || self.paused {"editing_preview"} else {"active"},
                     "official_software":OfficialSoftwareProbe::scan(),
                     "active_profile_id":self.config.active_profile_id,
                     "native_input_available":self.native_hid_loop.as_ref().is_some_and(NativeHidLoop::is_active),
                     "tray_active":self.native_tray.is_some(),
-                    "foreground_watcher_active":self.foreground_watcher_active()})),
+                    "foreground_watcher_active":self.foreground_watcher_active()}),
+                ),
                 "/api/devices" => {
                     let devices = if self.native {
                         self.native_transport.discover()
@@ -513,6 +583,17 @@ impl Server {
             Some(&self.config),
         );
         serde_json::from_str(&report.to_clean_json()).map_err(|_| (500, "無法產生診斷報告"))
+    }
+
+    /// Whether a password or token is there, never what it is.
+    fn integrations(&self) -> ApiResult {
+        let mut obs = self.obs.status()?;
+        obs["token_configured"] = obs["password_configured"].clone();
+        Ok(json!({
+            "obs": obs,
+            "discord": self.discord.status()?,
+            "streamlabs": self.streamlabs.status()?,
+        }))
     }
 
     fn inspect_import(&mut self, body: &[u8]) -> ApiResult {
@@ -875,13 +956,31 @@ fn menu_json(item: &TrayMenuItem) -> Value {
     }
 }
 
-fn validate_obs(action: &ActionKind) -> Result<(), (u16, &'static str)> {
-    if matches!(action, ActionKind::ExternalPlugin { plugin_id, .. } if plugin_id == "obs") {
-        IntegrationAction::from_action_kind(action)
-            .and_then(|a| a.validate())
-            .map_err(|_| (400, "invalid OBS action"))?;
+/// The app that a key controls, if this program can connect to it.
+fn connected_app(action: &ActionKind) -> Option<&'static str> {
+    let ActionKind::ExternalPlugin { plugin_id, .. } = action else {
+        return None;
+    };
+    match plugin_id.as_str() {
+        "obs" => Some("OBS"),
+        "discord" => Some("Discord"),
+        "streamlabs" => Some("Streamlabs"),
+        _ => None,
     }
-    Ok(())
+}
+
+fn validate_app_action(action: &ActionKind) -> Result<(), (u16, &'static str)> {
+    let error = match connected_app(action) {
+        None => return Ok(()),
+        Some("Discord") => (400, "invalid Discord action"),
+        Some("Streamlabs") => (400, "invalid Streamlabs action"),
+        Some(_) => (400, "invalid OBS action"),
+    };
+    match IntegrationAction::from_action_kind(action).and_then(|a| a.validate()) {
+        // A clean export takes the channel out. The key says so until one is chosen.
+        Ok(()) | Err(IntegrationError::MissingField("channel_id")) => Ok(()),
+        Err(_) => Err(error),
+    }
 }
 
 fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
@@ -902,7 +1001,7 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         let mut controls = std::collections::HashSet::new();
         for binding in &profile.bindings {
             match &binding.action {
-                hub_flow::BindingAction::Single(action) => validate_obs(action)?,
+                hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
                 hub_flow::BindingAction::Sequence(sequence) => {
                     // Inspect the existing sequence JSON without a new macros dependency.
                     let value =
@@ -912,7 +1011,7 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
                             if let Some(action) = step.get("action") {
                                 let action: ActionKind = serde_json::from_value(action.clone())
                                     .map_err(|_| (400, "invalid action"))?;
-                                validate_obs(&action)?;
+                                validate_app_action(&action)?;
                             }
                         }
                     }
@@ -1304,6 +1403,52 @@ mod tests {
                 .released_key_count,
             1
         );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_real_key_reaches_the_app_that_it_names() {
+        use crate::pipe_connection::apps::{FakeApps, APP_ID, TOKEN};
+        use hub_integrations::{DiscordAction, MemorySecretStore, StreamlabsAction};
+        let path = std::env::temp_dir()
+            .join(format!("masterhub-app-keys-{}", std::process::id()))
+            .join("profiles.json");
+        let apps = FakeApps::default();
+        apps.set_running(true);
+        let services = UserServices {
+            pipes: apps.pipes(),
+            ..UserServices::detached(Box::new(MemorySecretStore::new()))
+        };
+        let mut server = Server::bind_with(0, false, path.clone(), services).unwrap();
+        let mute = IntegrationAction::Discord(DiscordAction::ToggleMute);
+        let record = IntegrationAction::Streamlabs(StreamlabsAction::ToggleRecord);
+        let actions = [mute, record].map(|action| action.to_action_kind().unwrap());
+        let mut unconnected = DaemonBackend {
+            native: true,
+            ..Default::default()
+        };
+        for action in &actions {
+            assert!(unconnected.execute(action).is_err());
+        }
+
+        let login = json!({"application_id": APP_ID, "token": TOKEN}).to_string();
+        server.discord.configure(login.as_bytes()).unwrap();
+        server.streamlabs.configure(b"{}").unwrap();
+        let mut backend = DaemonBackend {
+            native: true,
+            discord: Some(server.discord.sender()),
+            streamlabs: Some(server.streamlabs.sender()),
+            ..Default::default()
+        };
+        for action in &actions {
+            let started = Instant::now();
+            while let Err(error) = backend.execute(action) {
+                assert!(started.elapsed() < Duration::from_secs(10), "{error}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(apps.log(), [r#"{"mute":true}"#, "toggleRecording"]);
+        drop(server);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 

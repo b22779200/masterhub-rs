@@ -65,6 +65,14 @@ JSON 沿用 `IntegrationAction::to_action_kind()` 的 `external_plugin` 格式�
 原生輸入的 OBS 動作由 daemon 的背景 `ObsWebSocketRunner` 執行；
 虛擬按鍵測試仍只模擬。連線設定卡片可在兩種模式下明確要求連接本機 OBS。
 
+## Discord 與 Streamlabs 動作
+
+控制台提供 Discord 的靜音、拒聽、切換語音模式，以及 Streamlabs 的切換場景、直播、錄影、
+來源靜音。格式與 OBS 相同，`plugin_id` 為 `discord` 或 `streamlabs`，儲存時一樣由
+`hub-integrations` 驗證。乾淨匯出會清空 Discord 語音頻道，這種按鍵可以保存，按下時才回報失敗。
+虛擬模式只回傳「已模擬派送 Discord 動作」或「已模擬派送 Streamlabs 動作」；
+實機模式由各自的背景執行緒經 `DiscordPipeRunner`、`StreamlabsPipeRunner` 執行。
+
 ## 社群設定檔的安全分享
 
 設定分享沿用倉內已合併、同為 MIT OR Apache-2.0 的 `hub-profiles` Rust API；
@@ -119,6 +127,25 @@ JSON 沿用 `IntegrationAction::to_action_kind()` 的 `external_plugin` 格式�
 狀態顯示為新連線結果，服務結束時會關閉連線並等待背景工作結束。
 `Server::bind_with_secret_store()` 供測試注入 `MemorySecretStore`，全部 daemon 測試
 與瀏覽器驗收皆使用記憶體憑證，不存取測試機的真實 Windows 憑證庫。
+
+## Discord 與 Streamlabs 連線
+
+`crates/hub-daemon/src/pipe_connection.rs` 為兩個程式各開一條背景執行緒，只使用本機 named pipe。
+`GET /api/integrations/status` 一次回報三個服務；`state` 為 disconnected / connecting / ready /
+auth_failed，`last_error` 是可直接顯示的固定句子，不含對方傳來的文字。
+
+- Discord 需要 `application_id` 與 `token`，缺一就不嘗試連線。權杖須有 `rpc`、`rpc.voice.read`、
+  `rpc.voice.write` 授權；本程式不代為取得。語音控制只開放給 Discord 核准的夥伴，
+  其他應用程式只有自己名單上的測試帳號能用。
+- Streamlabs 的本機 pipe 不需要權杖，送出 `{}` 即可連線，`{"enabled": false}` 停止連線。
+- 權杖只進 `SecretStore`。`discord-local.json` 只有 `{application_id, enabled}`，
+  `streamlabs-local.json` 只有 `{enabled}`，都不進入分享內容。檔案損壞時不影響啟動，只提示重新保存。
+- 對方沒有開啟或中途關閉時，每 10 秒自動再試；權杖被拒絕時不重試，等使用者換一組。
+- 連線期限 3 秒、每次回應 1.5 秒、按鍵最多等 4 秒，等待都在背景執行緒，不阻塞 HTTP 查詢。
+  開始直播這類需要較久的操作會先回報「已送出，對方正在處理」。
+
+測試以 `UserServices::detached()` 取得隔離的環境：記憶體憑證、不支援的開機啟動、沒有任何桌面程式；
+需要時再換成 `tests/common/apps.rs` 的替身。
 
 ## 驗收範圍
 
