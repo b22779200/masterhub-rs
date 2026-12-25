@@ -1,0 +1,306 @@
+use hub_daemon::server::Server;
+use hub_flow::{AppConfig, AtomicProfileStore};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+struct Fixture {
+    server: Server,
+    path: PathBuf,
+}
+impl Fixture {
+    fn new(native: bool) -> Self {
+        let path = std::env::temp_dir()
+            .join(format!(
+                "masterhub-ipc-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ))
+            .join("profiles.json");
+        Self {
+            server: Server::bind(0, native, path.clone()).unwrap(),
+            path,
+        }
+    }
+    fn raw(&mut self, request: String) -> String {
+        let address = self.server.local_addr().unwrap();
+        assert_eq!(address.ip().to_string(), "127.0.0.1");
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| self.server.serve_one().unwrap());
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            worker.join().unwrap();
+            response
+        })
+    }
+    fn request(&mut self, method: &str, path: &str, body: Value) -> (u16, Value) {
+        let body = if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        };
+        let response = self.raw(format!("{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",self.server.local_addr().unwrap(),body.len()));
+        (
+            response.split_whitespace().nth(1).unwrap().parse().unwrap(),
+            serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap(),
+        )
+    }
+    fn config(&mut self) -> Value {
+        self.request("GET", "/api/config", Value::Null).1
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
+    }
+}
+
+#[test]
+fn health_devices_and_embedded_app_are_available() {
+    let mut f = Fixture::new(false);
+    let (status, health) = f.request("GET", "/api/health", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(health["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(health["mode"], "virtual");
+    assert!(health["official_software"]["official_running"].is_boolean());
+    assert_eq!(health["active_profile_id"], "default");
+    let (status, devices) = f.request("GET", "/api/devices", Value::Null);
+    assert_eq!(status, 200);
+    assert_eq!(devices["devices"].as_array().unwrap().len(), 6);
+    for path in ["/", "/app.js", "/app.css"] {
+        let response = f.raw(format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+            f.server.local_addr().unwrap()
+        ));
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(response.contains("Content-Security-Policy:"));
+    }
+}
+
+#[test]
+fn config_is_saved_atomically_reloaded_and_hot_applied() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,"label":"Test chord","action":{"type":"hotkey","keys":["Ctrl","M"]}}]);
+    let (status, saved) = f.request("PUT", "/api/config", cfg.clone());
+    assert_eq!(status, 200);
+    assert_eq!(saved["revision"], 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(&std::fs::read_to_string(&f.path).unwrap()).unwrap(),
+        saved
+    );
+    assert_eq!(f.config(), saved);
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 409);
+    let (status, event) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":0}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(event["outcomes"][0]["executed"], true);
+    assert_eq!(event["held_keys_released"], true);
+    assert_eq!(event["released_key_count"], 2);
+    let (status, saved2) = f.request("PUT", "/api/config", saved);
+    assert_eq!(status, 200);
+    assert_eq!(saved2["revision"], 3);
+    assert!(f.path.with_extension("prev.json").exists());
+    assert!(!f.path.with_file_name(".profiles.json.tmp").exists());
+    let restarted = Server::bind(0, false, f.path.clone()).unwrap();
+    drop(restarted);
+    assert_eq!(
+        AtomicProfileStore::new(&f.path)
+            .load_or_recover()
+            .unwrap()
+            .revision,
+        3
+    );
+    std::fs::write(&f.path, "{broken").unwrap();
+    assert_eq!(
+        AtomicProfileStore::new(&f.path)
+            .load_or_recover()
+            .unwrap()
+            .revision,
+        2
+    );
+}
+
+#[test]
+fn preview_blocks_actions_survives_hot_reload_and_active_resumes() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"] = json!([{"model":"M003K","control_index":1,"label":"Volume","action":{"type":"audio","target":"DefaultOutput","op":{"StepPercent":5}}}]);
+    assert_eq!(
+        f.request("POST", "/api/mode", json!({"mode":"editing_preview"}))
+            .0,
+        200
+    );
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    let event = json!({"model":"M003K","control_index":1,"kind":"rotate","value":1});
+    let (_, preview) = f.request("POST", "/api/simulate/event", event.clone());
+    assert_eq!(preview["preview"], true);
+    assert_eq!(preview["outcomes"], json!([]));
+    assert_eq!(
+        f.request("POST", "/api/mode", json!({"mode":"active"})).0,
+        200
+    );
+    let (_, active) = f.request("POST", "/api/simulate/event", event);
+    assert_eq!(active["outcomes"][0]["executed"], true);
+    assert_eq!(
+        f.request("POST", "/api/mode", json!({"mode":"unknown"})).0,
+        400
+    );
+}
+
+#[test]
+fn all_control_families_decode_and_dispatch_and_reject_invalid_events() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    let models = [
+        ("M4315", "press", 1),
+        ("M003K", "rotate", -1),
+        ("M032LE", "rotate", 1),
+        ("M131E", "press", 1),
+        ("M005S", "move", 72),
+    ];
+    cfg["profiles"][0]["bindings"] = Value::Array(models.iter().map(|(model,_,_)| json!({"model":model,"control_index":0,"label":"Test","action":{"type":"media","command":"PlayPause"}})).collect());
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    for (model, kind, value) in models {
+        let (status, result) = f.request(
+            "POST",
+            "/api/simulate/event",
+            json!({"model":model,"control_index":0,"kind":kind,"value":value}),
+        );
+        assert_eq!(status, 200);
+        assert_eq!(result["outcomes"][0]["executed"], true);
+        assert_eq!(result["held_keys_released"], true);
+    }
+    for bad in [
+        json!({"model":"M4315","control_index":15}),
+        json!({"model":"M0064","control_index":0}),
+        json!({"model":"M005S","control_index":0,"kind":"move","value":101}),
+        json!({"model":"M003K","control_index":0,"kind":"rotate","value":256}),
+    ] {
+        assert_eq!(f.request("POST", "/api/simulate/event", bad).0, 400);
+    }
+}
+
+#[test]
+fn switch_profile_and_consent_failures_use_real_dispatcher() {
+    let mut f = Fixture::new(false);
+    let mut cfg = f.config();
+    cfg["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,"label":"Next page","action":{"type":"switch_profile","profile_id":"other"}}]);
+    cfg["profiles"].as_array_mut().unwrap().push(json!({"id":"other","name":"Other","bindings":[{"model":"M4315","control_index":0,"label":"Imported","awaiting_import_consent":true,"action":{"type":"hotkey","keys":["Ctrl","M"]}}]}));
+    assert_eq!(f.request("PUT", "/api/config", cfg).0, 200);
+    let event = json!({"model":"M4315","control_index":0});
+    let (_, result) = f.request("POST", "/api/simulate/event", event.clone());
+    assert_eq!(result["active_profile_id"], "other");
+    assert_eq!(f.config()["active_profile_id"], "other");
+    assert_eq!(f.request("POST", "/api/simulate/event", event).0, 422);
+}
+
+#[test]
+fn export_calls_existing_sanitizer_and_does_not_mutate_config() {
+    let mut f = Fixture::new(false);
+    let mut cfg = AppConfig::default_starter();
+    cfg.profiles[0].bindings.push(hub_flow::Binding {
+        model: hub_hal::ModuleModel::M4315,
+        control_index: 0,
+        label: "Imported app".into(),
+        action: hub_actions::ActionKind::LaunchApp {
+            program: "example-app".into(),
+            args: vec![],
+        },
+        awaiting_import_consent: false,
+    });
+    assert_eq!(f.request("PUT", "/api/config", json!(cfg)).0, 200);
+    let (_, exported) = f.request("GET", "/api/config/export", Value::Null);
+    assert_eq!(
+        exported["profiles"][0]["bindings"][0]["awaiting_import_consent"],
+        true
+    );
+    assert_eq!(
+        f.config()["profiles"][0]["bindings"][0]["awaiting_import_consent"],
+        false
+    );
+}
+
+#[test]
+fn invalid_config_and_write_failure_preserve_running_configuration() {
+    let mut f = Fixture::new(false);
+    let cfg = f.config();
+    let mut invalid = cfg.clone();
+    invalid["active_profile_id"] = json!("missing");
+    assert_eq!(f.request("PUT", "/api/config", invalid).0, 400);
+    assert_eq!(f.config(), cfg);
+    std::fs::create_dir_all(&f.path).unwrap();
+    assert_eq!(f.request("PUT", "/api/config", cfg.clone()).0, 500);
+    assert_eq!(f.config(), cfg);
+}
+
+#[test]
+fn origin_host_and_http_bounds_are_enforced() {
+    let mut f = Fixture::new(false);
+    let host = f.server.local_addr().unwrap().to_string();
+    for origin in [
+        "https://evil.example",
+        "null",
+        "http://localhost.evil.example",
+        "http://127.0.0.1@evil.example",
+        "http://localhost:3000/path",
+    ] {
+        assert!(f
+            .raw(format!(
+                "GET /api/config HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n"
+            ))
+            .starts_with("HTTP/1.1 403"));
+    }
+    assert!(f
+        .raw("GET /api/config HTTP/1.1\r\nHost: evil.example\r\n\r\n".into())
+        .starts_with("HTTP/1.1 403"));
+    let cors = f.raw(format!(
+        "OPTIONS /api/config HTTP/1.1\r\nHost: {host}\r\nOrigin: http://localhost:3000\r\n\r\n"
+    ));
+    assert!(cors.starts_with("HTTP/1.1 204"));
+    assert!(cors.contains("Access-Control-Allow-Origin: http://localhost:3000\r\n"));
+    assert!(f
+        .raw(format!(
+            "PUT /api/config HTTP/1.1\r\nHost: {host}\r\nContent-Length: 262145\r\n\r\n"
+        ))
+        .starts_with("HTTP/1.1 413"));
+    assert!(f.raw(format!("GET /api/config HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n")).starts_with("HTTP/1.1 400"));
+    assert!(f.raw(format!("PUT /api/config HTTP/1.1\r\nHost: {host}\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{{}}")).starts_with("HTTP/1.1 415"));
+    assert!(f
+        .raw(format!(
+            "GET /api/config HTTP/1.1\r\nHost: {host}\r\nTransfer-Encoding: chunked\r\n\r\n"
+        ))
+        .starts_with("HTTP/1.1 400"));
+}
+
+#[test]
+fn native_mode_supports_health_and_discovery_but_never_simulates() {
+    let mut f = Fixture::new(true);
+    assert_eq!(
+        f.request("GET", "/api/health", Value::Null).1["mode"],
+        "native"
+    );
+    let (status, result) = f.request("GET", "/api/devices", Value::Null);
+    assert_eq!(status, 200);
+    assert!(result["devices"].is_array());
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/simulate/event",
+            json!({"model":"M4315","control_index":0})
+        )
+        .0,
+        409
+    );
+}

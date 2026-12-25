@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MasterHub · 我的控制桌</title><link rel="stylesheet" href="app.css"><script type="module" src="app.js"></script></head>
+<body>
+<header><a class="brand" href="/">m<span>h</span><small>MASTERHUB<br>我的控制桌</small></a><div class="connection"><i id="signal"></i><span id="connection">正在連接控制桌…</span></div><button id="reload" class="quiet">重新連線</button></header>
+<main>
+<section class="intro"><div><p class="eyebrow">讓每個動作，都順手。</p><h1>你的桌面，你來決定。</h1><p>點選積木上的控制鈕，再為它選一個動作。設定會自動儲存。</p></div><label class="profile-label">目前設定頁<select id="profiles" disabled aria-label="目前設定頁"></select></label></section>
+<div class="workspace">
+<section class="desk" aria-labelledby="desk-title"><div class="section-heading"><h2 id="desk-title">我的積木</h2><span id="kit-note">6 個模組 · 虛擬體驗</span></div><div class="canvas" id="modules"></div><div class="desk-footer"><span class="dot"></span>點選控制鈕開始設定<span>關閉此頁，背景服務仍會繼續運作</span></div></section>
+<aside aria-labelledby="selection"><p class="eyebrow">01 / 選擇控制鈕</p><h2 id="selection">15 鍵面板 · 按鍵 1</h2><p class="help">接著，選擇它要做的事。</p><div class="actions" id="actions"></div><div id="details"></div><div class="save-line" role="status" id="save-status">連線後即可設定</div><button class="test" id="test" disabled>立即測試 <span>模擬按下 →</span></button><label class="preview"><input type="checkbox" id="preview" disabled>編輯保護 <small>開啟後只亮燈，不執行動作</small></label><p class="result" id="result" role="status">虛擬體驗只模擬動作，不會改動電腦。</p></aside>
+</div>
+<footer><span>MASTERHUB / 開放、輕巧、自在。</span><a href="/api/config/export" download="masterhub-export.json">匯出去敏設定 ↗</a></footer>
+</main>
+</body></html>
