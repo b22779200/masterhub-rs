@@ -666,6 +666,10 @@ footer a {
 #obs-port { width: 120px; }
 .settings-tools .clear-password { display: flex; align-items: center; }
 .clear-password input { width: 20px; min-height: 20px; accent-color: var(--green); }
+#plugin-manifest { width: 100%; min-height: 44px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; font: 13px/1.6 ui-monospace, Consolas, monospace; background: var(--card); color: var(--ink); resize: vertical; }
+#plugin-status { font-weight: 650; }
+#plugin-report { margin: 0; padding-left: 24px; line-height: 1.7; font-size: 14px; overflow-wrap: anywhere; }
+.icon-upload small { display: block; margin: 4px; line-height: 1.6; }
 #obs-status, #discord-status, #streamlabs-status, #sharing-status { overflow-wrap: anywhere; margin-top: 12px; }
 #import-dialog { width: min(720px, calc(100% - 32px)); max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); }
 #import-dialog::backdrop { background: #203c2ab3; }
@@ -677,6 +681,7 @@ footer a {
 #import-safe { background: var(--green); color: white; }
 #import-safe:hover:enabled { background: #305233; }
 :where(button, input, select, summary, a):focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
+.settings-tools .plugin-card { grid-column: 1 / -1; }
 .settings-tools .daily-card { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .settings-tools .daily-card p { margin: 12px 0 0; }
 .settings-tools .switch { display: flex; align-items: center; margin: 0; min-height: 48px; cursor: pointer; }

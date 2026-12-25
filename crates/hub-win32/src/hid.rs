@@ -9,18 +9,22 @@
 use crate::privacy::OpaqueIdHasher;
 use hub_hal::{DeviceDescriptor, HalError, HidCapabilities, HidTransport, ModuleModel};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const COOLER_MASTER_VID: u16 = 0x2516;
 
 /// Native user-mode Windows HID transport.
+///
+/// Logical IDs are salted per transport. Clones share the salt and the discovered devices, so
+/// threads that have to agree on the ID of a device must use clones of one transport.
+#[derive(Clone)]
 pub struct Win32HidTransport {
     #[cfg(windows)]
     vid: u16,
     #[cfg(windows)]
     hasher: OpaqueIdHasher,
     /// Private mapping from sanitized logical ID to raw OS HID path (never exported).
-    raw_paths: Mutex<HashMap<String, DiscoveredDevice>>,
+    raw_paths: Arc<Mutex<HashMap<String, DiscoveredDevice>>>,
 }
 
 impl Default for Win32HidTransport {
@@ -38,7 +42,7 @@ impl Win32HidTransport {
             vid,
             #[cfg(windows)]
             hasher: OpaqueIdHasher::with_random_session_salt(),
-            raw_paths: Mutex::new(HashMap::new()),
+            raw_paths: Arc::default(),
         }
     }
 
@@ -524,6 +528,25 @@ mod tests {
             assert!(validate_length(&vec![0; limit], limit).is_ok());
         }
         assert!(validate_length(&[], 0).is_err());
+    }
+    #[test]
+    fn clones_name_and_find_the_same_devices() {
+        let transport = Win32HidTransport::default();
+        let mut clone = transport.clone();
+        #[cfg(windows)]
+        assert_eq!(
+            transport.hasher.logical_id(&ModuleModel::M4315, "path"),
+            clone.hasher.logical_id(&ModuleModel::M4315, "path")
+        );
+        transport
+            .raw_paths
+            .lock()
+            .unwrap()
+            .insert("sim".into(), fake_device(64));
+        assert!(matches!(
+            clone.write_output("sim", &[0; 65]),
+            Err(HalError::ReportTooLarge { .. })
+        ));
     }
     #[test]
     fn unknown_device_is_safe_and_does_not_echo_untrusted_ids() {

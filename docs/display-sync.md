@@ -18,13 +18,14 @@ It adds only a local workspace dependency; no external packages are introduced.
    report limit. Use `icon.frame_at(elapsed_ms)` to schedule future calls; `Sent`
    also returns its `FrameTick`. Identical pixels skip even across animation frames.
 4. Notify `on_device_disconnected(logical_id)` on disconnect or reset. Bindings
-   survive, but every slot must be redrawn. `unbind_icon` releases an individual
+   survive, but every slot must be redrawn. `bind_icon` also forces a redraw, so
+   compare with `bound_icon` first when the same picture may be applied again. `unbind_icon` releases an individual
    binding without sending a blank image.
 
 1. 使用 `render_icon` 解碼 PNG／GIF，或以 `render` 與 `AnimatedIcon::new` 建立影格；呼叫端明確指定尺寸、像素格式與位元組序。
 2. 呼叫 `bind_icon` 綁定不含識別資訊的邏輯 ID、機型與槽位：M4315 為 0–14，M131E 為 0；同一邏輯 ID 不可混用機型。
 3. `sync_frame` 接收綁定後經過的毫秒數及即時探測的報告長度；使用 `frame_at` 安排下次呼叫，送出結果亦附時序。畫面內容相同即跳過，不產生 USB 寫入。
-4. 拔除或重設時呼叫 `on_device_disconnected`，保留圖示綁定並清空全部槽位快取，重新連線後完整重畫；`unbind_icon` 可釋放單一綁定，不會送出空白畫面。
+4. 拔除或重設時呼叫 `on_device_disconnected`，保留圖示綁定並清空全部槽位快取，重新連線後完整重畫；`bind_icon` 也會強制重畫，可能重複套用同一圖示時請先以 `bound_icon` 比對；`unbind_icon` 可釋放單一綁定，不會送出空白畫面。
 
 ## Normalized wire envelope / 正規化封包
 
@@ -54,9 +55,10 @@ padding requirements, acknowledgements, pacing, USB bandwidth and reset behavior
 must be verified independently on authorized hardware before native use. A
 successful `write_output` confirms transport acceptance, not a screen ACK. The
 caller must serialize other writers to the same device and deliver disconnect
-notifications. No daemon, native HAL or UI integration is included here.
+notifications. `hub-daemon` does both for `POST /api/display/apply`, see
+[daemon-ipc.md](daemon-ipc.md); its native path has not been verified on hardware.
 
-本實作是純淨室正規化協定，尚未宣稱相容 M4315／M131E 韌體。報告 ID、槽位定址、實際尺寸、編碼、補齊要求、確認回應、傳輸節奏、USB 頻寬與重設行為，均須在獲授權實機上獨立驗證。`write_output` 成功只表示傳輸接受，並非螢幕 ACK；呼叫端須序列化同裝置其他寫入並傳遞斷線事件。本次範圍不含 daemon、原生 HAL 或 UI 整合。
+本實作是純淨室正規化協定，尚未宣稱相容 M4315／M131E 韌體。報告 ID、槽位定址、實際尺寸、編碼、補齊要求、確認回應、傳輸節奏、USB 頻寬與重設行為，均須在獲授權實機上獨立驗證。`write_output` 成功只表示傳輸接受，並非螢幕 ACK；呼叫端須序列化同裝置其他寫入並傳遞斷線事件。`hub-daemon` 的 `POST /api/display/apply` 已負責這兩件事，見 [daemon-ipc.md](daemon-ipc.md)；其原生路徑未經實機驗證。
 
 Virtual six-module integration tests cover both display models, full payload
 reassembly, frame timing, independent slots/devices, disconnect redraw, invalid

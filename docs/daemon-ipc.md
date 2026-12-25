@@ -49,6 +49,9 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的是同資料夾的 `hub-daemon-background.exe`（沒有它時才是 `hub-daemon.exe`），固定實機模式加系統匣，並帶入完整的 `--config` 路徑 |
 | `GET /api/audio/endpoints` | `{simulated, outputs, inputs}`，每個裝置只有不透明 `id` 與友善名稱 `name`。虛擬模式固定回傳示範裝置，不讀取真正的裝置；原生模式列出作用中的裝置，讀不到時（含非 Windows）回傳 `503`。`id` 每次啟動都不同，設定檔只存 `name` |
 | `GET /api/diagnostics/bundle` | 去敏診斷報告，只有數字、是非與程式內建的字詞；列不出裝置時 `modules` 為 `null` |
+| `POST /api/display/preview` | 縮放 PNG／GIF 並回傳首幀，不接觸裝置；詳見[控制台整合文件](daemon-console-integration.md) |
+| `POST /api/display/apply` | 把圖示送到 M4315／M131E 螢幕，畫面未變時不重傳；詳見下方「套用圖示到螢幕」 |
+| `POST /api/plugins/inspect` | 唯讀檢查外掛清單；詳見下方「外掛清單檢查」 |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
 | `POST /api/simulate/foreground` | `{ "process_name": "obs64.exe" }`、`{ "process_name": null }` 或 JSON `null`；回傳 `active_profile_id` 與 `switched`；原生模式回傳 `409` |
@@ -75,13 +78,49 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 成功事件回應包含 `outcomes`（動作執行狀態與摘要）、`preview`、`held_keys_released`、`released_key_count`（此服務實例的累計快捷鍵釋放計數）與最新的 `active_profile_id`。每次測試結束都釋放快捷鍵，包含被匯入同意機制阻擋的失敗情況。模擬後切換的設定頁反映於執行中設定，重新啟動前如需保留請再儲存設定。
 
+## 套用圖示到螢幕
+
+`POST /api/display/apply`：
+
+```json
+{"logical_id":"sim-m4315-0","model":"M4315","slot_index":0,"width":72,"height":72,"data_base64":"<PNG 或 GIF 的標準 base64>"}
+```
+
+`logical_id` 取自 `GET /api/devices`，且機型必須相符；`slot_index` 在 M4315 為 0–14、M131E 為 0。圖片與尺寸限制和預覽相同：請求最多 90,000 bytes、檔案最多 65,536 bytes、來源每邊 1–256、目標每邊 1–144（省略時 72）。
+
+```json
+{"status":"synced","frames":1,"chunks_sent":34,"cache_key_hex":"<32 字元>"}
+```
+
+`frames` 與 `chunks_sent` 是這一次實際送出的幀數與封包數。同一位置的畫面相同時，`status` 為 `skipped_unchanged`，兩者皆為 0。GIF 目前只送第一幀，daemon 不播放動畫，也只保留這一幀。
+
+| 狀態碼 | 原因 |
+| --- | --- |
+| `400` | 圖片、尺寸、機型或螢幕位置不正確，或裝置與機型不符 |
+| `404` | 找不到這個 `logical_id`；回應不含收到的內容 |
+| `413` | 請求或檔案太大 |
+| `422` | 這個裝置介面的輸出報告太短，不能接收圖片 |
+| `503` | 列不出裝置，或圖片沒有送完；下次會從第一個封包重送 |
+
+虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `Win32HidTransport` 寫入，HID 輪詢發現裝置拔除或讀取失敗時，會清除該裝置的畫面快取，所以重新接上後再套用一次就會完整重畫；daemon 不會自動重送。像素固定為 RGB565、低位元組在前，這是正規化協定的選擇。**實機的尺寸、像素格式與封包格式未經實機驗證**，`synced` 只代表傳輸層已接受，見[螢幕同步文件](display-sync.md)。
+
+## 外掛清單檢查
+
+`POST /api/plugins/inspect` 的內容就是外掛清單本身，最多 65,536 bytes，在讀取內容前就檢查長度。格式見[外掛開發契約](plugin-sdk.md)。
+
+```json
+{"name":"Demo","version":"1.0.0","action_count":1,"permissions":["network"],"high_risk":true,"requires_user_approval":true}
+```
+
+只由 `PluginManifestValidator` 檢查文字，不下載、不存檔、不執行，也不記錄同意。名稱會去除使用者資料夾名稱，以及零寬與改變文字方向的隱藏字元；它仍是不可信的文字，顯示時不可當成 HTML。未通過時回傳 `400`，太大時回傳 `413`，錯誤為固定的白話說明，不含清單內容。識別碼含路徑穿越字元、未知欄位（例如自行宣告已同意）、未知或重複權限、要求權限卻未宣告高風險，都會被拒絕。
+
 ## 獨立前端與輕量設計
 
 `app/index.html`、`app/app.css`、`app/app.js` 是無框架、無打包、無外部 CDN 的靜態前端；daemon 在建置時嵌入這三個檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
 
 前端與 HTTP 之間僅透過 `app.js` 的 `api()` adapter 連接。未來 Tauri v2 可將視窗指向這個 loopback 頁面，或以打包資源搭配獨立 transport adapter；本次不帶入 Tauri 相依套件或安裝流程。若需獨立開發前端，可用任何本機靜態伺服器提供 `app/` 並將 `API_BASE` 指向 daemon 的 loopback URL。直接雙擊 `file://` 不受支援，因為不允許 `null` 來源。
 
-HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，使用 `Connection: close`。慢速或閒置連線可能短暫延遲其他連線，此初版適用單機低流量設定介面。
+HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，使用 `Connection: close`。慢速或閒置連線可能短暫延遲其他連線，此初版適用單機低流量設定介面。
 
 只接受實際 loopback Host，CORS 只回覆明確的 `http(s)://localhost[:port]` 或 `http(s)://127.0.0.1[:port]` 來源；拒絕 `null`、任意網域及 localhost 偽裝後綴。寫入需要 `application/json`。不帶 Origin 的本機 CLI 可呼叫，沒有遠端驗證或權限管理；本機可信程式可管理設定。頁面附 CSP，禁止外部腳本及被第三方頁面嵌入。
 

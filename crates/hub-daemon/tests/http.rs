@@ -7,6 +7,7 @@ use hub_daemon::audio_devices::AudioLister;
 use hub_daemon::autostart::AutostartFactory;
 use hub_daemon::server::{Server, UserServices};
 use hub_flow::{AppConfig, AtomicProfileStore};
+use hub_hal::{DeviceDescriptor, HalError, HidTransport, VirtualHubTransport};
 use hub_integrations::MemorySecretStore;
 #[cfg(windows)]
 use hub_win32::audio_endpoints::list_audio_endpoints;
@@ -16,7 +17,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -325,6 +326,286 @@ fn display_preview_renders_generated_png_and_rejects_bad_or_oversized_inputs() {
         .0,
         400
     );
+}
+
+fn apply_body(id: &str, model: &str, slot: u8, image: &[u8]) -> Value {
+    json!({"logical_id":id, "model":model, "slot_index":slot, "width":72, "height":72,
+        "data_base64":base64(image)})
+}
+
+/// 72 x 72 pixels of 2 bytes and 12 bytes in front, in reports of 320 bytes with 13 in front.
+const FULL_PICTURE_CHUNKS: usize = (72 * 72 * 2 + 12_usize).div_ceil(320 - 13);
+
+#[test]
+fn display_apply_sends_once_then_skips_the_unchanged_picture() {
+    let mut f = Fixture::new(false);
+    for (id, model, slot) in [
+        ("sim-m4315-0", "M4315", 0),
+        ("sim-m4315-0", "M4315", 14),
+        ("sim-m131e-0", "M131E", 0),
+    ] {
+        let body = apply_body(id, model, slot, &tiny_png());
+        let (status, first) = f.request("POST", "/api/display/apply", body.clone());
+        assert_eq!(status, 200, "{first}");
+        assert_eq!(first["status"], "synced");
+        assert_eq!(first["frames"], 1);
+        assert_eq!(first["chunks_sent"], FULL_PICTURE_CHUNKS);
+        assert_eq!(first["cache_key_hex"].as_str().unwrap().len(), 32);
+        assert_eq!(first.as_object().unwrap().len(), 4);
+        let (status, second) = f.request("POST", "/api/display/apply", body.clone());
+        assert_eq!(status, 200);
+        assert_eq!(
+            second,
+            json!({"status":"skipped_unchanged", "frames":0, "chunks_sent":0,
+                "cache_key_hex":first["cache_key_hex"]})
+        );
+        // Another size is another picture, and going back needs a full transfer again.
+        let mut smaller = body.clone();
+        smaller["width"] = json!(8);
+        let (_, other) = f.request("POST", "/api/display/apply", smaller);
+        assert_eq!(other["status"], "synced");
+        assert_ne!(other["cache_key_hex"], first["cache_key_hex"]);
+        assert_eq!(f.request("POST", "/api/display/apply", body).1, first);
+    }
+}
+
+#[test]
+fn display_apply_rejects_bad_pictures_targets_and_foreign_requests() {
+    let mut f = Fixture::new(false);
+    let good = apply_body("sim-m4315-0", "M4315", 0, &tiny_png());
+    let with = |field: &str, value: Value| {
+        let mut body = good.clone();
+        body[field] = value;
+        body
+    };
+    for (body, expected) in [
+        (with("data_base64", json!("!!!!")), 400),
+        (with("data_base64", json!(base64(b"not image"))), 400),
+        (with("data_base64", json!(base64(&tiny_png()[..24]))), 400),
+        (with("data_base64", json!(base64(&vec![0; 65537]))), 413),
+        (with("width", json!(145)), 400),
+        (with("slot_index", json!(15)), 400),
+        (with("slot_index", json!(-1)), 400),
+        (with("slot_index", json!(256)), 400),
+        (with("slot_index", Value::Null), 400),
+        (with("model", json!("M003K")), 400),
+        (with("model", json!("M131E")), 400),
+        (with("logical_id", Value::Null), 400),
+        (with("logical_id", json!("unknown-private-id")), 404),
+    ] {
+        let (status, error) = f.request("POST", "/api/display/apply", body);
+        assert_eq!(status, expected, "{error}");
+        assert_eq!(error.as_object().unwrap().len(), 1);
+        assert!(!error.to_string().contains("private"));
+    }
+    // None of these reached the screen.
+    assert_eq!(
+        f.request("POST", "/api/display/apply", good).1["status"],
+        "synced"
+    );
+    let host = f.server.local_addr().unwrap();
+    for (path, limit) in [
+        ("/api/display/apply", 90_000),
+        ("/api/plugins/inspect", 65_536),
+    ] {
+        let head = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\n");
+        for (rest, expected) in [
+            (
+                format!(
+                    "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                    limit + 1
+                ),
+                "413",
+            ),
+            ("Origin: https://evil.example\r\n\r\n".into(), "403"),
+            ("Content-Type: text/plain\r\n\r\n".into(), "415"),
+        ] {
+            let response = f.raw(format!("{head}{rest}"));
+            assert!(response.starts_with(&format!("HTTP/1.1 {expected}")));
+        }
+        assert_eq!(f.request("GET", path, Value::Null).0, 404);
+    }
+}
+
+/// A virtual hub in the place of the Windows devices, with a plug that can be pulled.
+#[derive(Clone)]
+struct PluggableHub {
+    hub: Arc<Mutex<VirtualHubTransport>>,
+    connected: Arc<AtomicBool>,
+    polls: Arc<AtomicUsize>,
+    scans: Arc<AtomicUsize>,
+}
+impl PluggableHub {
+    fn new() -> Self {
+        Self {
+            hub: Arc::new(Mutex::new(VirtualHubTransport::full_six_module_kit())),
+            connected: Arc::new(AtomicBool::new(true)),
+            polls: Arc::default(),
+            scans: Arc::default(),
+        }
+    }
+    fn reports(&self) -> usize {
+        self.hub.lock().unwrap().sent_outputs("sim-m4315-0").len()
+    }
+}
+impl HidTransport for PluggableHub {
+    fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
+        let devices = if self.connected.load(Ordering::SeqCst) {
+            self.hub.lock().unwrap().discover()
+        } else {
+            Ok(vec![])
+        };
+        self.scans.fetch_add(1, Ordering::SeqCst);
+        devices
+    }
+    fn poll_input(&mut self, id: &str) -> Result<Option<Vec<u8>>, HalError> {
+        self.polls.fetch_add(1, Ordering::SeqCst);
+        if self.connected.load(Ordering::SeqCst) {
+            self.hub.lock().unwrap().poll_input(id)
+        } else {
+            Err(HalError::DeviceNotFound("removed".into()))
+        }
+    }
+    fn write_output(&mut self, id: &str, payload: &[u8]) -> Result<(), HalError> {
+        self.hub.lock().unwrap().write_output(id, payload)
+    }
+    fn write_feature(&mut self, id: &str, payload: &[u8]) -> Result<(), HalError> {
+        self.hub.lock().unwrap().write_feature(id, payload)
+    }
+}
+
+/// Waits until the polling thread has raised a counter by `more`.
+fn wait_for(counter: &AtomicUsize, more: usize) {
+    let goal = counter.load(Ordering::SeqCst) + more;
+    let started = std::time::Instant::now();
+    while counter.load(Ordering::SeqCst) < goal {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn native_display_is_redrawn_completely_after_the_device_was_unplugged() {
+    let hub = PluggableHub::new();
+    let path = new_config_path();
+    let plugged = hub.clone();
+    let services = UserServices {
+        hid: Box::new(move || Box::new(plugged.clone())),
+        ..UserServices::detached(Box::new(MemorySecretStore::new()))
+    };
+    let mut f = Fixture {
+        server: Server::bind_with(0, true, path.clone(), services).unwrap(),
+        path,
+    };
+    let body = apply_body("sim-m4315-0", "M4315", 3, &tiny_png());
+    let mut apply = || f.request("POST", "/api/display/apply", body.clone());
+    let (status, first) = apply();
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["chunks_sent"], FULL_PICTURE_CHUNKS);
+    assert_eq!(hub.reports(), FULL_PICTURE_CHUNKS);
+    assert_eq!(apply().1["status"], "skipped_unchanged");
+    assert_eq!(hub.reports(), FULL_PICTURE_CHUNKS);
+
+    // No request while the plug is out, so only the polling thread can notice. The second scan
+    // starts after everything about the removal is done.
+    wait_for(&hub.polls, 6);
+    hub.connected.store(false, Ordering::SeqCst);
+    wait_for(&hub.scans, 2);
+    hub.connected.store(true, Ordering::SeqCst);
+
+    assert_eq!(apply().1, first);
+    assert_eq!(hub.reports(), 2 * FULL_PICTURE_CHUNKS);
+    assert_eq!(apply().1["status"], "skipped_unchanged");
+
+    // A request that finds the device gone forgets the screen too.
+    hub.connected.store(false, Ordering::SeqCst);
+    assert_eq!(apply().0, 404);
+    hub.connected.store(true, Ordering::SeqCst);
+    assert_eq!(apply().1, first);
+}
+
+fn plugin_manifest() -> Value {
+    json!({"id":"org.example.demo", "name":"Demo", "version":"1.0.0", "api_version":1,
+        "permissions":["network", "launch_process"], "safety_level":"high",
+        "actions":[{"id":"org.example.demo.run", "name":"Run"}]})
+}
+
+#[test]
+fn plugin_inspection_reports_permissions_and_only_known_fields() {
+    let mut f = Fixture::new(false);
+    let before = f.config();
+    let (status, report) = f.request("POST", "/api/plugins/inspect", plugin_manifest());
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(
+        report,
+        json!({"name":"Demo", "version":"1.0.0", "action_count":1,
+            "permissions":["network", "launch_process"], "high_risk":true,
+            "requires_user_approval":true})
+    );
+    let mut harmless = plugin_manifest();
+    harmless["permissions"] = json!([]);
+    harmless["safety_level"] = json!("low");
+    harmless["name"] = json!(concat!(
+        "<img src=x> \u{202e}C:\\",
+        "Users\\",
+        "somebody\\demo"
+    ));
+    let (status, report) = f.request("POST", "/api/plugins/inspect", harmless);
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["high_risk"], false);
+    assert_eq!(report["requires_user_approval"], true);
+    let name = report["name"].as_str().unwrap();
+    assert!(name.starts_with("<img src=x> C:"), "{name}");
+    assert!(!name.contains("somebody"));
+    // Reading a manifest leaves nothing behind.
+    assert_eq!(f.config(), before);
+    assert!(!f.path.exists());
+}
+
+#[test]
+fn plugin_inspection_blocks_path_traversal_and_forged_manifests() {
+    let mut f = Fixture::new(false);
+    let with = |field: &str, value: Value| {
+        let mut body = plugin_manifest();
+        body[field] = value;
+        body
+    };
+    let mut bodies: Vec<_> = [
+        "../../private",
+        "org..private",
+        "..\\private",
+        "/etc/private",
+        "org.%2e%2e.private",
+    ]
+    .iter()
+    .flat_map(|id| {
+        [
+            with("id", json!(id)),
+            with("actions", json!([{"id":id, "name":"Run"}])),
+        ]
+    })
+    .collect();
+    for body in &bodies {
+        let (status, error) = f.request("POST", "/api/plugins/inspect", body.clone());
+        assert_eq!(status, 400);
+        assert!(error["error"].as_str().unwrap().contains("已攔截"));
+    }
+    bodies.extend([
+        with("approved", json!(true)),
+        with("download_url", json!("https://example.com/private")),
+        with("permissions", json!(["private"])),
+        with("permissions", json!(["network", "network"])),
+        with("safety_level", json!("low")),
+        with("api_version", json!(2)),
+        with("actions", json!([])),
+        json!([]),
+    ]);
+    for body in bodies {
+        let (status, error) = f.request("POST", "/api/plugins/inspect", body);
+        assert_eq!(status, 400, "{error}");
+        assert_eq!(error.as_object().unwrap().len(), 1);
+        assert!(!error.to_string().contains("private"));
+    }
 }
 
 #[test]

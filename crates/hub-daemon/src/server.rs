@@ -1,5 +1,6 @@
 use crate::audio_devices::{self, AudioLister};
 use crate::autostart::{self, Autostart, AutostartFactory};
+use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::native_hid_loop::NativeHidLoop;
 use crate::obs_connection::{ObsConnection, ObsSender};
@@ -26,7 +27,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const MAX_BODY: usize = 262_144;
-type ApiResult = Result<Value, (u16, &'static str)>;
+pub(crate) type ApiResult = Result<Value, (u16, &'static str)>;
 
 /// Native action backend with a constant-space virtual sink for simulation.
 #[derive(Default)]
@@ -112,12 +113,23 @@ fn simulated_switch(name: &str) -> ActionOutcome {
     }
 }
 
+/// Opens the connected devices, once for polling and once for requests. All transports of one
+/// factory must give a device the same logical ID.
+pub type HidFactory = Box<dyn Fn() -> Box<dyn HidTransport>>;
+
+fn hid_of_this_computer() -> HidFactory {
+    let transport = Win32HidTransport::default();
+    Box::new(move || Box::new(transport.clone()))
+}
+
 /// Everything that belongs to the signed-in user. Tests bring their own.
 pub struct UserServices {
     pub secrets: Box<dyn SecretStore>,
     pub autostart: AutostartFactory,
     pub pipes: PipeFactory,
     pub audio: AudioLister,
+    /// Used in native mode only.
+    pub hid: HidFactory,
 }
 
 impl UserServices {
@@ -127,17 +139,19 @@ impl UserServices {
             autostart: Box::new(autostart::of_this_user),
             pipes: pipe_connection::local_pipes(),
             audio: audio_devices::of_this_computer(),
+            hid: hid_of_this_computer(),
         }
     }
 
     /// Autostart reports "unsupported", no desktop app is ever running and no sound device can
-    /// be listed, so nothing of the user is in reach.
+    /// be listed. Native mode still looks for the devices of this computer.
     pub fn detached(secrets: Box<dyn SecretStore>) -> Self {
         Self {
             secrets,
             autostart: Box::new(autostart::unsupported),
             pipes: pipe_connection::no_pipes(),
             audio: audio_devices::none(),
+            hid: hid_of_this_computer(),
         }
     }
 }
@@ -154,7 +168,8 @@ pub struct Server {
     playback_control: hub_flow::PlaybackControl,
     native_tray: Option<hub_win32::tray_win32::NativeTray>,
     preview: bool,
-    native_transport: Win32HidTransport,
+    native_transport: Box<dyn HidTransport>,
+    display: SharedDisplay,
     tray: TrayController,
     paused: bool,
     exit_requested: bool,
@@ -235,11 +250,13 @@ impl Server {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .playback_control();
+        let display = SharedDisplay::default();
         let native_hid_loop = if native {
             Some(NativeHidLoop::start(
-                Win32HidTransport::default(),
+                (services.hid)(),
                 Arc::clone(&dispatcher),
                 Arc::clone(&input_enabled),
+                Arc::clone(&display),
             )?)
         } else {
             None
@@ -256,7 +273,8 @@ impl Server {
             native_tray: None,
             config,
             preview: false,
-            native_transport: Win32HidTransport::default(),
+            native_transport: (services.hid)(),
+            display,
             tray: TrayController::new(TrayState::default()),
             paused: false,
             exit_requested: false,
@@ -451,6 +469,8 @@ impl Server {
             }
             ("GET", "/api/diagnostics/bundle") => return self.diagnostics(),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
+            ("POST", "/api/display/apply") => return self.apply_display(&req.body),
+            ("POST", "/api/plugins/inspect") => return crate::plugin_inspect::inspect(&req.body),
             ("GET", "/api/tray/state") => return self.tray_state(),
             ("POST", "/api/tray/command") => return self.tray_command(&req.body),
             _ => (),
@@ -587,6 +607,17 @@ impl Server {
             }
             _ => Err((404, "route not found")),
         }
+    }
+
+    fn apply_display(&mut self, body: &[u8]) -> ApiResult {
+        // The pipeline remembers what is on the virtual screens; the reports are not kept.
+        let mut simulated = VirtualHubTransport::full_six_module_kit();
+        let transport: &mut dyn HidTransport = if self.native {
+            &mut *self.native_transport
+        } else {
+            &mut simulated
+        };
+        display::apply(body, &self.display, transport)
     }
 
     /// Works without the devices too: that they cannot be listed is worth reporting.
@@ -1141,9 +1172,12 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
             _ => (),
         }
     }
-    if length > MAX_BODY
-        || (request.path == "/api/display/preview" && length > crate::preview::MAX_PREVIEW_BODY)
-    {
+    let limit = match request.path.as_str() {
+        "/api/display/preview" | "/api/display/apply" => crate::preview::MAX_PREVIEW_BODY,
+        "/api/plugins/inspect" => hub_plugins::MAX_MANIFEST_BYTES,
+        _ => MAX_BODY,
+    };
+    if length > limit {
         return Err((413, "body too large"));
     }
     request
