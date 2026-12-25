@@ -5,6 +5,9 @@
 //! project needs it for hotkeys. Such a program gets `WM_ENDSESSION`, whether it has a console
 //! or not, but only in a top-level window. So the guard has a hidden one on its own thread.
 //!
+//! `taskkill` without `/F` and other programs that ask politely send `WM_CLOSE` to the windows of
+//! the program. That ends it too, and nobody waits for the answer.
+//!
 //! Windows ends the program as soon as either is answered, so the answer waits, for a few
 //! seconds at most, until [`ConsoleGuard`] is dropped.
 
@@ -33,7 +36,7 @@ fn end_and_wait() {
 }
 
 #[cfg(windows)]
-fn ask_to_end() {
+pub(crate) fn ask_to_end() {
     STOP.store(true, Ordering::Release);
     // An open menu would keep its thread from noticing.
     crate::tray_win32::close_menu();
@@ -95,6 +98,8 @@ mod session {
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const CLASS: PCWSTR = w!("MasterhubSessionEnd");
+    /// From the guard itself, when it is dropped.
+    const GUARD_GONE: u32 = WM_APP + 1;
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
@@ -103,6 +108,18 @@ mod session {
             WM_ENDSESSION => {
                 if wp.0 != 0 {
                     super::end_and_wait();
+                }
+                LRESULT(0)
+            }
+            // The window stays, to hear of the end of the session until everything is cleaned up.
+            WM_CLOSE => {
+                super::ask_to_end();
+                LRESULT(0)
+            }
+            GUARD_GONE => {
+                // SAFETY: Runs on the thread that owns the window.
+                unsafe {
+                    let _ = DestroyWindow(hwnd);
                 }
                 LRESULT(0)
             }
@@ -181,11 +198,11 @@ mod session {
 
     impl Drop for Window {
         fn drop(&mut self) {
-            // SAFETY: Asks the owning thread to destroy the window; the default for WM_CLOSE.
+            // SAFETY: Asks the owning thread to destroy the window.
             let asked = unsafe {
                 PostMessageW(
                     Some(HWND(self.hwnd as *mut _)),
-                    WM_CLOSE,
+                    GUARD_GONE,
                     WPARAM(0),
                     LPARAM(0),
                 )

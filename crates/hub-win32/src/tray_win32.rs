@@ -117,6 +117,11 @@ mod native {
             }
             return LRESULT(0);
         }
+        if msg == WM_CLOSE {
+            // Another program asks this one to end. The icon goes when the tray is dropped.
+            crate::console::ask_to_end();
+            return LRESULT(0);
+        }
         // SAFETY: All other messages use the standard window procedure.
         unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
     }

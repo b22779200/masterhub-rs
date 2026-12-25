@@ -62,6 +62,9 @@ the held keys released first and on another thread, so neither a slow HTTP
 request nor an open tray menu delays that. Nothing happens when another program
 cancels the sign-out.
 
+`taskkill /PID <id>` without `/F`, like any program that sends `WM_CLOSE`, ends
+the engine in the same orderly way, also through the window of the tray icon.
+
 Known limits: nothing is given back when Windows is forced to shut down without
 asking programs, on a power loss, when the process is killed, or when a module
 does not take the command in that time. If Windows refuses the hidden window,
