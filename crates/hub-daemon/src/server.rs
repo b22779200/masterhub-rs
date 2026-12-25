@@ -169,9 +169,17 @@ impl Server {
             }
             ("GET", "/api/config") => Ok(json!(self.config)),
             ("GET", "/api/config/export") => Ok(json!(self.config.export_sanitized())),
-            ("PUT", "/api/config") => {
-                let mut config: AppConfig = serde_json::from_slice(&req.body)
-                    .map_err(|_| (400, "invalid configuration JSON"))?;
+            ("PUT", "/api/config") | ("POST", "/api/config/import") => {
+                let mut config: AppConfig = if req.path.ends_with("/import") {
+                    let raw = std::str::from_utf8(&req.body).map_err(|_| (400, "invalid JSON"))?;
+                    let mut imported = AppConfig::import_json(raw)
+                        .map_err(|_| (400, "invalid configuration JSON"))?;
+                    imported.revision = self.config.revision;
+                    imported
+                } else {
+                    serde_json::from_slice(&req.body)
+                        .map_err(|_| (400, "invalid configuration JSON"))?
+                };
                 validate_config(&config)?;
                 if config.revision != self.config.revision {
                     return Err((409, "configuration changed; reload before saving"));
@@ -183,8 +191,12 @@ impl Server {
                 self.store
                     .save(&config)
                     .map_err(|_| (500, "configuration could not be saved"))?;
-                self.dispatcher.release_all_held();
-                self.dispatcher = FlowDispatcher::new(config.clone(), SimulationBackend::default());
+                let manual_selection = req.path.ends_with("/import")
+                    || serde_json::from_slice::<Value>(&req.body)
+                        .ok()
+                        .is_some_and(|body| body["manual_profile_selection"] == true);
+                self.dispatcher
+                    .replace_config(config.clone(), manual_selection);
                 self.dispatcher.set_mode(if self.preview {
                     DispatchMode::EditingPreview
                 } else {
@@ -211,6 +223,29 @@ impl Server {
                 )
             }
             ("POST", "/api/simulate/event") => self.simulate(&req.body),
+            ("POST", "/api/simulate/foreground") => {
+                if self.native {
+                    return Err((409, "simulation is available only in virtual mode"));
+                }
+                let body: Value =
+                    serde_json::from_slice(&req.body).map_err(|_| (400, "invalid JSON"))?;
+                let process = if body.is_null() {
+                    None
+                } else if body.is_object() {
+                    match body.get("process_name") {
+                        Some(Value::String(name)) => Some(name.as_str()),
+                        Some(Value::Null) => None,
+                        _ => return Err((400, "process_name must be a string or null")),
+                    }
+                } else {
+                    return Err((400, "expected object or null"));
+                };
+                let switched = self.dispatcher.on_foreground_process_changed(process);
+                self.config.active_profile_id = self.dispatcher.active_profile_id().into();
+                Ok(
+                    json!({"active_profile_id":self.dispatcher.active_profile_id(), "switched":switched.is_some()}),
+                )
+            }
             _ => Err((404, "route not found")),
         }
     }
@@ -264,6 +299,7 @@ impl Server {
             .decode_input(&device, &report)
             .map_err(|_| (400, "invalid control"))?;
         let mut outcomes = Vec::new();
+        let mut steps = Vec::new();
         let mut failure = false;
         for event in events {
             match self.dispatcher.handle_event(&event) {
@@ -271,6 +307,7 @@ impl Server {
                 Ok(None) => (),
                 Err(_) => failure = true,
             }
+            steps.extend_from_slice(self.dispatcher.last_steps());
         }
         // Every test is a complete gesture, including release on failed actions.
         self.dispatcher.release_all_held();
@@ -279,7 +316,7 @@ impl Server {
         }
         self.config.active_profile_id = self.dispatcher.active_profile_id().into();
         Ok(
-            json!({"outcomes":outcomes,"preview":self.preview,"held_keys_released":true,"released_key_count":self.dispatcher.backend().released_key_count,"active_profile_id":self.dispatcher.active_profile_id()}),
+            json!({"outcomes":outcomes,"steps":steps,"preview":self.preview,"held_keys_released":true,"released_key_count":self.dispatcher.backend().released_key_count,"active_profile_id":self.dispatcher.active_profile_id()}),
         )
     }
 }

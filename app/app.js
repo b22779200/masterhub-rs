@@ -29,7 +29,7 @@ let config, selected = { model: 'M4315', index: 0 }, connected = false, busy = f
 const profile = () => config.profiles.find(p => p.id === config.active_profile_id);
 const binding = () => profile()?.bindings.find(b => b.model === selected.model && b.control_index === selected.index);
 function actionId(b) {
-  if (!b) return '';
+  if (!b || !b.action.type) return '';
   if (b.action.type === 'media') return ({ PlayPause: 'play', NextTrack: 'next', VolumeMute: 'mute' })[b.action.command] || '';
   return ({ audio: 'volume', hotkey: 'keyboard', open_url: 'web', switch_profile: 'page' })[b.action.type] || '';
 }
@@ -39,12 +39,14 @@ function renderProfiles() {
   for (const p of config.profiles) { const option = document.createElement('option'); option.value = p.id; option.textContent = p.name === 'Default' ? '我的日常' : p.name; $('profiles').append(option); }
   const add = document.createElement('option'); add.value = ''; add.textContent = '＋ 新增設定頁'; $('profiles').append(add);
   $('profiles').value = config.active_profile_id;
+  $('match-process').value = profile().match_process || '';
 }
 function lock(value) {
   busy = value;
-  document.querySelectorAll('aside button, aside input, aside select, #profiles').forEach(el => { el.disabled = value || !connected; });
+  document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
   $('test').disabled = value || !connected || native;
   $('preview').disabled = value || !connected;
+  $('test-foreground').disabled = $('leave-foreground').disabled = value || !connected || native;
 }
 function draw() {
   const canvas = $('modules'); canvas.replaceChildren();
@@ -81,37 +83,81 @@ function draw() {
 function renderActions() {
   $('actions').replaceChildren(); $('details').replaceChildren();
   const current = config && binding(), id = actionId(current);
+  const mode = document.createElement('label'); mode.textContent = '按一下要做幾件事？';
+  const select = document.createElement('select');
+  for (const [value, text] of [['single', '單一動作'], ['sequence', '多動作（一鍵連發）']]) {
+    const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option);
+  }
+  const sequence = current && Array.isArray(current.action.steps);
+  select.value = sequence ? 'sequence' : 'single'; select.disabled = !connected || busy;
+  select.onchange = () => saveBinding(current?.label || '一鍵連發', select.value === 'sequence'
+    ? { name: '一鍵連發', steps: current ? [{ action: current.action }] : [], awaiting_import_consent: false }
+    : current.action.steps.find(s => s.action)?.action || actions[0].action());
+  mode.append(select); $('details').append(mode);
+  if (current?.awaiting_import_consent || current?.action.awaiting_import_consent) {
+    const consent = document.createElement('button'); consent.textContent = '我已檢查內容，允許執行';
+    consent.onclick = () => { const next = structuredClone(current.action); if (next.steps) next.awaiting_import_consent = false; saveBinding(current.label, next); };
+    $('details').append(consent);
+  }
   for (const item of actions) {
     const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(item.id);
     const label = document.createElement('span'); label.textContent = item.label; button.append(label);
     button.classList.toggle('chosen', id === item.id); button.setAttribute('aria-pressed', String(id === item.id));
-    button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (action.type === 'audio' && selected.model === 'M005S') action.op = { SetPercent: 50 }; saveBinding(item.label, action); }; $('actions').append(button);
+    button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (action.type === 'audio' && selected.model === 'M005S') action.op = { SetPercent: 50 }; if (sequence) { const next = structuredClone(current.action); next.steps.push({ action }); saveBinding(current.label, next); } else saveBinding(item.label, action); }; $('actions').append(button);
   }
-  if (current && ['keyboard', 'web', 'page', 'volume'].includes(id)) {
-    const label = document.createElement('label'); let input;
-    label.textContent = ({ keyboard: '組合鍵（以 + 分隔）', web: '網頁網址', page: '要切換到哪一頁？', volume: selected.model === 'M005S' ? '音量百分比（0–100）' : '每次增加音量（-100–100）' })[id];
-    if (id === 'page') {
-      input = document.createElement('select');
-      for (const p of config.profiles) { const option = document.createElement('option'); option.value = p.id; option.textContent = p.name; input.append(option); }
-      input.value = current.action.profile_id;
-    } else {
-      input = document.createElement('input');
-      input.type = id === 'volume' ? 'number' : id === 'web' ? 'url' : 'text';
-      input.value = id === 'keyboard' ? current.action.keys.join(' + ') : id === 'web' ? current.action.url : current.action.op.SetPercent ?? current.action.op.StepPercent;
-    }
-    input.onchange = () => {
-      const next = structuredClone(current.action);
-      if (id === 'keyboard') { next.keys = input.value.split('+').map(k => k.trim()).filter(Boolean); if (!next.keys.length) return status('請輸入至少一個按鍵。', true); }
-      if (id === 'web') { try { if (!['http:', 'https:'].includes(new URL(input.value).protocol)) throw new Error(); } catch { return status('請輸入以 https:// 或 http:// 開頭的網址。', true); } next.url = input.value; }
-      if (id === 'page') next.profile_id = input.value;
-      if (id === 'volume') { const n = Number(input.value), fader = selected.model === 'M005S'; if (!Number.isInteger(n) || n < (fader ? 0 : -100) || n > 100) return status('請輸入有效的音量數值。', true); next.op = fader ? { SetPercent: n } : { StepPercent: n }; }
-      saveBinding(current.label, next);
-    };
-    label.append(input); $('details').append(label);
+  if (sequence) {
+    const hint = document.createElement('p'); hint.textContent = '點上方按鈕加入動作，再加入等待。由上往下執行，每次修改都會儲存。'; $('details').append(hint);
+    current.action.steps.forEach((step, index) => {
+      const row = document.createElement('fieldset'), legend = document.createElement('legend'); legend.textContent = `第 ${index + 1} 步`; row.append(legend);
+      const update = replacement => { const next = structuredClone(current.action); next.steps[index] = replacement; saveBinding(current.label, next); };
+      if ('delay_ms' in step) {
+        const label = document.createElement('label'); label.textContent = '等待多久（毫秒）';
+        const input = document.createElement('input'); input.type = 'number'; input.min = 0; input.max = 60000; input.value = step.delay_ms;
+        input.onchange = () => { const ms = Number(input.value); if (!Number.isInteger(ms) || ms < 0 || ms > 60000) return status('等待時間請填 0 到 60000 毫秒。', true); update({ delay_ms: ms }); }; label.append(input); row.append(label);
+      } else {
+        const label = document.createElement('label'); label.textContent = '要做的事'; const choice = document.createElement('select');
+        const existing = actionId({ action: step.action });
+        if (!existing) { const option = document.createElement('option'); option.value = ''; option.textContent = '保留目前動作'; choice.append(option); }
+        for (const item of actions) { const option = document.createElement('option'); option.value = item.id; option.textContent = item.label; choice.append(option); }
+        choice.value = existing; choice.onchange = () => update({ action: actions.find(a => a.id === choice.value).action() }); label.append(choice); row.append(label);
+        actionFields(step.action, action => update({ action }), row);
+      }
+      for (const [text, offset] of [['上移', -1], ['下移', 1], ['移除', 0]]) {
+        const button = document.createElement('button'); button.textContent = text; button.disabled = offset !== 0 && (index + offset < 0 || index + offset >= current.action.steps.length);
+        button.dataset.boundary = String(button.disabled);
+        button.onclick = () => { const next = structuredClone(current.action); if (!offset) next.steps.splice(index, 1); else [next.steps[index], next.steps[index + offset]] = [next.steps[index + offset], next.steps[index]]; saveBinding(current.label, next); }; row.append(button);
+      }
+      $('details').append(row);
+    });
+    const delay = document.createElement('button'); delay.textContent = '＋ 加入等待'; delay.onclick = () => { const next = structuredClone(current.action); next.steps.push({ delay_ms: 500 }); saveBinding(current.label, next); }; $('details').append(delay);
+  } else if (current) actionFields(current.action, next => saveBinding(current.label, next), $('details'));
+}
+function actionFields(action, save, container) {
+  const id = actionId({ action });
+  if (!['keyboard', 'web', 'page', 'volume'].includes(id)) return;
+  const label = document.createElement('label'); let input;
+  label.textContent = ({ keyboard: '組合鍵（以 + 分隔）', web: '網頁網址', page: '要切換到哪一頁？', volume: '音量數值（-100–100）' })[id];
+  if (id === 'page') {
+    input = document.createElement('select');
+    for (const p of config.profiles) { const option = document.createElement('option'); option.value = p.id; option.textContent = p.name; input.append(option); }
+    input.value = action.profile_id;
+  } else {
+    input = document.createElement('input'); input.type = id === 'volume' ? 'number' : id === 'web' ? 'url' : 'text';
+    input.value = id === 'keyboard' ? action.keys.join(' + ') : id === 'web' ? action.url : action.op.SetPercent ?? action.op.StepPercent;
   }
+  input.onchange = () => {
+    const next = structuredClone(action);
+    if (id === 'keyboard') { next.keys = input.value.split('+').map(k => k.trim()).filter(Boolean); if (!next.keys.length) return status('請輸入至少一個按鍵。', true); }
+    if (id === 'web') { try { if (!['http:', 'https:'].includes(new URL(input.value).protocol)) throw new Error(); } catch { return status('請輸入以 https:// 或 http:// 開頭的網址。', true); } next.url = input.value; }
+    if (id === 'page') next.profile_id = input.value;
+    if (id === 'volume') { const n = Number(input.value), absolute = 'SetPercent' in action.op; if (!Number.isInteger(n) || n < (absolute ? 0 : -100) || n > 100) return status('請輸入有效的音量數值。', true); next.op = absolute ? { SetPercent: n } : { StepPercent: n }; }
+    save(next);
+  };
+  label.append(input); container.append(label);
 }
 async function saveBinding(label, action) {
   if (busy || !connected) return;
+  if (action.steps && (action.steps.length > 512 || action.steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0) > 300000)) return status('步驟太多或等待超過五分鐘，請減少後再試。', true);
   lock(true); status('正在儲存…');
   const next = structuredClone(config), p = next.profiles.find(p => p.id === next.active_profile_id);
   p.bindings = p.bindings.filter(b => b.model !== selected.model || b.control_index !== selected.index);
@@ -137,7 +183,7 @@ async function connect() {
 }
 $('reload').onclick = connect;
 $('profiles').onchange = async () => {
-  lock(true); const next = structuredClone(config); next.active_profile_id = $('profiles').value;
+  lock(true); const next = structuredClone(config); next.active_profile_id = $('profiles').value; next.manual_profile_selection = true;
   if (!next.active_profile_id) {
     let number = next.profiles.length + 1;
     while (next.profiles.some(p => p.id === `page-${number}`)) number++;
@@ -158,10 +204,28 @@ $('test').onclick = async () => {
   const kind = selected.model === 'M005S' ? 'move' : selected.model === 'M032LE' ? 'rotate' : 'press';
   try {
     const result = await api('simulate/event', 'POST', { model: selected.model, control_index: selected.index, kind, value: kind === 'move' ? 50 : 1 });
-    if (result.active_profile_id !== config.active_profile_id) { config = await api('config'); $('profiles').value = config.active_profile_id; draw(); renderActions(); }
+    if (result.active_profile_id !== config.active_profile_id) { config = await api('config'); renderProfiles(); draw(); renderActions(); }
     const control = document.querySelector(`.control[data-model="${selected.model}"][data-index="${selected.index}"]`);
     control?.classList.add('lit'); setTimeout(() => control?.classList.remove('lit'), 900);
-    $('result').textContent = result.preview ? '已收到！編輯保護中，僅亮燈預覽。按鍵已安全釋放。' : `${result.outcomes.map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${profile().name}」` : o.summary).join('、') || '此控制鈕尚未設定動作'}。按鍵已安全釋放。`;
+    $('result').textContent = result.preview ? '已收到！編輯保護中，僅亮燈預覽。按鍵已安全釋放。' : `${[...result.outcomes, ...(result.steps || []).map(s => ({ summary: `第 ${s.index + 1} 步：${s.summary}` }))].map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${profile().name}」` : o.summary).join('\n') || '此控制鈕尚未設定動作'}。按鍵已安全釋放。`;
   } catch (error) { $('result').textContent = error.message; } finally { lock(false); }
 };
+async function saveRule(value) {
+  if (busy || !connected) return;
+  const name = value.trim();
+  if (name && !/^[^\\/:*?"<>|]+\.exe$/i.test(name)) return status('請輸入應用程式檔名，例如 obs64.exe。', true);
+  lock(true); const next = structuredClone(config); next.profiles.find(p => p.id === next.active_profile_id).match_process = name || null;
+  try { config = await api('config', 'PUT', next); renderProfiles(); status('應用程式綁定已儲存 ✓'); } catch (error) { status(error.message, true); } finally { lock(false); }
+}
+$('match-process').onchange = () => saveRule($('match-process').value);
+$('use-obs').onclick = () => saveRule('obs64.exe');
+$('use-chrome').onclick = () => saveRule('chrome.exe');
+$('clear-rule').onclick = () => saveRule('');
+async function foreground(process_name) {
+  lock(true);
+  try { await api('simulate/foreground', 'POST', { process_name }); config = await api('config'); renderProfiles(); draw(); renderActions(); $('foreground-result').textContent = `目前使用「${profile().name === 'Default' ? '我的日常' : profile().name}」`; }
+  catch (error) { $('foreground-result').textContent = error.message; } finally { lock(false); }
+}
+$('test-foreground').onclick = () => foreground($('foreground-process').value || $('match-process').value);
+$('leave-foreground').onclick = () => foreground(null);
 draw(); renderActions(); connect();

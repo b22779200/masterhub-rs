@@ -34,10 +34,12 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/health` | `version`、`mode`、`dispatch_mode`、`active_profile_id`、`native_input_available` 與 `official_software`（呼叫官方軟體唯讀探測器） |
 | `GET /api/devices` | `{"devices":[...]}`；模擬器或 Win32 原生探索結果 |
 | `GET /api/config` | 完整 `AppConfig` |
-| `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並重建 dispatcher，保留編輯保護模式；回傳含新 revision 的設定 |
+| `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |
 | `GET /api/config/export` | 呼叫既有 `export_sanitized()`，不改動正在使用的設定 |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
-| `POST /api/simulate/event` | 虛擬事件；原生模式回傳 `409` |
+| `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
+| `POST /api/simulate/foreground` | `{ "process_name": "obs64.exe" }`、`{ "process_name": null }` 或 JSON `null`；回傳 `active_profile_id` 與 `switched`；原生模式回傳 `409` |
+| `POST /api/config/import` | 載入分享的完整設定，重新計算所有匯入同意旗標，使用目前 revision 原子存檔 |
 | `OPTIONS /api/*` | localhost / 127.0.0.1 的 CORS 預檢 |
 
 `PUT` 需送回最近讀取的 `revision`；伺服器成功存檔後遞增，舊 revision 回傳 `409`，避免多視窗互相覆寫。無效 schema、重複設定頁、重複控制鈕或超出模組範圍的索引回傳 `400`。存檔失敗時回傳 `500` 並保留原本執行中的設定。原子替換與上一版備份沿用 `AtomicProfileStore`。
@@ -58,7 +60,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 `control_index` 從 0 起算。`press` 支援 M4315、M003K、M131E；`rotate` 支援 M003K、M032LE、M131E，轉動量為 -127 到 127 且不可為 0；`move` 支援 M005S，數值為 0 到 100。M0064 為底座，不接受控制事件。
 
-成功事件回應包含 `outcomes`（動作執行狀態與摘要）、`preview`、`held_keys_released`、`released_key_count`（自載入設定以來的快捷鍵釋放計數）與最新的 `active_profile_id`。每次測試結束都釋放快捷鍵，包含被匯入同意機制阻擋的失敗情況。模擬後切換的設定頁反映於執行中設定，重新啟動前如需保留請再儲存設定。
+成功事件回應包含 `outcomes`（動作執行狀態與摘要）、`preview`、`held_keys_released`、`released_key_count`（此服務實例的累計快捷鍵釋放計數）與最新的 `active_profile_id`。每次測試結束都釋放快捷鍵，包含被匯入同意機制阻擋的失敗情況。模擬後切換的設定頁反映於執行中設定，重新啟動前如需保留請再儲存設定。
 
 ## 獨立前端與輕量設計
 
@@ -70,7 +72,7 @@ HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不�
 
 只接受實際 loopback Host，CORS 只回覆明確的 `http(s)://localhost[:port]` 或 `http(s)://127.0.0.1[:port]` 來源；拒絕 `null`、任意網域及 localhost 偽裝後綴。寫入需要 `application/json`。不帶 Origin 的本機 CLI 可呼叫，沒有遠端驗證或權限管理；本機可信程式可管理設定。頁面附 CSP，禁止外部腳本及被第三方頁面嵌入。
 
-匯出沿用既有去敏器：處理執行檔與參數中的受支援使用者路徑，並重設高風險動作的匯入同意狀態；不保證清除自由文字、網址或所有作業系統路徑。分享前仍需檢視內容。
+匯出現在會巡覽全部字串與物件鍵，包含設定頁名稱、控制鈕標籤、序列名稱、每個動作的字串與巢狀擴充資料，沿用 `hub_macros::scrub_user_paths` 去除 Windows、macOS、Linux 使用者家目錄中的名稱。一般 http(s) 網址保留原樣；自由文字若含非路徑的個資仍需分享前檢視。高風險動作會重設匯入同意狀態，匯出不修改執行中的設定。
 
 ## 驗證
 
@@ -85,3 +87,43 @@ cargo test --workspace
 ```
 
 不將記憶體目標當成跨平台保證；請以 release 版並分別量測 daemon 與瀏覽器程序。
+
+## 多動作與自動切換設定頁
+
+右側選擇「多動作（一鍵連發）」，點動作按鈕新增步驟，再點「加入等待」設定毫秒。每一步均可修改、上移、下移或移除，並自動儲存。「立即測試」顯示動作、等待與未執行步驟的結果；虛擬模式仍不會影響桌面。單一等待最多 60,000 毫秒、總等待最多 300,000 毫秒、最多 512 個步驟，沿用 `hub-macros` 的驗證限制。
+
+原本的單動作 `action` JSON 不需遷移。多動作使用同一欄位，內容如下：
+
+```json
+{
+  "model": "M4315",
+  "control_index": 0,
+  "label": "直播準備",
+  "action": {
+    "name": "直播準備",
+    "steps": [
+      { "action": { "type": "hotkey", "keys": ["Ctrl", "M"] } },
+      { "delay_ms": 250 },
+      { "action": { "type": "switch_profile", "profile_id": "stream" } }
+    ],
+    "awaiting_import_consent": false
+  },
+  "awaiting_import_consent": false
+}
+```
+
+Rust 呼叫端使用 `BindingAction::Single(ActionKind)` 或 `BindingAction::Sequence(ActionSequence)`，也可透過 `.into()` 建立。序列內切換設定頁會立即生效，後續步驟繼續執行原本的序列；找不到目標頁時停止後續步驟。每個快捷鍵步驟執行完或失敗時都立即釋放，不會跨等待持續按住。單動作的按住／放開行為維持相容。
+
+`steps` 回應是按原始順序排列的 `{index, executed, summary}`，索引從 0 開始；成功等待也有一筆結果，取消或失敗後尚未執行的步驟標記 `executed: false`。`outcomes` 保留原本介面，一次序列有一筆整體完成摘要。序列動作失敗會回傳 `200` 與 `outcomes[].executed: false`，匯入同意阻擋仍回傳 `422`，保護模式則回傳空 `outcomes` 和 `steps`。
+
+分享設定需透過 `AppConfig::import_json` 或 `/api/config/import` 載入；不可信檔案無法自行清除高風險動作的旗標。`PUT /api/config` 用於使用者已信任的本機編輯。序列內任一步含啟動程式或外部擴充動作，整個綁定與序列都需同意；介面允許使用者檢查後一次允許，之後儲存為自己的設定。原子儲存的本機設定載入不會重新要求已給予的同意。
+
+展開「設定頁管理」，輸入 `obs64.exe` 等檔名或點範本，將目前設定頁綁定程式。測試時先手動選擇日常頁，再輸入想體驗的程式並點「模擬切換前景程式」；點「模擬離開程式」退回最後手動選擇的頁面。比對不分大小寫，接受事件來源傳入完整路徑但只比對檔名；多頁綁同一程式時採設定順序的第一頁。沒有相符頁面或前景為 `None` 時，只會從自動切換狀態退回；手動選擇的頁面會保留。設定中的 `match_process` 是跨平台資料，目前本機 HTTP 服務提供模擬入口，尚未新增作業系統前景程式監看器。
+
+使用者手動選頁時，`PUT /api/config` 可附加請求專用的 `manual_profile_selection: true`（不存入設定檔）；選到同一頁也會將該頁明確設為手動目標。一般編輯不改變手動退回頁，刪除退回頁則改以目前有效頁作為退回目標。執行期自動切換不寫磁碟；重新啟動以已儲存的目前頁為手動目標。
+
+### 取消與執行緒邊界
+
+`SequenceRunner` 在呼叫執行緒等待，請將 `handle_event` 放在播放執行緒，事先複製 `FlowDispatcher::playback_control()` 給輸入／介面監看器。斷線監看器立即呼叫 `PlaybackControl::on_device_disconnected(device_id)`；保護模式監看器呼叫 `PlaybackControl::set_mode(EditingPreview)`。兩者透過 `CancelToken` 喚醒等待，不必先取得 dispatcher 的鎖，尚未執行的步驟不會執行。其他裝置斷線不影響目前序列；保護模式也會阻擋之後的新事件。既有 `FlowDispatcher::set_mode` 與斷線事件同樣會送出取消訊號並釋放其追蹤按鍵。
+
+取消可打斷等待並阻止下一步，無法搶占正在執行的同步 `ActionBackend::execute`；backend 必須及時返回。HTTP 體驗服務維持單執行緒、循序處理請求，因此長等待會延後其他 HTTP 請求；它不是原生輸入或介面取消監看器。跨執行緒斷線／保護模式取消由流程層測試驗證，未將尚未接入的原生監看器當作已交付功能。

@@ -49,6 +49,7 @@ version = "0.1.0"
 dependencies = [
  "hub-actions",
  "hub-hal",
+ "hub-macros",
  "hub-modules",
  "serde",
  "serde_json",
