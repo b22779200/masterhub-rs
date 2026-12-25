@@ -11,6 +11,7 @@ pub mod foreground;
 pub mod hid;
 pub mod keys;
 pub mod privacy;
+pub mod tray_win32;
 
 pub use coexistence::{CoexistenceMode, CoexistenceStatus, OfficialSoftwareProbe};
 pub use hid::{Win32HidTransport, COOLER_MASTER_VID};

@@ -1,4 +1,5 @@
 use crate::foreground_watcher::ForegroundWatcher;
+use crate::native_hid_loop::NativeHidLoop;
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
@@ -19,13 +20,17 @@ use std::time::{Duration, Instant};
 const MAX_BODY: usize = 262_144;
 type ApiResult = Result<Value, (u16, &'static str)>;
 
-/// Constant-space virtual action sink: simulation never affects the desktop.
+/// Native action backend with a constant-space virtual sink for simulation.
 #[derive(Default)]
-struct SimulationBackend {
+struct DaemonBackend {
     released_key_count: u64,
+    native: bool,
 }
-impl ActionBackend for SimulationBackend {
+impl ActionBackend for DaemonBackend {
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
+        if self.native {
+            return hub_win32::Win32ActionBackend.execute(action);
+        }
         Ok(ActionOutcome {
             executed: true,
             summary: match action {
@@ -45,6 +50,9 @@ impl ActionBackend for SimulationBackend {
         })
     }
     fn release_held_keys(&mut self, keys: &[String]) {
+        if self.native {
+            hub_win32::Win32ActionBackend.release_held_keys(keys);
+        }
         self.released_key_count = self.released_key_count.saturating_add(keys.len() as u64);
     }
 }
@@ -54,8 +62,12 @@ pub struct Server {
     native: bool,
     store: AtomicProfileStore,
     config: AppConfig,
-    dispatcher: Arc<Mutex<FlowDispatcher<SimulationBackend>>>,
+    dispatcher: Arc<Mutex<FlowDispatcher<DaemonBackend>>>,
     foreground_watcher: Option<ForegroundWatcher>,
+    native_hid_loop: Option<NativeHidLoop>,
+    input_enabled: Arc<AtomicBool>,
+    playback_control: hub_flow::PlaybackControl,
+    native_tray: Option<hub_win32::tray_win32::NativeTray>,
     preview: bool,
     native_transport: Win32HidTransport,
     tray: TrayController,
@@ -76,7 +88,10 @@ impl Server {
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
         let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
             config.clone(),
-            SimulationBackend::default(),
+            DaemonBackend {
+                native,
+                ..Default::default()
+            },
         )));
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
         let foreground_watcher = if native && cfg!(windows) {
@@ -87,12 +102,30 @@ impl Server {
         } else {
             None
         };
+        let input_enabled = Arc::new(AtomicBool::new(true));
+        let playback_control = dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .playback_control();
+        let native_hid_loop = if native {
+            Some(NativeHidLoop::start(
+                Win32HidTransport::default(),
+                Arc::clone(&dispatcher),
+                Arc::clone(&input_enabled),
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
             listener,
             native,
             store,
             dispatcher,
             foreground_watcher,
+            native_hid_loop,
+            input_enabled,
+            playback_control,
+            native_tray: None,
             config,
             preview: false,
             native_transport: Win32HidTransport::default(),
@@ -115,17 +148,53 @@ impl Server {
 
     /// Stop polling, join its thread, and release any keys retained by the dispatcher.
     pub fn shutdown(&mut self) {
+        self.paused = true;
+        self.suspend_input();
+        self.dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_mode(DispatchMode::EditingPreview);
+        self.native_hid_loop.take();
         self.foreground_watcher.take();
         self.dispatcher
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .release_all_held();
+        self.native_tray.take();
+    }
+
+    fn suspend_input(&self) {
+        self.input_enabled.store(false, Ordering::Release);
+        self.playback_control.set_mode(DispatchMode::EditingPreview);
+        if let Some(worker) = &self.native_hid_loop {
+            worker.invalidate_pending();
+        }
     }
 
     /// Serve until the caller requests shutdown; idle listeners are checked every 20ms.
     pub fn serve_until(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
+        let mut refresh = Instant::now();
         while !stop.load(Ordering::Acquire) && !self.exit_requested {
+            if self.native_tray.is_some() {
+                if Instant::now() >= refresh {
+                    let _ = self.tray_state();
+                    refresh = Instant::now() + Duration::from_secs(2);
+                }
+                let view = self.tray.view();
+                let command = self.native_tray.as_mut().unwrap().pump(&view)?;
+                if let Some(command) = command {
+                    if let TrayCommand::OpenConsole { .. } = command {
+                        if let Some(TrayCommand::OpenConsole { url }) = self.tray.activate(&command)
+                        {
+                            let _ =
+                                hub_win32::Win32ActionBackend.execute(&ActionKind::OpenUrl { url });
+                        }
+                    } else {
+                        let _ = self.tray_command(command_json(&command).to_string().as_bytes());
+                    }
+                }
+            }
             match self.serve_one() {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -233,24 +302,45 @@ impl Server {
         if req.method == "POST" && req.path == "/api/simulate/event" {
             return self.simulate(&req.body);
         }
+        if req.method == "GET" {
+            // A sleeping macro must not freeze health checks or the tray message pump.
+            if let Ok(dispatcher) = self.dispatcher.try_lock() {
+                self.config.active_profile_id = dispatcher.active_profile_id().into();
+            }
+            return match req.path.as_str() {
+                "/api/health" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),
+                    "mode":if self.native {"native"} else {"virtual"},
+                    "dispatch_mode":if self.preview || self.paused {"editing_preview"} else {"active"},
+                    "official_software":OfficialSoftwareProbe::scan(),
+                    "active_profile_id":self.config.active_profile_id,
+                    "native_input_available":self.native_hid_loop.as_ref().is_some_and(NativeHidLoop::is_active),
+                    "tray_active":self.native_tray.is_some(),
+                    "foreground_watcher_active":self.foreground_watcher_active()})),
+                "/api/devices" => {
+                    let devices = if self.native {
+                        self.native_transport.discover()
+                    } else {
+                        VirtualHubTransport::full_six_module_kit().discover()
+                    }
+                    .map_err(|_| (503, "device discovery unavailable"))?;
+                    Ok(json!({"devices":devices}))
+                }
+                "/api/config" => Ok(json!(self.config)),
+                "/api/config/export" => Ok(json!(self.config.export_sanitized())),
+                _ => Err((404, "route not found")),
+            };
+        }
+        if req.method == "POST"
+            && req.path == "/api/mode"
+            && serde_json::from_slice::<Value>(&req.body)
+                .is_ok_and(|body| body["mode"] == "editing_preview")
+        {
+            self.suspend_input();
+        }
         let shared = Arc::clone(&self.dispatcher);
         let mut dispatcher = shared.lock().unwrap_or_else(|e| e.into_inner());
         self.config.active_profile_id = dispatcher.active_profile_id().into();
         match (req.method.as_str(), req.path.as_str()) {
-            ("GET", "/api/health") => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"), "mode":if self.native {"native"} else {"virtual"}, "dispatch_mode":if self.preview {"editing_preview"} else {"active"}, "official_software":OfficialSoftwareProbe::scan(), "active_profile_id":dispatcher.active_profile_id(), "native_input_available":false, "foreground_watcher_active":self.foreground_watcher_active()}),
-            ),
-            ("GET", "/api/devices") => {
-                let devices = if self.native {
-                    self.native_transport.discover()
-                } else {
-                    VirtualHubTransport::full_six_module_kit().discover()
-                }
-                .map_err(|_| (503, "device discovery unavailable"))?;
-                Ok(json!({"devices":devices}))
-            }
-            ("GET", "/api/config") => Ok(json!(self.config)),
-            ("GET", "/api/config/export") => Ok(json!(self.config.export_sanitized())),
             ("PUT", "/api/config") | ("POST", "/api/config/import") => {
                 let mut config: AppConfig = if req.path.ends_with("/import") {
                     let raw = std::str::from_utf8(&req.body).map_err(|_| (400, "invalid JSON"))?;
@@ -278,6 +368,9 @@ impl Server {
                         .ok()
                         .is_some_and(|body| body["manual_profile_selection"] == true);
                 dispatcher.replace_config(config.clone(), manual_selection);
+                if let Some(worker) = &self.native_hid_loop {
+                    worker.invalidate_pending();
+                }
                 dispatcher.set_mode(if self.preview || self.paused {
                     DispatchMode::EditingPreview
                 } else {
@@ -294,6 +387,8 @@ impl Server {
                     Some("editing_preview") => true,
                     _ => return Err((400, "invalid mode")),
                 };
+                self.input_enabled
+                    .store(!self.preview && !self.paused, Ordering::Release);
                 dispatcher.set_mode(if self.preview || self.paused {
                     DispatchMode::EditingPreview
                 } else {
@@ -341,10 +436,9 @@ impl Server {
         let modules_detected = devices.map_or(0, |devices| devices.len());
         let active = self
             .dispatcher
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .active_profile_id()
-            .to_string();
+            .try_lock()
+            .map(|dispatcher| dispatcher.active_profile_id().to_string())
+            .unwrap_or_else(|_| self.config.active_profile_id.clone());
         self.tray.update(TrayState {
             console_port: Some(
                 self.local_addr()
@@ -377,6 +471,14 @@ impl Server {
         )
     }
 
+    /// Must be called on the thread that subsequently runs the message/HTTP loop.
+    pub fn enable_tray(&mut self) -> io::Result<()> {
+        self.tray_state()
+            .map_err(|_| io::Error::other("tray state unavailable"))?;
+        self.native_tray = Some(hub_win32::tray_win32::NativeTray::new(&self.tray.view())?);
+        Ok(())
+    }
+
     fn tray_command(&mut self, raw: &[u8]) -> ApiResult {
         let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "invalid JSON"))?;
         let command = match body["command"].as_str() {
@@ -391,6 +493,9 @@ impl Server {
             },
             _ => return Err((400, "unknown tray command")),
         };
+        if matches!(command, TrayCommand::Pause | TrayCommand::Shutdown) {
+            self.suspend_input();
+        }
         self.tray_state()?;
         // Validate before persisting, and persist before changing the engine. A failed
         // save must never make a profile look selected when its edit was lost.
@@ -426,12 +531,19 @@ impl Server {
         };
         {
             let mut dispatcher = self.dispatcher.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(command, TrayCommand::SelectProfile { .. }) {
+                if let Some(worker) = &self.native_hid_loop {
+                    worker.invalidate_pending();
+                }
+            }
             command.run(&mut DaemonTrayEngine {
                 dispatcher: &mut dispatcher,
                 paused: &mut self.paused,
                 preview: self.preview,
                 exit_requested: &mut self.exit_requested,
             });
+            self.input_enabled
+                .store(!self.paused && !self.preview, Ordering::Release);
         }
         let mut result = self.tray_state()?;
         result["held_keys_released"] = json!(matches!(
@@ -515,7 +627,7 @@ impl Server {
 }
 
 struct DaemonTrayEngine<'a> {
-    dispatcher: &'a mut FlowDispatcher<SimulationBackend>,
+    dispatcher: &'a mut FlowDispatcher<DaemonBackend>,
     paused: &'a mut bool,
     preview: bool,
     exit_requested: &'a mut bool,
@@ -762,7 +874,7 @@ impl Drop for Server {
 }
 
 fn start_foreground_watcher(
-    dispatcher: Arc<Mutex<FlowDispatcher<SimulationBackend>>>,
+    dispatcher: Arc<Mutex<FlowDispatcher<DaemonBackend>>>,
     probe: impl FnMut() -> Option<String> + Send + 'static,
 ) -> io::Result<ForegroundWatcher> {
     ForegroundWatcher::start(probe, move |process| {
@@ -778,6 +890,7 @@ fn start_foreground_watcher(
 pub struct ServeOptions {
     pub port: u16,
     pub native: bool,
+    pub tray: bool,
     pub path: PathBuf,
 }
 impl ServeOptions {
@@ -785,10 +898,15 @@ impl ServeOptions {
         let mut options = Self {
             port: 17890,
             native: false,
+            tray: false,
             path: PathBuf::from("profiles.json"),
         };
         let mut args = args.iter();
         while let Some(key) = args.next() {
+            if key == "--tray" {
+                options.tray = true;
+                continue;
+            }
             let value = args.next().ok_or("server option requires a value")?;
             match key.as_str() {
                 "--port" => options.port = value.parse()?,
@@ -811,6 +929,9 @@ pub fn serve_args(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = ServeOptions::parse(args)?;
     let mut server = Server::bind(options.port, options.native, options.path)?;
     let _shutdown = crate::shutdown::ConsoleShutdown::install()?;
+    if options.tray {
+        server.enable_tray()?;
+    }
     println!("Settings: http://{}", server.local_addr()?);
     server.serve_until(&crate::shutdown::STOP)?;
     Ok(())

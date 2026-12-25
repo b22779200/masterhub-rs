@@ -8,6 +8,7 @@ repository.workspace = true
 [dependencies]
 hub-actions = { path = "../hub-actions" }
 hub-hal = { path = "../hub-hal" }
+hub-tray = { path = "../hub-tray" }
 serde.workspace = true
 
 [target.'cfg(windows)'.dependencies]
@@ -28,4 +29,6 @@ windows = { version = "0.61", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
 ] }
