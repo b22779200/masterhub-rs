@@ -15,14 +15,19 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not resolve Cargo target directory.' }
-    $binary = Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release/hub-daemon.exe'
-    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Release binary missing.' }
+    $release = Join-Path $metadata.target_directory 'x86_64-pc-windows-msvc/release'
+    $binary = Join-Path $release 'hub-daemon.exe'
+    # Starts the engine without a console window at sign-in.
+    $background = Join-Path $release 'hub-daemon-background.exe'
+    foreach ($file in @($binary, $background)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw 'Release binary missing.' }
+    }
 
     $dist = [IO.Path]::GetFullPath((Join-Path $root 'dist'))
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
     $stage = Join-Path $dist ('package-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
-    Copy-Item -LiteralPath $binary -Destination (Join-Path $stage 'hub-daemon.exe')
+    Copy-Item -LiteralPath $binary, $background -Destination $stage
     # Use tracked UI files only; never include local profiles, credentials or build outputs.
     $appFiles = @(git ls-files -- app/)
     if ($LASTEXITCODE -ne 0 -or $appFiles.Count -eq 0) { throw 'Tracked app files unavailable.' }

@@ -40,10 +40,13 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/config/export` | 呼叫 `hub_profiles::export_verified_clean()`，回傳 `{config, cleaned_count}`，不改動正在使用的設定；下載時只取 `config` |
 | `POST /api/profiles/import/inspect` | 接受社群設定 JSON，回傳 `review_id`、`report` 與繁體中文 `summary`；不存檔、不執行 |
 | `POST /api/profiles/import/commit` | 確認已檢查的 `review_id`，只新增或自動更名，原子存檔並熱更新；詳見控制台整合文件 |
+| `GET /api/integrations/status` | `{obs, discord, streamlabs}`，各有 `state`、白話 `last_error` 與 `token_configured`，永不回傳密碼或權杖；保管庫讀不到時回傳 `503` |
+| `PUT /api/integrations/discord/config` | 選填 `application_id`（數字字串）、`token` 或 `clear_token`、`enabled`；權杖只寫憑證庫 |
+| `PUT /api/integrations/streamlabs/config` | 選填 `token` 或 `clear_token`、`enabled`；`{}` 就是連接這台電腦的 Streamlabs Desktop |
 | `GET /api/integrations/obs/status` | 本機 endpoint、port、password_configured、最後連線 state 與白話 last_error，永不回傳密碼 |
 | `PUT /api/integrations/obs/config` | 本機 port、選填 password 或 clear_password；密碼只寫憑證庫，不寫 profiles.json |
 | `GET /api/autostart/status` | `{"status":"disabled"}`、`enabled`、`outdated`（登錄的是另一個位置）或 `unsupported`（不是 Windows）；讀不到時回傳 `503` 或 `422` 與可直接顯示的白話原因 |
-| `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的指令固定是實機模式加系統匣，並帶入完整的 `--config` 路徑 |
+| `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的是同資料夾的 `hub-daemon-background.exe`（沒有它時才是 `hub-daemon.exe`），固定實機模式加系統匣，並帶入完整的 `--config` 路徑 |
 | `GET /api/diagnostics/bundle` | 去敏診斷報告，只有數字、是非與程式內建的字詞；列不出裝置時 `modules` 為 `null` |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |

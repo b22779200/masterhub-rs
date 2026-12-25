@@ -1,9 +1,9 @@
 //! The switch "start when I sign in", as the settings page sees it.
 use hub_autostart::{
-    AutostartError, AutostartManager, AutostartStatus, RegistryBackend, RegistryError,
+    AutostartError, AutostartManager, AutostartStatus, HkcuRunKey, RegistryBackend, RegistryError,
 };
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type ApiResult = Result<Value, (u16, &'static str)>;
 
@@ -33,7 +33,24 @@ pub type AutostartFactory =
 
 /// The startup list of the signed-in user.
 pub(crate) fn of_this_user(config: &Path) -> Result<Box<dyn AutostartSwitch>, AutostartError> {
-    Ok(Box::new(AutostartManager::for_this_program(Some(config))?))
+    if !cfg!(windows) {
+        return unsupported(config);
+    }
+    let program = std::env::current_exe().map_err(|_| AutostartError::ProgramNotFound)?;
+    let program = without_window(program);
+    let manager = AutostartManager::new(HkcuRunKey::new(), &program, Some(config))?;
+    Ok(Box::new(manager))
+}
+
+/// The program next to the daemon that starts it without a black window. A build from source
+/// can lack it, and then the daemon itself has to do.
+fn without_window(daemon: PathBuf) -> PathBuf {
+    let background = daemon.with_file_name("hub-daemon-background.exe");
+    if background.is_file() {
+        background
+    } else {
+        daemon
+    }
 }
 
 /// For callers that must not get near the real startup list.
@@ -110,6 +127,19 @@ mod tests {
         fn set(&mut self, _: bool) -> Result<(), AutostartError> {
             Err(self.0)
         }
+    }
+
+    #[test]
+    fn the_background_program_is_used_when_it_is_there() {
+        let folder =
+            std::env::temp_dir().join(format!("masterhub-autostart-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let daemon = folder.join("hub-daemon.exe");
+        assert_eq!(without_window(daemon.clone()), daemon);
+        let background = folder.join("hub-daemon-background.exe");
+        std::fs::write(&background, "").unwrap();
+        assert_eq!(without_window(daemon), background);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

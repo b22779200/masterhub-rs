@@ -25,7 +25,7 @@
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 ```
 
-已在執行時先停止舊實例再重開。無系統匣時，可使用啟動器顯示的 `Stop-Process -Id <PID>`，將 `<PID>` 換成該次數字；強制停止僅用於無法正常退出時。
+同一次登入只會執行一份 MasterHub。已在執行時再跑一次啟動指令，會直接打開原本的控制台，不會多開一份。想換成另一種模式，請先從系統匣選「結束」，再重新啟動。無系統匣時，可使用啟動器顯示的 `Stop-Process -Id <PID>`，將 `<PID>` 換成該次數字；強制停止僅用於無法正常退出時。
 
 ## 接上實體積木
 
@@ -37,13 +37,19 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 實體模式會真的執行動作，請先用無風險的按鍵測試；編輯時可勾選「編輯保護」。六種積木都有模擬測試，但不同韌體的顯示、燈光、旋轉方向與推桿校正仍需實機驗證，請勿視為原廠完整替代品。退出本引擎後才能切回原廠軟體。一般操作不要求系統管理員權限，也不會自動提權。
 
+## 開機自動啟動
+
+在控制台打開「登入電腦後自動準備好按鍵」。下次登入時，MasterHub 會以實機模式在背景啟動，不會留下黑色視窗；操作與結束都用右下角的系統匣圖示。這項設定預設關閉，不需要系統管理員權限。
+
+更新程式或搬移資料夾後，開關會提醒您重新打開一次。在工作管理員的「啟動應用程式」停用它時，Windows 不會通知 MasterHub，控制台仍會顯示已開啟。
+
 ## 安全使用社群設定檔
 
 向可信任來源取得本程式支援的 JSON 設定檔（小於 256 KB）。先用「匯出乾淨設定檔」備份自己的配置，再按「安全匯入設定檔」選擇檔案。
 
 畫面會列出安全按鍵、需確認的動作與無法使用的項目。第一次建議選「只匯入安全按鍵」。出現開啟程式、命令或控制其他軟體的動作時，只有看懂並信任內容才選「全部確認匯入」。不確定就關閉視窗；選檔本身不會讓設定生效。檢查結果有效十分鐘，逾時請重新選檔。
 
-匯入會新增設定頁，同名項目會改名避免覆蓋，原設定頁保留。分享只用「匯出乾淨設定檔」，不要傳整個本機資料夾、OBS 密碼、私人檔案路徑、裝置序號或含個資的截圖。乾淨匯出可能省略不能分享的動作，收件者需自己補上。
+匯入會新增設定頁，同名項目會改名避免覆蓋，原設定頁保留。分享只用「匯出乾淨設定檔」，不要傳整個本機資料夾、OBS 密碼、Discord 或 Streamlabs 權杖、私人檔案路徑、裝置序號或含個資的截圖。乾淨匯出可能省略不能分享的動作，收件者需自己補上。
 
 ## 連接這台電腦的 OBS
 
@@ -55,18 +61,43 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 密碼存於這個 Windows 帳號的憑證保管庫，與分享設定分離。密碼欄留白會保留原密碼；移除時勾選「清除已保存密碼」再保存。只連接本機 `127.0.0.1`，不能填遠端主機。
 
+## 連接這台電腦的 Streamlabs Desktop
+
+1. 開啟 Streamlabs Desktop。
+2. 在「Streamlabs 本機連線設定」直接按「保存並連線」。通常不需要權杖，欄位留空即可。
+3. 顯示已連接後，選一顆按鍵並指定 Streamlabs 動作：切換場景、開始／停止直播、開始／停止錄影、來源靜音。場景與聲音來源的名稱要與 Streamlabs 裡完全相同。
+
+Streamlabs 之後才開啟，或中途關閉，MasterHub 會每 10 秒自動再試。不想使用時按「停止連線」。
+
+## 連接這台電腦的 Discord
+
+Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定：
+
+- 需要您自己在 Discord 開發者網站建立的應用程式編號，以及有 `rpc`、`rpc.voice.read`、`rpc.voice.write` 三項授權的權杖。MasterHub 不會代為取得權杖。
+- 只有 Discord 核准的夥伴能提供給所有人使用。未核准的應用程式，只有加入它測試名單的帳號能用。
+- 權杖會過期。過期後控制台會顯示 Discord 不接受這組權杖，需要換一組再保存。
+
+準備好後，在「Discord 語音連線設定」填入應用程式編號與權杖，按「保存並連線」。連接後可以指定麥克風靜音、拒聽與切換語音模式（按鍵發話或語音感應）。
+
+**沒有權杖時的替代做法：** 在 Discord 的「使用者設定 → 按鍵綁定」為靜音或拒聽設一組快捷鍵，再到 MasterHub 為積木選「快捷鍵」動作，填入同一組按鍵。這個做法不需要連線設定。
+
+兩種連線都只使用這台電腦上的程式，權杖存於 Windows 憑證保管庫，不會寫進設定檔或匯出檔，控制台也不會再顯示內容。虛擬模式只模擬按鍵動作；實際操作請使用實體模式。這兩項連線目前以模擬程式測試，尚未用真正的 Discord 與 Streamlabs 驗證，歡迎去識別化後回報結果。
+
 ## 設定與故障排除
 
 設定位於 `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`，預設虛擬模式為 `virtual-17890`。換模式或連接埠會使用不同設定，並非遺失；搬移按鍵配置請用乾淨匯出／匯入。備份私人設定前先退出引擎，不要公開本機連線資料。
 
 | 狀況 | 處理方式 |
 | --- | --- |
+| 啟動時顯示已經在執行 | 這是正常的，腳本會打開原本的控制台。要重新啟動或換模式，先從系統匣選「結束」。確定要同時開兩份時才加上 `-AllowMultipleInstances`，並用 `-Port` 指定不同連接埠。 |
 | 找不到引擎 | 確認完整解壓，`hub-daemon.exe` 與 `scripts` 並列，未被隔離。重新核對來源及雜湊，不要停用防毒。 |
 | 不允許 PowerShell 腳本 | 確認來源、雜湊與腳本內容後，依組織政策在檔案「內容」視窗解除封鎖。公司禁止腳本時請聯絡管理者，不更改全機政策；也可用下方直接啟動方式。 |
-| 連接埠已被使用 | 從舊引擎系統匣退出，或改用 `-Port 17891`。啟動器不會擅自開啟已被佔用的服務。 |
+| 連接埠已被使用 | 占用的是別的程式，請改用 `-Port 17891`。啟動器不會擅自開啟不明的服務。 |
 | 瀏覽器沒開 | 若已顯示 ready，手動開啟 `http://127.0.0.1:17890`，自訂連接埠時一起更換。 |
 | 引擎退出或等候逾時 | 用下方直接指令查看錯誤，不以系統管理員重試。回報版本、模式及去識別化錯誤文字。 |
 | OBS 未連接／密碼不符 | 確認 OBS 已開啟、連接埠及密碼相同，再保存並查看狀態；不要將密碼貼到問題回報。 |
+| Streamlabs 未連接 | 確認已開啟 Streamlabs Desktop，兩邊都用一般身分執行，不要用系統管理員身分。填過權杖而被拒絕時，勾選「清除已保存的權杖」再保存。 |
+| Discord 不接受編號或權杖 | 確認應用程式編號正確、權杖沒有過期且有三項語音授權，登入的帳號也在該應用程式的測試名單內。不能取得時改用快捷鍵。 |
 | 積木沒有實際動作 | 預設是虛擬體驗；實機用 `-Mode native -Tray`。檢查是否暫停、勾選編輯保護或與原廠軟體衝突。控制已提權程式可能受 Windows 限制。 |
 | 燈光、顯示或方向異常 | 退出引擎，保留原設定；回報公開型號與韌體版本，不附序號或完整裝置識別路徑。實機支援仍在驗證。 |
 
@@ -76,7 +107,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 .\hub-daemon.exe --serve --mode virtual --port 17890
 ```
 
-這會在視窗顯示錯誤，可用 `Ctrl+C` 退出。不要同時啟動相同連接埠的引擎。資產目前未簽章；遇到 Windows 提示時，先核對來源與雜湊，並依組織政策決定是否允許；校驗碼不能取代來源信任。
+這會在視窗顯示錯誤，可用 `Ctrl+C` 退出；直接執行時請保留這個視窗，關掉它會一併結束引擎。已有一份 MasterHub 在執行時，第二份會顯示說明後結束。資產目前未簽章；遇到 Windows 提示時，先核對來源與雜湊，並依組織政策決定是否允許；校驗碼不能取代來源信任。
 
 ## English quick guide
 
@@ -84,6 +115,6 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 2. In the extracted folder run `powershell -NoProfile -File .\scripts\start-masterhub.ps1`. The launcher waits for local health before opening your browser. No administrator rights or developer tools are required.
 3. Select a virtual control, choose an action and test it. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; firmware behavior still needs physical validation.
 
-Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. Windows Credential Manager keeps passwords separate from shared profiles.
+Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
 
-Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. An occupied port requires stopping the previous instance or using `-Port 17891`. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.
+Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. Only one copy runs per sign-in: starting the script again opens the console that is already there. Use `-Port 17891` when another program holds the port, and `-AllowMultipleInstances` only to run a second copy on purpose. Starting at sign-in is off until you switch it on in the console, and opens no console window. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.

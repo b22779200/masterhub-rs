@@ -17,16 +17,20 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1
 
 通常數秒內開啟 `http://127.0.0.1:17890`，最多等待 30 秒。「5 秒」指下載與解壓後的啟動體驗，非下載或編譯時間。預設虛擬模式只模擬動作，無需 Rust、Python、安裝程式或系統管理員權限。若尚未有發布資產，可依下方原始碼指令試玩。
 
-Download, verify and extract the ZIP, then run the command above. Virtual mode simulates actions without controlling your desktop. See the [使用者指南 / User guide](docs/USER_GUIDE.md) for safe sharing, OBS and troubleshooting.
+Download, verify and extract the ZIP, then run the command above. Virtual mode simulates actions without controlling your desktop. See the [使用者指南 / User guide](docs/USER_GUIDE.md) for safe sharing, OBS, Discord, Streamlabs and troubleshooting.
 
 ```powershell
 # 已有硬體：先退出原廠控制程式
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
-# 自訂控制台連接埠（與 OBS 連接埠不同）
+# 17890 被其他程式占用時，自訂控制台連接埠（與 OBS 連接埠不同）
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
 ```
 
-設定存於 `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`，不同模式與連接埠各自獨立。關閉瀏覽器不會退出引擎；請從系統匣選「結束」。無系統匣時可用啟動器顯示的 `Stop-Process -Id <PID>`，強制停止僅用於無法正常退出時。
+設定存於 `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`，不同模式與連接埠各自獨立。
+
+同一次登入只執行一份 MasterHub，避免兩份同時控制裝置。已在執行時再跑一次啟動腳本，會直接打開原本的控制台，不論它使用哪個連接埠。確定要另開一份時才加上 `-AllowMultipleInstances`；兩份都用實機模式會讓按鍵重複反應。啟動腳本與開機自動啟動都不會留下黑色視窗。
+
+關閉瀏覽器不會退出引擎；請從系統匣選「結束」。無系統匣時可用啟動器顯示的 `Stop-Process -Id <PID>`，強制停止僅用於無法正常退出時。
 
 ## 輕量常駐 / Lightweight engine
 
@@ -60,24 +64,28 @@ All six models have virtual coverage. Native Windows transport exists; physical 
 | `hub-flow` | 按鍵路由、設定保存與防卡鍵 / dispatch and storage |
 | `hub-macros` | 多步驟動作、取消與安全釋放 / macros |
 | `hub-profiles` | 匯入審查、同意確認與乾淨匯出 / safe sharing |
-| `hub-integrations` | 本機 OBS WebSocket v5、憑證、Discord RPC／Streamlabs 協定客戶端與 Twitch 動作模型 / integrations |
+| `hub-integrations` | 本機 OBS WebSocket v5、憑證、Discord RPC／Streamlabs 桌面通道與 Twitch 動作模型 / integrations |
 | `hub-autostart` | 單一實例保護、目前使用者登入自啟與去識別化診斷 / instance guard, HKCU Run and diagnostics |
 | `hub-win32` | Windows HID、音訊、輸入、前景程式與系統匣 / OS adapters |
 | `hub-tray` | 中英文系統匣狀態與命令 / tray state model |
 | `hub-daemon` | 本機 HTTP API、控制台與背景引擎 / local server |
 
-`app/` 為瀏覽器控制台，`config/` 為硬體描述，`scripts/` 為安全檢查、啟動與打包。Discord／Streamlabs 已有協定客戶端，但尚未接通實際桌面通道；Twitch 目前只有動作模型。`hub-autostart` 提供不需 UAC 的 HKCU Run 支援元件，並不表示此啟動器會自動設定登入自啟。
+`app/` 為瀏覽器控制台，`config/` 為硬體描述，`scripts/` 為安全檢查、啟動與打包。Twitch 目前只有動作模型。登入自啟預設關閉，由使用者在控制台打開，不需 UAC。
+
+Discord 與 Streamlabs 經由這台電腦的 named pipe 連接桌面版程式，只在 Windows 可用，且只以替身程式測試過，尚待真實程式驗證。Streamlabs Desktop 通常不需要權杖。Discord 需要使用者自備應用程式編號與語音授權權杖；其語音控制只開放給 Discord 核准的夥伴，未核准的應用程式只有自己名單上的測試帳號能用。
+
+Discord and Streamlabs keys use the local named pipes of the desktop apps (Windows only, tested with stand-ins so far). Streamlabs usually needs no token. Discord limits voice control to approved partners; other applications work for their own listed testers only, with a token you provide.
 
 ## 資安與零 UAC / Security
 
 - 只監聽本機 `127.0.0.1`，不要公開轉送。API 檢查 Host／Origin；本機帳號與可信任瀏覽器仍是安全邊界。
 - 不自動提權、不裝服務、不更改全機 PowerShell 政策。若組織政策禁止腳本，請按指南處理，不要停用防護。
 - 匯入先審查，可只收安全按鍵；外部程式、命令與外掛動作需確認。分享只用乾淨匯出。
-- OBS 只接本機；Windows 密碼存於憑證保管庫，與分享設定分離。不要分享本機資料夾或憑證。
+- OBS、Discord 與 Streamlabs 只接本機；密碼與權杖存於 Windows 憑證保管庫，與分享設定分離，API 只回報是否已保存。不要分享本機資料夾或憑證。
 - 暫停、中斷與退出包含防卡鍵保護；一般權限程序不保證能控制已提權程式。先退出原廠軟體，避免搶用硬體。
 - 公開安全閘門拒絕私人路徑、原始裝置識別、秘密及專有二進位檔。問題回報也請先去識別化。
 
-Loopback only, no elevation, no installer or service. Review external actions before importing profiles. OBS secrets stay in Windows Credential Manager. Never publish tokens, serials or personal paths.
+Loopback only, no elevation, no installer or service. Review external actions before importing profiles. OBS passwords and Discord or Streamlabs tokens stay in Windows Credential Manager. Never publish tokens, serials or personal paths.
 
 ## 從原始碼執行與貢獻 / Build and contribute
 
@@ -102,7 +110,7 @@ python scripts/check-public-safety.py --staged
 powershell -NoProfile -File .\scripts\package-windows.ps1
 ```
 
-產出 `dist/masterhub-rs-windows-x64.zip` 與 `dist/SHA256SUMS.txt`；`dist/` 已忽略。ZIP 只收引擎、追蹤中的控制台、硬體描述、啟動器、指南與授權，不含使用者設定。
+產出 `dist/masterhub-rs-windows-x64.zip` 與 `dist/SHA256SUMS.txt`；`dist/` 已忽略。ZIP 只收引擎、無視窗啟動程式 `hub-daemon-background.exe`、追蹤中的控制台、硬體描述、啟動器、指南與授權，不含使用者設定。
 
 手動執行 Release workflow 可取得待驗收 Artifact；合併驗收後推送 `v*` tag，才會在雙平台檢查、測試及打包通過後建立 GitHub Release。手動執行不發布 Release，也不建立 tag。資產目前未簽章；SHA256 校驗完整性，不能取代來源信任。
 

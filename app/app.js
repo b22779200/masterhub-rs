@@ -12,12 +12,32 @@ const paths = {
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.empty}</svg>`;
 paths.obs = '<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M6 10h6m-6 4h4"/>';
-const obsActions = [
-  ['set_program_scene', '切換場景', { scene: '我的場景' }],
-  ['start_stream', '開始直播', {}], ['stop_stream', '停止直播', {}],
-  ['start_record', '開始錄影', {}], ['stop_record', '停止錄影', {}],
-  ['save_replay_buffer', '儲存重播', {}], ['toggle_input_mute', '來源靜音／取消', { input: '麥克風' }]
-].map(([name, label, payload]) => ({ id: `obs-${name}`, label, action: () => ({ type: 'external_plugin', plugin_id: 'obs', action: name, payload: { ...payload } }) }));
+paths.discord = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/>';
+paths.streamlabs = '<circle cx="12" cy="12" r="2.5"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>';
+// Keys that act in another app: the id of the app, its heading, and [action, label, payload].
+const services = [
+  ['obs', 'OBS 直播控制', [
+    ['set_program_scene', '切換場景', { scene: '我的場景' }],
+    ['start_stream', '開始直播', {}], ['stop_stream', '停止直播', {}],
+    ['start_record', '開始錄影', {}], ['stop_record', '停止錄影', {}],
+    ['save_replay_buffer', '儲存重播', {}], ['toggle_input_mute', '來源靜音／取消', { input: '麥克風' }]
+  ]],
+  ['discord', 'Discord 語音控制', [
+    ['toggle_mute', '麥克風靜音／取消', {}], ['toggle_deafen', '拒聽／取消', {}],
+    ['toggle_voice_mode', '切換語音模式', {}]
+  ]],
+  ['streamlabs', 'Streamlabs 控制', [
+    ['switch_scene', '切換場景', { scene: '我的場景' }],
+    ['toggle_stream', '開始／停止直播', {}], ['toggle_record', '開始／停止錄影', {}],
+    ['toggle_source_mute', '來源靜音／取消', { source: '麥克風' }]
+  ]]
+].map(([app, heading, list]) => ({ app, heading, actions: list.map(([name, label, payload]) => ({ id: `${app}-${name}`, label, action: () => ({ type: 'external_plugin', plugin_id: app, action: name, payload: { ...payload } }) })) }));
+// Names that have to match the other app: [field, label].
+const nameFields = {
+  'obs-set_program_scene': ['scene', 'OBS 裡的場景名稱'], 'obs-toggle_input_mute': ['input', 'OBS 裡的聲音來源名稱'],
+  'streamlabs-switch_scene': ['scene', 'Streamlabs 裡的場景名稱'], 'streamlabs-toggle_source_mute': ['source', 'Streamlabs 裡的聲音來源名稱']
+};
+const iconName = id => services.find(service => id.startsWith(`${service.app}-`))?.app || id;
 const actions = [
   { id: 'play', label: '播放／暫停', action: () => ({ type: 'media', command: 'PlayPause' }) },
   { id: 'next', label: '下一首', action: () => ({ type: 'media', command: 'NextTrack' }) },
@@ -32,9 +52,10 @@ const modules = [
   ['M032LE', '雙滾輪', 2, 'rollers', '滾輪'], ['M131E', '螢幕旋鈕', 1, 'screen', '旋鈕'],
   ['M005S', '5 推桿', 5, 'faders', '推桿'], ['M0064', '連接底座', 0, 'base', '']
 ];
-actions.push(...obsActions);
+actions.push(...services.flatMap(service => service.actions));
 let config, selected = { model: 'M4315', index: 0 }, connected = false, busy = false, native = false;
 let trayPaused = false;
+const secrets = [['obs', 'password'], ['discord', 'token'], ['streamlabs', 'token']];
 // Session-only previews: bounded to 32 keys, never written into shared profiles.
 const iconPreviews = new Map();
 const previewId = () => JSON.stringify([config?.active_profile_id, selected.model, selected.index]);
@@ -42,10 +63,12 @@ const profile = () => config.profiles.find(p => p.id === config.active_profile_i
 const binding = () => profile()?.bindings.find(b => b.model === selected.model && b.control_index === selected.index);
 function actionId(b) {
   if (!b || !b.action.type) return '';
-  if (b.action.type === 'external_plugin' && b.action.plugin_id === 'obs') return `obs-${b.action.action}`;
+  if (b.action.type === 'external_plugin' && services.some(service => service.app === b.action.plugin_id)) return `${b.action.plugin_id}-${b.action.action}`;
   if (b.action.type === 'media') return ({ PlayPause: 'play', NextTrack: 'next', VolumeMute: 'mute' })[b.action.command] || '';
   return ({ audio: 'volume', hotkey: 'keyboard', open_url: 'web', switch_profile: 'page' })[b.action.type] || '';
 }
+// In a plain list the heading is missing, and two apps have a scene.
+const stepLabel = item => { const app = { obs: 'OBS', discord: 'Discord', streamlabs: 'Streamlabs' }[iconName(item.id)]; return app ? `${app}：${item.label}` : item.label; };
 function status(text, error = false) { $('save-status').textContent = text; $('save-status').classList.toggle('error', error); }
 function renderProfiles() {
   $('profiles').replaceChildren();
@@ -60,7 +83,7 @@ function lock(value) {
   $('test').disabled = value || !connected || native;
   $('preview').disabled = value || !connected;
   $('tray-toggle').disabled = value || !connected;
-  $('obs-password').disabled = value || !connected || $('obs-clear').checked;
+  for (const [app, secret] of secrets) $(`${app}-${secret}`).disabled = value || !connected || $(`${app}-clear`).checked;
   $('test-foreground').disabled = $('leave-foreground').disabled = value || !connected || native;
 }
 function draw() {
@@ -86,7 +109,7 @@ function draw() {
           image.setAttribute('role', 'img'); image.setAttribute('aria-label', `按鍵圖示，${picture.frame_count} 幀，顯示第一幀`);
           const bytes = Uint8ClampedArray.from(atob(picture.rgba_base64), c => c.charCodeAt(0));
           image.getContext('2d').putImageData(new ImageData(bytes, picture.width, picture.height), 0, 0); button.append(image);
-        } else button.innerHTML = icon(actionId(current).startsWith('obs-') ? 'obs' : actionId(current));
+        } else button.innerHTML = icon(iconName(actionId(current)));
         const text = document.createElement('small'); text.textContent = current?.label || '新增動作'; button.append(text);
       }
       const number = document.createElement('span'); number.className = 'number'; number.textContent = index + 1; button.append(number);
@@ -121,8 +144,9 @@ function renderActions() {
     $('details').append(consent);
   }
   for (const item of actions) {
-    if (item === obsActions[0]) { const heading = document.createElement('h3'); heading.className = 'obs-heading'; heading.textContent = 'OBS 直播控制'; $('actions').append(heading); }
-    const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(item.id.startsWith('obs-') ? 'obs' : item.id);
+    const service = services.find(service => service.actions[0] === item);
+    if (service) { const heading = document.createElement('h3'); heading.className = 'service-heading'; heading.textContent = service.heading; $('actions').append(heading); }
+    const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(iconName(item.id));
     const label = document.createElement('span'); label.textContent = item.label; button.append(label);
     button.classList.toggle('chosen', id === item.id); button.setAttribute('aria-pressed', String(id === item.id));
     button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (action.type === 'audio' && selected.model === 'M005S') action.op = { SetPercent: 50 }; if (sequence) { const next = structuredClone(current.action); next.steps.push({ action }); saveBinding(current.label, next); } else saveBinding(item.label, action); }; $('actions').append(button);
@@ -138,9 +162,9 @@ function renderActions() {
         input.onchange = () => { const ms = Number(input.value); if (!Number.isInteger(ms) || ms < 0 || ms > 60000) return status('等待時間請填 0 到 60000 毫秒。', true); update({ delay_ms: ms }); }; label.append(input); row.append(label);
       } else {
         const label = document.createElement('label'); label.textContent = '要做的事'; const choice = document.createElement('select');
-        const existing = actionId({ action: step.action });
+        const id = actionId({ action: step.action }), existing = actions.some(item => item.id === id) ? id : '';
         if (!existing) { const option = document.createElement('option'); option.value = ''; option.textContent = '保留目前動作'; choice.append(option); }
-        for (const item of actions) { const option = document.createElement('option'); option.value = item.id; option.textContent = item.label; choice.append(option); }
+        for (const item of actions) { const option = document.createElement('option'); option.value = item.id; option.textContent = stepLabel(item); choice.append(option); }
         choice.value = existing; choice.onchange = () => update({ action: actions.find(a => a.id === choice.value).action() }); label.append(choice); row.append(label);
         actionFields(step.action, action => update({ action }), row);
       }
@@ -165,11 +189,11 @@ function renderActions() {
 }
 function actionFields(action, save, container) {
   const id = actionId({ action });
-  if (id === 'obs-set_program_scene' || id === 'obs-toggle_input_mute') {
-    const field = id === 'obs-set_program_scene' ? 'scene' : 'input';
-    const label = document.createElement('label'); label.textContent = field === 'scene' ? 'OBS 裡的場景名稱' : 'OBS 裡的聲音來源名稱';
+  if (nameFields[id]) {
+    const [field, text] = nameFields[id];
+    const label = document.createElement('label'); label.textContent = text;
     const input = document.createElement('input'); input.value = action.payload[field] || ''; input.maxLength = 256;
-    input.onchange = () => { if (!input.value.trim()) return status('請填寫 OBS 裡的名稱。', true); const next = structuredClone(action); next.payload[field] = input.value.trim(); save(next); };
+    input.onchange = () => { if (!input.value.trim()) return status(`請填寫${text}。`, true); const next = structuredClone(action); next.payload[field] = input.value.trim(); save(next); };
     label.append(input); container.append(label); return;
   }
   if (!['keyboard', 'web', 'page', 'volume'].includes(id)) return;
@@ -215,9 +239,9 @@ async function connect() {
     $('preview').checked = health.dispatch_mode === 'editing_preview';
     renderProfiles();
     await refreshTray();
-    await refreshObs();
+    await refreshIntegrations();
     await refreshAutostart();
-    $('result').textContent = native ? '已開啟實機控制。請按實體按鍵操作；OBS 按鍵需先在上方保存連線設定。' : '虛擬體驗只模擬動作，不會改動電腦。';
+    $('result').textContent = native ? '已開啟實機控制。請按實體按鍵操作；OBS、Discord 與 Streamlabs 按鍵需先在上方保存連線設定。' : '虛擬體驗只模擬動作，不會改動電腦。';
     status(health.official_software.official_running ? '偵測到官方軟體同時執行。' : '設定已載入，選個動作開始吧。');
   } catch { $('connection').textContent = '尚未連接'; $('signal').classList.remove('online'); status('請啟動 hub-daemon --serve，再按「重新連線」。', true); }
   finally { lock(false); draw(); renderActions(); }
@@ -379,34 +403,54 @@ $('export-clean').onclick = async () => {
   } catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
   finally { lock(false); }
 };
-async function refreshObs() {
+const connectionTexts = {
+  obs: { ready: '已連接 OBS，可以使用直播按鍵。', connecting: '正在連接 OBS…', disconnected: '尚未連接 OBS。', auth_failed: '密碼不符，請重新填入 OBS 顯示的密碼。' },
+  discord: { ready: '已連接 Discord，可以使用語音按鍵。', connecting: '正在連接 Discord…', disconnected: '尚未連接 Discord。', auth_failed: '' },
+  streamlabs: { ready: '已連接 Streamlabs，可以使用直播按鍵。', connecting: '正在連接 Streamlabs…', disconnected: '尚未連接 Streamlabs。', auth_failed: '' }
+};
+let connectionTimer;
+// `checks` is how often to look again while something is still connecting.
+async function refreshIntegrations(checks = 5) {
+  clearTimeout(connectionTimer);
   try {
-    const result = await api('integrations/obs/status');
-    if (document.activeElement !== $('obs-port')) $('obs-port').value = result.port;
-    $('obs-vault').textContent = result.password_configured ? '已保存於 Windows 憑證保管庫' : '尚未保存密碼';
-    $('obs-status').textContent = ({ ready: '已連接 OBS，可以使用直播按鍵。', connecting: '正在連接 OBS…', disconnected: '尚未連接 OBS。', auth_failed: '密碼不符，請重新填入 OBS 顯示的密碼。' })[result.state] || '請重新查看連線狀態。';
-    if (result.last_error) $('obs-status').textContent += ` ${result.last_error}`;
-  } catch { $('obs-vault').textContent = '無法讀取憑證保管庫，請確認 Windows 權限。'; }
+    const result = await api('integrations/status');
+    if (document.activeElement !== $('obs-port')) $('obs-port').value = result.obs.port;
+    if (document.activeElement !== $('discord-id') && result.discord.application_id) $('discord-id').value = result.discord.application_id;
+    for (const [app, secret] of secrets) {
+      const { state, last_error, token_configured, enabled } = result[app], noun = secret === 'password' ? '密碼' : '權杖';
+      $(`${app}-vault`).textContent = token_configured ? '已保存於 Windows 憑證保管庫' : app === 'streamlabs' ? '沒有保存權杖，本機連線通常不需要' : `尚未保存${noun}`;
+      const text = enabled === false ? '目前沒有開啟這項連線。' : app === 'discord' && !token_configured ? '還沒有權杖，所以不會連接 Discord。' : connectionTexts[app][state] ?? '請重新查看連線狀態。';
+      $(`${app}-status`).textContent = [text, last_error].filter(Boolean).join(' ');
+    }
+    if (checks > 0 && secrets.some(([app]) => result[app].state === 'connecting')) connectionTimer = setTimeout(() => { if (connected) refreshIntegrations(checks - 1); }, 1500);
+  } catch { for (const [app] of secrets) $(`${app}-vault`).textContent = '無法讀取憑證保管庫，請確認 Windows 權限。'; }
 }
-$('obs-refresh').onclick = refreshObs;
-$('obs-clear').onchange = () => {
-  if ($('obs-clear').checked) $('obs-password').value = '';
-  $('obs-password').disabled = $('obs-clear').checked || busy || !connected;
-};
-$('obs-form').onsubmit = async event => {
-  event.preventDefault();
-  if (busy || !connected || !$('obs-form').reportValidity()) return;
-  const body = { port: Number($('obs-port').value), clear_password: $('obs-clear').checked };
-  if ($('obs-password').value && !body.clear_password) body.password = $('obs-password').value;
-  $('obs-password').value = ''; lock(true);
+async function saveConnection(app, body, failed) {
+  lock(true); $(`${app}-status`).textContent = '正在保存…';
   try {
-    await api('integrations/obs/config', 'PUT', body);
-    $('obs-clear').checked = false;
-    await refreshObs();
-    $('obs-status').textContent += ' 設定已保存，稍後按「查看連線狀態」確認結果。';
-  } catch { $('obs-status').textContent = '未能完成保存，請確認連接埠與憑證保管庫權限後再試。'; }
-  finally { delete body.password; lock(false); }
-};
+    await api(`integrations/${app}/config`, 'PUT', body);
+    $(`${app}-clear`).checked = false;
+    await refreshIntegrations();
+  } catch (error) { $(`${app}-status`).textContent = error.detail || failed; }
+  finally { lock(false); }
+}
+$('obs-refresh').onclick = () => refreshIntegrations();
+for (const [app, secret] of secrets) {
+  const input = $(`${app}-${secret}`), clear = $(`${app}-clear`), form = $(`${app}-form`);
+  clear.onchange = () => { if (clear.checked) input.value = ''; input.disabled = clear.checked || busy || !connected; };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy || !connected || !form.reportValidity()) return;
+    const body = { [`clear_${secret}`]: clear.checked };
+    if (app === 'obs') body.port = Number($('obs-port').value);
+    if (app === 'discord') body.application_id = $('discord-id').value.trim();
+    if (input.value && !clear.checked) body[secret] = input.value;
+    input.value = '';
+    await saveConnection(app, body, '未能完成保存，請確認設定內容與憑證保管庫權限後再試。');
+    delete body[secret];
+  };
+}
+for (const app of ['discord', 'streamlabs']) $(`${app}-off`).onclick = () => { if (!busy && connected) saveConnection(app, { enabled: false }, '未能停止連線，請重新連線後再試。'); };
 // Shows what Windows has, which can differ from what was asked for.
 function showAutostart(state) {
   const input = $('autostart');
@@ -414,9 +458,9 @@ function showAutostart(state) {
   // `lock` leaves a control with a boundary switched off.
   input.dataset.boundary = String(state === 'unsupported' || state === 'unknown');
   $('autostart-status').textContent = ({
-    enabled: '已開啟。下次登入時會在背景啟動；如果出現黑色視窗，請縮到最小，不要關閉。',
+    enabled: '已開啟。下次登入時會在背景啟動，不需要保留任何視窗；要結束時，請用右下角的系統匣圖示。',
     disabled: '目前關閉，需要時再自己開啟程式。',
-    outdated: '程式或設定檔換過位置，之前的設定已經不適用。請重新開啟一次；不想使用的話，開啟後再關閉。',
+    outdated: '程式更新過，或程式與設定檔換過位置，之前的設定已經不適用。請重新開啟一次；不想使用的話，開啟後再關閉。',
     unsupported: '這台電腦不支援開機自動啟動。'
   })[state] || '暫時無法確認目前狀態，請按「重新連線」再試。';
 }

@@ -3,7 +3,7 @@ use hub_autostart::{
     VALUE_NAME,
 };
 use hub_daemon::autostart::AutostartFactory;
-use hub_daemon::server::Server;
+use hub_daemon::server::{Server, UserServices};
 use hub_flow::{AppConfig, AtomicProfileStore};
 use hub_integrations::MemorySecretStore;
 use serde_json::{json, Value};
@@ -92,9 +92,12 @@ impl Fixture {
     }
     fn with_autostart(autostart: AutostartFactory) -> Self {
         let path = new_config_path();
-        let secrets = Box::new(MemorySecretStore::new());
+        let services = UserServices {
+            autostart,
+            ..UserServices::detached(Box::new(MemorySecretStore::new()))
+        };
         Self {
-            server: Server::bind_with(0, false, path.clone(), secrets, autostart).unwrap(),
+            server: Server::bind_with(0, false, path.clone(), services).unwrap(),
             path,
         }
     }
@@ -1403,8 +1406,11 @@ fn autostart_gets_the_complete_path_of_a_relative_configuration() {
     let registry = SharedRegistry::default();
     let mut f = Fixture::with_autostart(mock_autostart(&registry));
     let relative = PathBuf::from("./no-such-folder/profiles.json");
-    let secrets = Box::new(MemorySecretStore::new());
-    f.server = Server::bind_with(0, false, relative, secrets, mock_autostart(&registry)).unwrap();
+    let services = UserServices {
+        autostart: mock_autostart(&registry),
+        ..UserServices::detached(Box::new(MemorySecretStore::new()))
+    };
+    f.server = Server::bind_with(0, false, relative, services).unwrap();
     assert_eq!(
         f.request("PUT", "/api/autostart", json!({"enabled":true}))
             .0,
