@@ -56,10 +56,11 @@ function renderProfiles() {
 }
 function lock(value) {
   busy = value;
-  document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
+  document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input, .settings-tools button, .settings-tools input').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
   $('test').disabled = value || !connected || native;
   $('preview').disabled = value || !connected;
   $('tray-toggle').disabled = value || !connected;
+  $('obs-password').disabled = value || !connected || $('obs-clear').checked;
   $('test-foreground').disabled = $('leave-foreground').disabled = value || !connected || native;
 }
 function draw() {
@@ -214,7 +215,8 @@ async function connect() {
     $('preview').checked = health.dispatch_mode === 'editing_preview';
     renderProfiles();
     await refreshTray();
-    $('result').textContent = native ? '已開啟實機探索；此初版尚未接入實體事件。請以虛擬模式體驗動作測試。' : '虛擬體驗只模擬動作，不會改動電腦。';
+    await refreshObs();
+    $('result').textContent = native ? '已開啟實機控制。請按實體按鍵操作；OBS 按鍵需先在上方保存連線設定。' : '虛擬體驗只模擬動作，不會改動電腦。';
     status(health.official_software.official_running ? '偵測到官方軟體同時執行。' : '設定已載入，選個動作開始吧。');
   } catch { $('connection').textContent = '尚未連接'; $('signal').classList.remove('online'); status('請啟動 hub-daemon --serve，再按「重新連線」。', true); }
   finally { lock(false); draw(); renderActions(); }
@@ -299,4 +301,106 @@ async function foreground(process_name) {
 }
 $('test-foreground').onclick = () => foreground($('foreground-process').value || $('match-process').value);
 $('leave-foreground').onclick = () => foreground(null);
+let importReviewId = null;
+let importGeneration = 0;
+let importSaving = false;
+function clearImportReview() {
+  importReviewId = null;
+  $('import-review').hidden = true;
+  $('import-risks').replaceChildren();
+}
+$('import-open').onclick = () => {
+  if (busy || !connected) return;
+  clearImportReview(); $('import-file').value = '';
+  $('import-status').textContent = '尚未選擇設定檔。';
+  $('import-dialog').showModal();
+};
+$('import-close').onclick = () => $('import-dialog').close();
+$('import-dialog').addEventListener('cancel', event => { if (importSaving) event.preventDefault(); });
+$('import-dialog').addEventListener('close', () => { importGeneration++; clearImportReview(); });
+$('import-file').onchange = async () => {
+  const generation = ++importGeneration;
+  clearImportReview();
+  const file = $('import-file').files[0];
+  if (!file) return;
+  if (file.size > 262144) { $('import-status').textContent = '設定檔太大，請選擇小於 256 KB 的檔案。'; return; }
+  $('import-status').textContent = '正在檢查每顆按鍵…';
+  try {
+    const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+    const review = await api('profiles/import/inspect', 'POST', data);
+    if (generation !== importGeneration || !$('import-dialog').open) return;
+    importReviewId = review.review_id;
+    const report = review.report;
+    $('import-summary').textContent = `${report.safe_everyday_count} 顆安全按鍵可直接使用；${report.requires_consent_items.length} 顆涉及開啟外部程式或控制其他軟體，需要您確認。`;
+    for (const item of report.requires_consent_items) {
+      const row = document.createElement('li');
+      row.textContent = `「${item.profile_name}」${item.position.zh_tw}「${item.label}」：` + item.risks.map(risk => `${risk.step ? `第 ${risk.step} 步：` : ''}${risk.action.zh_tw}${risk.target ? `（${risk.target}）` : ''}`).join('；');
+      $('import-risks').append(row);
+    }
+    $('import-ignored').textContent = report.ignored_items.length ? `${report.ignored_items.length} 顆重複或無法使用的按鍵會略過。` : '';
+    $('import-status').textContent = '檢查完成，請在十分鐘內選擇匯入方式。';
+    $('import-review').hidden = false;
+  } catch { if (generation === importGeneration) $('import-status').textContent = '無法檢查設定檔，請確認是本程式支援的設定檔後重新選擇。'; }
+};
+async function commitImport(decision) {
+  if (!importReviewId || importSaving || busy || !connected) return;
+  const review_id = importReviewId;
+  importSaving = true; lock(true);
+  for (const id of ['import-safe', 'import-all', 'import-file', 'import-close']) $(id).disabled = true;
+  $('import-status').textContent = '正在加入設定頁…';
+  try {
+    const result = await api('profiles/import/commit', 'POST', { review_id, decision, conflict_policy: 'rename_on_conflict' });
+    config = result.config; renderProfiles(); draw(); renderActions();
+    $('sharing-status').textContent = `已加入 ${result.profiles.length} 個設定頁，略過 ${result.skipped_count} 顆需確認的按鍵。原設定頁已保留，可從「目前設定頁」切換。`;
+    $('import-dialog').close();
+  } catch {
+    clearImportReview();
+    $('import-status').textContent = '未能完成匯入。請重新選擇檔案檢查，再試一次。';
+  } finally {
+    importSaving = false; lock(false);
+    for (const id of ['import-safe', 'import-all', 'import-file', 'import-close']) $(id).disabled = false;
+  }
+}
+$('import-safe').onclick = () => commitImport('safe_only');
+$('import-all').onclick = () => commitImport('approve_all');
+$('export-clean').onclick = async () => {
+  if (busy || !connected) return;
+  lock(true);
+  try {
+    const result = await api('config/export');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(result.config, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a'); link.href = url; link.download = 'masterhub-clean.json';
+    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處私密欄位。分享前請再確認檔案內容。`;
+  } catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
+  finally { lock(false); }
+};
+async function refreshObs() {
+  try {
+    const result = await api('integrations/obs/status');
+    if (document.activeElement !== $('obs-port')) $('obs-port').value = result.port;
+    $('obs-vault').textContent = result.password_configured ? '已保存於 Windows 憑證保管庫' : '尚未保存密碼';
+    $('obs-status').textContent = ({ ready: '已連接 OBS，可以使用直播按鍵。', connecting: '正在連接 OBS…', disconnected: '尚未連接 OBS。', auth_failed: '密碼不符，請重新填入 OBS 顯示的密碼。' })[result.state] || '請重新查看連線狀態。';
+    if (result.last_error) $('obs-status').textContent += ` ${result.last_error}`;
+  } catch { $('obs-vault').textContent = '無法讀取憑證保管庫，請確認 Windows 權限。'; }
+}
+$('obs-refresh').onclick = refreshObs;
+$('obs-clear').onchange = () => {
+  if ($('obs-clear').checked) $('obs-password').value = '';
+  $('obs-password').disabled = $('obs-clear').checked || busy || !connected;
+};
+$('obs-form').onsubmit = async event => {
+  event.preventDefault();
+  if (busy || !connected || !$('obs-form').reportValidity()) return;
+  const body = { port: Number($('obs-port').value), clear_password: $('obs-clear').checked };
+  if ($('obs-password').value && !body.clear_password) body.password = $('obs-password').value;
+  $('obs-password').value = ''; lock(true);
+  try {
+    await api('integrations/obs/config', 'PUT', body);
+    $('obs-clear').checked = false;
+    await refreshObs();
+    $('obs-status').textContent += ' 設定已保存，稍後按「查看連線狀態」確認結果。';
+  } catch { $('obs-status').textContent = '未能完成保存，請確認連接埠與憑證保管庫權限後再試。'; }
+  finally { delete body.password; lock(false); }
+};
 draw(); renderActions(); connect();

@@ -1,5 +1,6 @@
 use hub_daemon::server::Server;
 use hub_flow::{AppConfig, AtomicProfileStore};
+use hub_integrations::MemorySecretStore;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -67,6 +68,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new(native: bool) -> Self {
+        Self::with_store(native, Box::new(MemorySecretStore::new()))
+    }
+    fn with_store(native: bool, secrets: Box<dyn hub_integrations::SecretStore>) -> Self {
         let path = std::env::temp_dir()
             .join(format!(
                 "masterhub-ipc-{}-{}",
@@ -75,7 +79,7 @@ impl Fixture {
             ))
             .join("profiles.json");
         Self {
-            server: Server::bind(0, native, path.clone()).unwrap(),
+            server: Server::bind_with_secret_store(0, native, path.clone(), secrets).unwrap(),
             path,
         }
     }
@@ -426,7 +430,13 @@ fn config_is_saved_atomically_reloaded_and_hot_applied() {
     assert_eq!(saved2["revision"], 3);
     assert!(f.path.with_extension("prev.json").exists());
     assert!(!f.path.with_file_name(".profiles.json.tmp").exists());
-    let restarted = Server::bind(0, false, f.path.clone()).unwrap();
+    let restarted = Server::bind_with_secret_store(
+        0,
+        false,
+        f.path.clone(),
+        Box::new(MemorySecretStore::new()),
+    )
+    .unwrap();
     drop(restarted);
     assert_eq!(
         AtomicProfileStore::new(&f.path)
@@ -520,13 +530,13 @@ fn switch_profile_and_consent_failures_use_real_dispatcher() {
 }
 
 #[test]
-fn export_calls_existing_sanitizer_and_does_not_mutate_config() {
+fn export_uses_verified_clean_and_does_not_mutate_config() {
     let mut f = Fixture::new(false);
     let mut cfg = AppConfig::default_starter();
     cfg.profiles[0].bindings.push(hub_flow::Binding {
         model: hub_hal::ModuleModel::M4315,
         control_index: 0,
-        label: "Imported app".into(),
+        label: "password=community-example".into(),
         action: hub_actions::ActionKind::LaunchApp {
             program: "example-app".into(),
             args: vec![],
@@ -537,9 +547,12 @@ fn export_calls_existing_sanitizer_and_does_not_mutate_config() {
     assert_eq!(f.request("PUT", "/api/config", json!(cfg)).0, 200);
     let (_, exported) = f.request("GET", "/api/config/export", Value::Null);
     assert_eq!(
-        exported["profiles"][0]["bindings"][0]["awaiting_import_consent"],
+        exported["config"]["profiles"][0]["bindings"][0]["awaiting_import_consent"],
         true
     );
+    assert!(exported["cleaned_count"].as_u64().unwrap() > 0);
+    assert!(!exported.to_string().contains("community-example"));
+    assert!(f.config().to_string().contains("community-example"));
     assert_eq!(
         f.config()["profiles"][0]["bindings"][0]["awaiting_import_consent"],
         false
@@ -881,4 +894,410 @@ fn headless_platform_rejects_native_tray_safely() {
     let health = f.request("GET", "/api/health", Value::Null).1;
     assert_eq!(health["tray_active"], false);
     assert_eq!(health["native_input_available"], false);
+}
+
+fn community_profile() -> Value {
+    json!({"schema_version":1, "profiles":[{"id":"default", "name":"Default", "bindings":[
+        {"model":"M4315","control_index":0,"label":"播放音樂","awaiting_import_consent":false,"action":{"type":"media","command":"PlayPause"}},
+        {"model":"M4315","control_index":1,"label":"開程式","awaiting_import_consent":false,"action":{"type":"launch_app","program":"example-app"}},
+        {"model":"M4315","control_index":2,"label":"錄影","awaiting_import_consent":false,"action":{"name":"播放音樂","awaiting_import_consent":false,"steps":[{"action":{"type":"external_plugin","plugin_id":"obs","action":"start_record","payload":{}}}]}}
+    ]}]})
+}
+
+#[test]
+fn import_inspection_ignores_forged_consent_and_safe_only_keeps_original_pages() {
+    let mut f = Fixture::new(false);
+    let original = f.config();
+    let (status, review) = f.request("POST", "/api/profiles/import/inspect", community_profile());
+    assert_eq!(status, 200);
+    assert_eq!(review["report"]["safe_everyday_count"], 1);
+    assert_eq!(
+        review["report"]["requires_consent_items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(review["summary"].as_str().unwrap().contains("需要您同意"));
+    assert_eq!(f.config(), original);
+    assert!(!f.path.exists());
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/profiles/import/commit",
+            json!({"review_id":"forged", "decision":"approve_all"})
+        )
+        .0,
+        409
+    );
+    assert_eq!(f.request("POST", "/api/profiles/import/commit", json!({"review_id":review["review_id"], "decision":"approve_all", "config":community_profile()})).0, 400);
+    assert_eq!(f.request("POST", "/api/profiles/import/commit", json!({"review_id":review["review_id"], "decision":"approve_all", "conflict_policy":"replace_existing"})).0, 400);
+    let (status, result) = f.request(
+        "POST",
+        "/api/profiles/import/commit",
+        json!({"review_id":review["review_id"], "decision":"safe_only"}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(result["skipped_count"], 2);
+    assert_eq!(result["config"]["profiles"][0], original["profiles"][0]);
+    assert_eq!(
+        result["config"]["profiles"][1]["bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        result["config"]["active_profile_id"],
+        original["active_profile_id"]
+    );
+    assert_eq!(result["profiles"][0]["result"], "added_under_new_name");
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/profiles/import/commit",
+            json!({"review_id":review["review_id"], "decision":"approve_all"})
+        )
+        .0,
+        409
+    );
+    assert_eq!(f.config(), result["config"]);
+    assert_eq!(
+        json!(AtomicProfileStore::new(&f.path).load_or_recover().unwrap()),
+        result["config"]
+    );
+    assert!(!f.path.with_file_name(".profiles.json.tmp").exists());
+}
+
+#[test]
+fn approved_import_renames_conflicts_and_hot_reloads_real_dispatcher() {
+    let mut f = Fixture::new(false);
+    let original = f.config();
+    let (_, review) = f.request("POST", "/api/profiles/import/inspect", community_profile());
+    let (status, result) = f.request(
+        "POST",
+        "/api/profiles/import/commit",
+        json!({"review_id":review["review_id"], "decision":"approve_all"}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(result["config"]["profiles"][0], original["profiles"][0]);
+    assert_eq!(result["config"]["profiles"][1]["id"], "default-imported");
+    assert_eq!(result["config"]["profiles"][1]["name"], "Default (匯入)");
+    assert_eq!(
+        result["config"]["profiles"][1]["bindings"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(result["skipped_count"], 0);
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/tray/command",
+            json!({"command":"select_profile", "id":"default-imported"})
+        )
+        .0,
+        200
+    );
+    let (status, event) = f.request(
+        "POST",
+        "/api/simulate/event",
+        json!({"model":"M4315","control_index":2}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(event["steps"][0]["executed"], true);
+}
+
+#[test]
+fn selected_import_rejects_unknown_ids_and_uses_only_the_reviewed_snapshot() {
+    let mut f = Fixture::new(false);
+    let (_, review) = f.request("POST", "/api/profiles/import/inspect", community_profile());
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/profiles/import/commit",
+            json!({"review_id":review["review_id"], "decision":"selected_ids", "selected_ids":[99]})
+        )
+        .0,
+        400
+    );
+    assert!(!f.path.exists());
+    let (_, review) = f.request("POST", "/api/profiles/import/inspect", community_profile());
+    let mut own = f.config();
+    own["profiles"][0]["name"] = json!("我剛改的名稱");
+    assert_eq!(f.request("PUT", "/api/config", own.clone()).0, 200);
+    let (status, result) = f.request(
+        "POST",
+        "/api/profiles/import/commit",
+        json!({"review_id":review["review_id"], "decision":"selected_ids", "selected_ids":[1]}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        result["config"]["profiles"][0]["name"],
+        own["profiles"][0]["name"]
+    );
+    assert_eq!(result["skipped_count"], 1);
+    assert_eq!(
+        result["config"]["profiles"][1]["bindings"][1]["label"],
+        "錄影"
+    );
+}
+
+#[test]
+fn pending_imports_are_bounded_and_failed_disk_write_never_hot_reloads() {
+    let mut f = Fixture::new(false);
+    let original = f.config();
+    let (_, first) = f.request("POST", "/api/profiles/import/inspect", community_profile());
+    for _ in 1..8 {
+        assert_eq!(
+            f.request("POST", "/api/profiles/import/inspect", community_profile())
+                .0,
+            200
+        );
+    }
+    assert_eq!(
+        f.request("POST", "/api/profiles/import/inspect", community_profile())
+            .0,
+        429
+    );
+    std::fs::create_dir_all(&f.path).unwrap();
+    assert_eq!(
+        f.request(
+            "POST",
+            "/api/profiles/import/commit",
+            json!({"review_id":first["review_id"], "decision":"approve_all"})
+        )
+        .0,
+        500
+    );
+    assert_eq!(f.config(), original);
+}
+
+#[test]
+fn obs_password_is_stored_only_in_injected_vault_and_never_returned_or_written_to_disk() {
+    use hub_integrations::{SecretKey, SecretStore};
+    let vault = SharedVault::default();
+    let mut f = Fixture::with_store(false, Box::new(vault.clone()));
+    let (_, status) = f.request("GET", "/api/integrations/obs/status", Value::Null);
+    assert_eq!(status["endpoint"], "127.0.0.1:4455");
+    assert_eq!(status["password_configured"], false);
+    let original = f.config();
+    assert_eq!(f.request("PUT", "/api/config", original.clone()).0, 200);
+    let password = ["fixture", "only", "obs"].join("-");
+    let (status, response) = f.request(
+        "PUT",
+        "/api/integrations/obs/config",
+        json!({"port":4456,"password":password}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(response["password_configured"], true);
+    assert_eq!(response["endpoint"], "127.0.0.1:4456");
+    assert_eq!(
+        vault
+            .read(SecretKey::ObsPassword)
+            .unwrap()
+            .unwrap()
+            .expose(),
+        password
+    );
+    assert!(!response.to_string().contains(&password));
+    let saved = f.config();
+    assert!(!saved.to_string().contains(&password));
+    assert!(!std::fs::read_to_string(&f.path)
+        .unwrap()
+        .contains(&password));
+    assert_eq!(
+        std::fs::read_to_string(f.path.with_file_name("obs-local.json")).unwrap(),
+        r#"{"port":4456}"#
+    );
+    let (_, status) = f.request("GET", "/api/integrations/obs/status", Value::Null);
+    assert!(status["password_configured"].as_bool().unwrap());
+    assert!(!status.to_string().contains(&password));
+    assert!(!f
+        .request("GET", "/api/config/export", Value::Null)
+        .1
+        .to_string()
+        .contains(&password));
+    assert_eq!(
+        f.request("PUT", "/api/integrations/obs/config", json!({"port":4457}))
+            .1["password_configured"],
+        true
+    );
+    assert_eq!(
+        f.request(
+            "PUT",
+            "/api/integrations/obs/config",
+            json!({"clear_password":true})
+        )
+        .1["password_configured"],
+        false
+    );
+    assert_eq!(f.config(), saved);
+    assert!(vault.read(SecretKey::ObsPassword).unwrap().is_none());
+}
+
+#[derive(Clone, Debug, Default)]
+struct SharedVault(std::sync::Arc<std::sync::Mutex<MemorySecretStore>>);
+impl hub_integrations::SecretStore for SharedVault {
+    fn read(
+        &self,
+        key: hub_integrations::SecretKey,
+    ) -> Result<Option<hub_integrations::Secret>, hub_integrations::SecretStoreError> {
+        self.0.lock().unwrap().read(key)
+    }
+    fn write(
+        &mut self,
+        key: hub_integrations::SecretKey,
+        secret: hub_integrations::Secret,
+    ) -> Result<(), hub_integrations::SecretStoreError> {
+        self.0.lock().unwrap().write(key, secret)
+    }
+    fn delete(
+        &mut self,
+        key: hub_integrations::SecretKey,
+    ) -> Result<bool, hub_integrations::SecretStoreError> {
+        self.0.lock().unwrap().delete(key)
+    }
+}
+
+#[test]
+fn obs_rejects_remote_addresses_invalid_ports_and_conflicting_password_changes() {
+    let mut f = Fixture::new(false);
+    for body in [
+        json!({"endpoint":"192.0.2.7:4455"}),
+        json!({"port":0}),
+        json!({"port":65536}),
+        json!({"port":"4455"}),
+        json!({"password":false}),
+        json!({"password":""}),
+        json!({"password":"example", "clear_password":true}),
+        json!({"clear_password":"true"}),
+    ] {
+        assert_eq!(
+            f.request("PUT", "/api/integrations/obs/config", body).0,
+            400
+        );
+    }
+    assert!(!f.path.with_file_name("obs-local.json").exists());
+    assert_eq!(
+        f.request("GET", "/api/integrations/obs/status", Value::Null)
+            .1["password_configured"],
+        false
+    );
+}
+
+#[derive(Debug)]
+struct UnavailableVault;
+impl hub_integrations::SecretStore for UnavailableVault {
+    fn read(
+        &self,
+        _: hub_integrations::SecretKey,
+    ) -> Result<Option<hub_integrations::Secret>, hub_integrations::SecretStoreError> {
+        Err(hub_integrations::SecretStoreError::AccessDenied)
+    }
+    fn write(
+        &mut self,
+        _: hub_integrations::SecretKey,
+        _: hub_integrations::Secret,
+    ) -> Result<(), hub_integrations::SecretStoreError> {
+        panic!("must not write when the vault cannot be read")
+    }
+    fn delete(
+        &mut self,
+        _: hub_integrations::SecretKey,
+    ) -> Result<bool, hub_integrations::SecretStoreError> {
+        panic!("must not delete when the vault cannot be read")
+    }
+}
+
+#[test]
+fn unavailable_vault_fails_closed_without_creating_files() {
+    let mut f = Fixture::with_store(false, Box::new(UnavailableVault));
+    assert_eq!(
+        f.request("GET", "/api/integrations/obs/status", Value::Null)
+            .0,
+        503
+    );
+    let (status, result) = f.request(
+        "PUT",
+        "/api/integrations/obs/config",
+        json!({"password":"example"}),
+    );
+    assert_eq!(status, 503);
+    assert!(!result.to_string().contains("example"));
+    assert!(!f.path.exists());
+    assert!(!f.path.with_file_name("obs-local.json").exists());
+}
+
+#[test]
+fn obs_failed_port_save_restores_previous_password_and_keeps_running_configuration() {
+    use hub_integrations::{Secret, SecretKey, SecretStore};
+    let mut vault = MemorySecretStore::new();
+    vault
+        .write(SecretKey::ObsPassword, Secret::new("previous-example"))
+        .unwrap();
+    let mut f = Fixture::with_store(false, Box::new(vault));
+    let original = f.config();
+    std::fs::create_dir_all(f.path.with_file_name("obs-local.json")).unwrap();
+    assert_eq!(
+        f.request(
+            "PUT",
+            "/api/integrations/obs/config",
+            json!({"port":4458,"clear_password":true})
+        )
+        .0,
+        500
+    );
+    let (_, status) = f.request("GET", "/api/integrations/obs/status", Value::Null);
+    assert_eq!(status["port"], 4455);
+    assert_eq!(status["password_configured"], true);
+    assert_eq!(f.config(), original);
+    assert!(!f.path.exists());
+}
+
+#[test]
+fn obs_reports_a_real_runner_connection_failure_without_blocking_http() {
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    });
+    let mut f = Fixture::new(false);
+    assert_eq!(
+        f.request("PUT", "/api/integrations/obs/config", json!({"port":port}))
+            .0,
+        200
+    );
+    assert_eq!(f.request("GET", "/api/health", Value::Null).0, 200);
+    let started = Instant::now();
+    loop {
+        let (code, status) = f.request("GET", "/api/integrations/obs/status", Value::Null);
+        assert_eq!(code, 200);
+        if status["last_error"].is_string() {
+            assert_eq!(status["state"], "disconnected");
+            assert_eq!(status["password_configured"], false);
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "runner did not report its connection failure"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    peer.join().unwrap();
 }

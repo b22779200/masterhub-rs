@@ -35,11 +35,15 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/devices` | `{"devices":[...]}`；模擬器或 Win32 原生探索結果 |
 | `GET /api/config` | 完整 `AppConfig` |
 | `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |
-| `GET /api/config/export` | 呼叫既有 `export_sanitized()`，不改動正在使用的設定 |
+| `GET /api/config/export` | 呼叫 `hub_profiles::export_verified_clean()`，回傳 `{config, cleaned_count}`，不改動正在使用的設定；下載時只取 `config` |
+| `POST /api/profiles/import/inspect` | 接受社群設定 JSON，回傳 `review_id`、`report` 與繁體中文 `summary`；不存檔、不執行 |
+| `POST /api/profiles/import/commit` | 確認已檢查的 `review_id`，只新增或自動更名，原子存檔並熱更新；詳見控制台整合文件 |
+| `GET /api/integrations/obs/status` | 本機 endpoint、port、password_configured、最後連線 state 與白話 last_error，永不回傳密碼 |
+| `PUT /api/integrations/obs/config` | 本機 port、選填 password 或 clear_password；密碼只寫憑證庫，不寫 profiles.json |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
 | `POST /api/simulate/foreground` | `{ "process_name": "obs64.exe" }`、`{ "process_name": null }` 或 JSON `null`；回傳 `active_profile_id` 與 `switched`；原生模式回傳 `409` |
-| `POST /api/config/import` | 載入分享的完整設定，重新計算所有匯入同意旗標，使用目前 revision 原子存檔 |
+| `POST /api/config/import` | 舊版相容 API，載入完整設定並重新計算匯入同意旗標，會替換整份設定；控制台社群匯入改用上面的兩階段流程 |
 | `OPTIONS /api/*` | localhost / 127.0.0.1 的 CORS 預檢 |
 
 `PUT` 需送回最近讀取的 `revision`；伺服器成功存檔後遞增，舊 revision 回傳 `409`，避免多視窗互相覆寫。無效 schema、重複設定頁、重複控制鈕或超出模組範圍的索引回傳 `400`。存檔失敗時回傳 `500` 並保留原本執行中的設定。原子替換與上一版備份沿用 `AtomicProfileStore`。

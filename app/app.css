@@ -652,3 +652,30 @@ footer a {
 #details fieldset { min-width: 0; margin: 16px 0; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
 #details legend { padding: 0 8px; }
 .result { white-space: pre-line; overflow-wrap: anywhere; }
+
+.settings-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 24px; }
+.settings-tools section { padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
+.settings-tools h2, #import-dialog h2 { font-size: 20px; margin: 0 0 12px; }
+.settings-tools p, #import-dialog p { line-height: 1.7; font-size: 14px; }
+.settings-tools label, .file-label { display: grid; gap: 8px; margin: 16px 0; }
+.settings-tools input, #import-file { min-height: 44px; padding: 10px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: var(--card); color: var(--ink); }
+.settings-tools button, #import-dialog button { min-height: 48px; padding: 12px 16px; border: 1px solid var(--green); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+.settings-tools button:hover:enabled, #import-dialog button:hover:enabled { background: #edf6da; }
+.settings-tools .rule-buttons { margin: 16px 0; }
+.port-row { display: flex; align-items: center; gap: 8px; }
+#obs-port { width: 120px; }
+.settings-tools .clear-password { display: flex; align-items: center; }
+.clear-password input { width: 20px; min-height: 20px; accent-color: var(--green); }
+#obs-status, #sharing-status { overflow-wrap: anywhere; margin-top: 12px; }
+#import-dialog { width: min(720px, calc(100% - 32px)); max-height: 85vh; overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); color: var(--ink); }
+#import-dialog::backdrop { background: #203c2ab3; }
+.import-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#import-summary { font-weight: 650; color: var(--ink); }
+#import-risks { padding-left: 24px; overflow-wrap: anywhere; }
+#import-risks li { margin: 12px 0; line-height: 1.7; }
+.import-decisions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 20px; }
+#import-safe { background: var(--green); color: white; }
+#import-safe:hover:enabled { background: #305233; }
+:where(button, input, select, summary, a):focus-visible { outline: 3px solid var(--green); outline-offset: 3px; }
+@media (max-width: 850px) { .settings-tools { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .import-decisions { grid-template-columns: 1fr; } #import-dialog { padding: 18px; } }
