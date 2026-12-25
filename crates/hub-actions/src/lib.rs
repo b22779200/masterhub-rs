@@ -123,6 +123,8 @@ pub enum ActionKind {
         #[serde(default = "default_flash_seconds")]
         flash_seconds: u8,
     },
+    /// Switches off the screens and lights of the modules, until somebody touches one.
+    ScreensOff,
     /// Two actions that take turns. For a single control only, neither in a sequence nor in itself.
     Alternate {
         first: Box<ActionKind>,
@@ -156,6 +158,7 @@ impl ActionKind {
             | Self::SetBrightness { .. }
             | Self::StepBrightness { .. }
             | Self::TypeText { .. }
+            | Self::ScreensOff
             | Self::Timer { .. } => ActionSafetyClass::EverydayDirect,
         }
     }

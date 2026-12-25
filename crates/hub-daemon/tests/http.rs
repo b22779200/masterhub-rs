@@ -790,7 +790,10 @@ fn brightness_and_programs_never_touch_this_computer_in_a_test() {
     let (status, now) = f.request("GET", "/api/brightness", Value::Null);
     assert_eq!(
         (status, now),
-        (200, json!({"modules":null,"computer":[50]}))
+        (
+            200,
+            json!({"modules": null, "dark_when_away": true,"computer":[50]})
+        )
     );
     let put = |f: &mut Fixture, body: Value| f.request("PUT", "/api/brightness/modules", body);
     assert_eq!(put(&mut f, modules.clone()), (200, modules.clone()));

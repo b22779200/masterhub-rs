@@ -50,6 +50,7 @@ struct DaemonBackend {
     discord: Option<PipeSender>,
     streamlabs: Option<PipeSender>,
     timers: SharedTimers,
+    backlight: Option<Arc<Backlight>>,
     active_control: Option<(ModuleModel, u8)>,
     /// Which of two outputs the simulated computer uses.
     swapped: bool,
@@ -95,6 +96,13 @@ impl ActionBackend for DaemonBackend {
         self.active_control = Some((parsed, control_index));
     }
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
+        if let (ActionKind::ScreensOff, Some(backlight)) = (action, &self.backlight) {
+            backlight.switch_off();
+            return Ok(ActionOutcome {
+                executed: true,
+                summary: "裝置的螢幕和燈關了，碰一下就回來".into(),
+            });
+        }
         if let ActionKind::Timer {
             seconds,
             mode,
@@ -284,6 +292,7 @@ pub struct Server {
     wall: Arc<Wall>,
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
+    _away: Option<hub_win32::away::AwayWatcher>,
     timers: SharedTimers,
     now_playing: Arc<NowPlayingReader>,
     computer: bool,
@@ -352,9 +361,11 @@ impl Server {
         let now_playing = Arc::new(NowPlayingReader::new(!native));
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
+        let backlight = Arc::new(Backlight::open(&path));
         let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
             config.clone(),
             DaemonBackend {
+                backlight: Some(Arc::clone(&backlight)),
                 native,
                 obs: Some(obs.sender()),
                 discord: Some(discord.sender()),
@@ -394,7 +405,6 @@ impl Server {
         // Only once the port is ours: another copy could be using the same folder.
         let store_of_pictures = Arc::new(Mutex::new(PictureStore::open(&path, &config)));
         let wall = Arc::new(Wall::open(&path));
-        let backlight = Arc::new(Backlight::open(&path));
         let volume = Arc::new(services.volume);
         let gauges = Gauges::new(!native, services.computer, Arc::clone(&volume));
         let gauges = Arc::new(gauges);
@@ -423,6 +433,24 @@ impl Server {
             let mut log = activity.lock().unwrap_or_else(|e| e.into_inner());
             (log.first, log.after) = (Some(pictures.first()), Some(pictures.after()));
         }
+        let away = if native && services.computer {
+            let (backlight, tell) = (Arc::clone(&backlight), pictures.teller());
+            hub_win32::away::AwayWatcher::start(move |away| {
+                backlight.set_away(away);
+                tell(away);
+                // Windows waits a moment for this before the computer sleeps.
+                let started = Instant::now();
+                while away
+                    && backlight.is_dark()
+                    && !backlight.has_settled()
+                    && started.elapsed() < Duration::from_millis(1500)
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+        } else {
+            None
+        };
         let converter = Converter::new(&path);
         Ok(Self {
             listener,
@@ -445,6 +473,7 @@ impl Server {
             wall,
             gauges,
             backlight,
+            _away: away,
             timers,
             now_playing,
             computer: services.computer,
@@ -766,6 +795,11 @@ impl Server {
                 self.look_at_pictures();
                 return Ok(result);
             }
+            ("PUT", "/api/brightness/away") => {
+                let result = self.backlight.follow(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
             ("POST", "/api/brightness/computer") => return self.set_brightness(&req.body),
             ("GET", "/api/apps") => return Ok(self.apps()),
             ("POST", "/api/apps/icon") => return self.app_icon(&req.body),
@@ -986,7 +1020,7 @@ impl Server {
         let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
         json!({"events": activity::describe(&self.activity), "volume": volume,
             "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
-            "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
+            "dark": self.backlight.is_dark(), "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
             "knob_modes": self.knob_modes()})
     }
 
@@ -1023,7 +1057,8 @@ impl Server {
             (true, true) => hub_win32::brightness::levels(),
             _ => Vec::new(),
         };
-        json!({"modules": self.backlight.describe(), "computer": computer})
+        json!({"modules": self.backlight.describe(), "computer": computer,
+            "dark_when_away": self.backlight.follows()})
     }
 
     fn set_brightness(&self, raw: &[u8]) -> ApiResult {

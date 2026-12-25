@@ -8,6 +8,7 @@
 pub mod apps;
 pub mod audio;
 pub mod audio_endpoints;
+pub mod away;
 pub mod brightness;
 pub mod coexistence;
 pub mod console;
@@ -116,6 +117,9 @@ impl ActionBackend for Win32ActionBackend {
                     executed: true,
                     summary: "已輸入常用文字".to_string(),
                 })
+            }
+            ActionKind::ScreensOff => {
+                Err(ActionError::ExecutionFailed("這個動作要由引擎執行".into()))
             }
             ActionKind::Timer { .. } => Ok(ActionOutcome {
                 executed: true,

@@ -36,7 +36,7 @@ use std::{fs, io};
 
 /// The blocks of `app/model.js` in the order of the built-in pictures, with their short names.
 /// `tests/console.rs` compares both lists.
-pub const BLOCKS: [(&str, &str); 44] = [
+pub const BLOCKS: [(&str, &str); 45] = [
     ("play", "播放"),
     ("next", "下一首"),
     ("prev", "上一首"),
@@ -80,6 +80,7 @@ pub const BLOCKS: [(&str, &str); 44] = [
     ("page-first", "第一頁"),
     ("swap-output", "喇叭耳機"),
     ("alternate", "輪流"),
+    ("screens-off", "關螢幕"),
     ("other", "其他動作"),
 ];
 /// Made by `scripts/draw-default-faces.mjs`: for every block one picture without its name and one with it.
@@ -146,6 +147,7 @@ pub fn block_of(action: &BindingAction) -> &'static str {
             ActionKind::StepBrightness { .. } => "dimmer",
             ActionKind::TypeText { .. } => "type_text",
             ActionKind::Timer { .. } => "timer",
+            ActionKind::ScreensOff => "screens-off",
             ActionKind::ExternalPlugin {
                 plugin_id, action, ..
             } => {
@@ -632,6 +634,8 @@ const MOVED: Duration = Duration::from_millis(1500);
 #[derive(Clone, PartialEq, Debug)]
 enum Source {
     Blank,
+    /// As if the screen was off.
+    Dark,
     Reading(Reading),
     KeyReading(Reading),
     /// Red for a moment, over what is there otherwise.
@@ -751,8 +755,13 @@ impl Artist {
                 .ok()
             }
             Source::NowPlaying(song, speed) => song_face(song, *speed, side),
-            Source::Blank => {
-                let frame = fit(&SourceImage::from_rgb888(1, 1, &BLANK).ok()?, side)?;
+            Source::Blank | Source::Dark => {
+                let color = if *source == Source::Dark {
+                    [0; 3]
+                } else {
+                    BLANK
+                };
+                let frame = fit(&SourceImage::from_rgb888(1, 1, &color).ok()?, side)?;
                 AnimatedIcon::new(
                     vec![AnimationFrame {
                         frame,
@@ -1092,6 +1101,8 @@ struct Panel {
     film: Option<(Arc<Film>, Vec<Option<usize>>)>,
     /// The brightness that was sent.
     light: Option<u8>,
+    /// How bright the screen was before it was switched off, if the user has set nothing.
+    before: Option<u8>,
 }
 impl Panel {
     fn new(now: Instant, model: ModuleModel, simulated: bool) -> Self {
@@ -1108,6 +1119,7 @@ impl Panel {
             lent: false,
             film: None,
             light: None,
+            before: None,
         }
     }
     /// The others would fail as well. Waiting for the official software to end is no failure: that
@@ -1248,6 +1260,7 @@ impl<T: HidTransport> Keeper<T> {
             volume_percent,
             muted,
             alert_flash,
+            dark: self.backlight.is_dark(),
         };
         (self.lamps).round(
             &mut self.transport,
@@ -1279,7 +1292,8 @@ impl<T: HidTransport> Keeper<T> {
                 }
             }
         }
-        let film = self.wall.playing(now, &wishes.page);
+        let dark = light_ctx.dark;
+        let film = (self.wall.playing(now, &wishes.page)).filter(|_| !dark);
         let any_timer_active;
         let mut sources: HashMap<ModuleModel, Vec<Source>> = {
             let store = lock(&self.store);
@@ -1314,7 +1328,7 @@ impl<T: HidTransport> Keeper<T> {
                 .collect()
         };
         // Not while the film is there: the keys would change behind it for nothing.
-        let after = wishes.resting.as_ref().filter(|_| film.is_none());
+        let after = (wishes.resting.as_ref()).filter(|_| film.is_none() && !dark);
         let resting = self.wall.rest(now, after.map(|resting| resting.seconds));
         let resting = after.filter(|_| resting);
         for keys in sources.get_mut(&ModuleModel::M4315).into_iter() {
@@ -1357,6 +1371,11 @@ impl<T: HidTransport> Keeper<T> {
                 *source = Source::Failed(source.clone().into());
             }
         }
+        if dark {
+            for source in sources.values_mut().flatten() {
+                *source = Source::Dark;
+            }
+        }
         let mut any_animated = false;
         let mut artist = Artist::default();
         for (id, panel) in &mut self.panels {
@@ -1371,7 +1390,16 @@ impl<T: HidTransport> Keeper<T> {
                 panel.begin_again(now);
             }
             let (model, side) = (panel.model.clone(), screen(&panel.model).1);
-            let light = self.backlight.wanted(&model, now);
+            let mut light = self.backlight.wanted(&model, now);
+            if light.is_none() {
+                if dark && panel.before.is_none() && !panel.waits(now) {
+                    panel.before = self.transport.backlight(id);
+                }
+                light = panel.before;
+            }
+            if dark {
+                light = light.map(|_| 1);
+            }
             if let Some(percent) = light.filter(|_| light != panel.light && !panel.waits(now)) {
                 let command = DeviceCommand::SetBacklight { percent };
                 match self.transport.send_command(id, &command) {
@@ -1461,6 +1489,9 @@ impl<T: HidTransport> Keeper<T> {
                 break;
             }
         }
+        let sent = |panel: &Panel| panel.sent.iter().all(|sent| *sent);
+        self.backlight
+            .settle(dark && self.panels.values().all(sent));
         let mut panels: Vec<_> = self.panels.iter().collect();
         panels.sort_by_key(|(id, _)| *id);
         *lock(&self.status) = (panels.iter())
@@ -1470,7 +1501,9 @@ impl<T: HidTransport> Keeper<T> {
         let film_wait = film
             .filter(|_| self.panels.values().any(|p| p.film.is_some()))
             .and_then(|(film, elapsed)| film.frame_at(elapsed).1);
-        if any_timer_active || any_animated || !self.failed.is_empty() {
+        if dark {
+            None
+        } else if any_timer_active || any_animated || !self.failed.is_empty() {
             let anim_wait = Duration::from_millis(120);
             Some(film_wait.map_or(anim_wait, |d| d.min(anim_wait)))
         } else {
@@ -1660,6 +1693,7 @@ impl Pictures {
         let backlight = Arc::clone(&self.backlight);
         let tell = move |message| messages.as_ref().map(|m| m.send(message).is_ok());
         Box::new(move |control, gesture| {
+            let dark = backlight.is_dark();
             if backlight.touch() {
                 tell(Message::Look);
             }
@@ -1669,7 +1703,7 @@ impl Pictures {
                     if showing {
                         tell(Message::Look);
                     }
-                    showing
+                    showing || dark
                 }
                 (ModuleModel::M131E, Some(gesture)) => {
                     tell(Message::Moved(gesture));
@@ -1678,6 +1712,17 @@ impl Pictures {
                 _ => false,
             }
         })
+    }
+    /// For news about whether somebody is there. Coming back, nobody knows what the screens show:
+    /// the modules can have lost their power meanwhile.
+    pub fn teller(&self) -> impl Fn(bool) + Send + 'static {
+        let messages = self.messages.clone();
+        move |away| {
+            let message = if away { Message::Look } else { Message::Again };
+            if let Some(messages) = &messages {
+                let _ = messages.send(message);
+            }
+        }
     }
     pub fn after(&self) -> After {
         let messages = self.messages.clone();
@@ -1787,6 +1832,9 @@ mod tests {
         }
     }
     impl HidTransport for Hub {
+        fn backlight(&mut self, _: &str) -> Option<u8> {
+            Some(77)
+        }
         fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
             let all = VirtualHubTransport::full_six_module_kit().discover()?;
             let gone = self.gone.load(Ordering::SeqCst);
@@ -2328,6 +2376,46 @@ mod tests {
         assert_eq!(sent(&mut bench, 0), [(false, 80), (true, 60)]);
         lock(&bench.keeper.display).on_device_disconnected(PANEL);
         assert_eq!(sent(&mut bench, 0), [(false, 80)]);
+    }
+
+    #[test]
+    fn everything_goes_off_and_comes_back() {
+        let mut bench = Bench::new();
+        let light = Arc::clone(&bench.keeper.backlight);
+        let color = Light {
+            model: ModuleModel::M003K,
+            zone: 0,
+            color: [255, 0, 0],
+            effect: Glow::Steady,
+        };
+        bench.config.profiles[0].lights = vec![color];
+        let screens = |bench: &mut Bench| (bench.after(0).len(), bench.hub.take(DIAL).len());
+        assert_eq!(screens(&mut bench), (15, 1));
+        bench.hub.lights.lock().unwrap().clear();
+        light.set_away(true);
+        assert_eq!(screens(&mut bench), (15, 1));
+        assert!(light.has_settled());
+        assert!(bench.keeper.panels[PANEL]
+            .bound
+            .iter()
+            .all(|source| *source == Some(Source::Dark)));
+        let off = DeviceCommand::SetLightEffect {
+            zone: 0,
+            effect: hub_hal::LightEffect::Off,
+        };
+        let sent = std::mem::take(&mut *bench.hub.lights.lock().unwrap());
+        assert!(sent.iter().any(|(_, command)| *command == off));
+        let dim =
+            |(_, c): &&(String, DeviceCommand)| *c == DeviceCommand::SetBacklight { percent: 1 };
+        assert_eq!(sent.iter().filter(dim).count(), 2);
+        assert_eq!(screens(&mut bench), (0, 0), "nothing more to do");
+        light.set_away(false);
+        assert_eq!(screens(&mut bench), (15, 1));
+        let sent = std::mem::take(&mut *bench.hub.lights.lock().unwrap());
+        let back =
+            |(_, c): &&(String, DeviceCommand)| *c == DeviceCommand::SetBacklight { percent: 77 };
+        assert_eq!(sent.iter().filter(back).count(), 2, "as bright as before");
+        assert!(!light.has_settled());
     }
 
     #[test]

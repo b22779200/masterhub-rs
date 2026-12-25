@@ -807,7 +807,7 @@ function sentText(id) {
 function showSent() {
   // The screen that needs the most attention decides what is said.
   const place = $('sent'), panels = connected ? panelsNow() : [], state = ['failed', 'official_software', 'sending', 'wall', 'sent'].find(s => panels.some(p => p.state === s)), which = panels.filter(p => p.state === state), on = which.map(p => MODULES[p.model].name).join('、');
-  const text = !state ? '接上 15 鍵螢幕或螢幕旋鈕後，圖示和名字會自動出現在上面。' : { sent: `圖示已送出到${which[0].simulated ? '模擬的' : ''}${on}。`, sending: `正在把圖示送到${on}…`, wall: `${on}正在播拼圖牆，按任一顆鍵就會回到圖示。`, official_software: `官方軟體正在用${on}，等它結束後會自動送出圖示。`, failed: `圖示送不到${on}。請確認接線後，點圖上的那個模組，再按「再送一次」。` }[state];
+  const text = activity.dark && state ? '裝置的螢幕和燈現在關著，碰任何一顆就會回來。' : !state ? '接上 15 鍵螢幕或螢幕旋鈕後，圖示和名字會自動出現在上面。' : { sent: `圖示已送出到${which[0].simulated ? '模擬的' : ''}${on}。`, sending: `正在把圖示送到${on}…`, wall: `${on}正在播拼圖牆，按任一顆鍵就會回到圖示。`, official_software: `官方軟體正在用${on}，等它結束後會自動送出圖示。`, failed: `圖示送不到${on}。請確認接線後，點圖上的那個模組，再按「再送一次」。` }[state];
   if ($('picture-note').textContent !== text) $('picture-note').textContent = text;
   if (!place) return;
   const own = sentText(pictured()), failed = own.startsWith('送不出去'); if (place.textContent !== own) place.textContent = own;
@@ -1027,12 +1027,13 @@ function renderBright(box) {
   const now = bright.modules || { keys: 100, dial: 100, dim_after_seconds: null, dim_to: 10 }, level = bright.computer.length ? Math.round(bright.computer.reduce((sum, n) => sum + n, 0) / bright.computer.length) : null, slider = (id, text, value, min) => `<label class="field">${text}　<output id="${id}-text">${value}%</output><input class="slider" id="${id}" type="range" min="${min}" max="100" value="${value}"></label>`;
   const waits = [['', '不要自動變暗'], [60, '1 分鐘'], [300, '5 分鐘'], [600, '10 分鐘'], [1800, '30 分鐘'], [3600, '1 小時']]; if (now.dim_after_seconds && !waits.some(([n]) => n === now.dim_after_seconds)) waits.push([now.dim_after_seconds, `${now.dim_after_seconds} 秒`]);
   box.innerHTML = head('螢幕亮度', '每一組按鍵都一樣。') + `<div class="card"><h3>MasterHub 的螢幕</h3>${slider('light-keys', '15 鍵螢幕', now.keys, 1)}${slider('light-dial', '螢幕旋鈕', now.dial, 1)}
-    <label class="field">多久沒用就變暗？<select id="light-after">${waits.map(([n, text]) => `<option value="${n}" ${n === (now.dim_after_seconds ?? '') ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now.dim_after_seconds ? slider('light-dim', '變暗到', now.dim_to, 1) + '<p class="soft">碰任何一顆按鍵、旋鈕、滾輪或推桿就會亮回來，那一下也照樣有作用。</p>' : ''}${bright.modules ? '' : '<p class="soft">還沒設定過，現在是裝置自己的亮度。你一調整，之後就照這裡的。</p>'}</div>
+    <label class="field">多久沒用就變暗？<select id="light-after">${waits.map(([n, text]) => `<option value="${n}" ${n === (now.dim_after_seconds ?? '') ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now.dim_after_seconds ? slider('light-dim', '變暗到', now.dim_to, 1) + '<p class="soft">碰任何一顆按鍵、旋鈕、滾輪或推桿就會亮回來，那一下也照樣有作用。</p>' : ''}<label class="check"><input id="light-away" type="checkbox" ${bright.dark_when_away ? 'checked' : ''}>電腦鎖定、睡眠或螢幕關掉時，裝置的螢幕和燈也關掉</label><p class="soft">回來就自動恢復。想自己關，可以把「關掉裝置的螢幕和燈」放到一顆按鍵上，碰任何一顆就回來。</p>${bright.modules ? '' : '<p class="soft">還沒設定過，現在是裝置自己的亮度。你一調整，之後就照這裡的。</p>'}</div>
     <div class="card"><h3>電腦的螢幕</h3>${level === null ? '<p>這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕。</p>' : slider('light-computer', bright.computer.length > 1 ? `${bright.computer.length} 個螢幕一起` : '亮度', Math.max(5, level), 5)}<p class="soft">也可以讓旋鈕、滾輪、推桿或按鍵來調：點圖上的那一顆，選「電腦螢幕亮度」。</p></div>`;
   const wire = (id, send) => { const input = $(id); if (!input) return; input.oninput = () => { $(`${id}-text`).textContent = `${input.value}%`; clearTimeout(wire[id]); wire[id] = setTimeout(async () => { try { await send(Number(input.value)); } catch (error) { toast(error.detail || error.message); } }, 200); }; };
   const save = async more => { bright.modules = await api('brightness/modules', 'PUT', { ...now, ...more }); Object.assign(now, bright.modules); };
   wire('light-keys', keys => save({ keys })); wire('light-dial', dial => save({ dial })); wire('light-dim', dim_to => save({ dim_to }));
   wire('light-computer', async level => { await api('brightness/computer', 'POST', { level }); bright.computer = bright.computer.map(() => level); });
+  $('light-away').onchange = async event => { const on = event.target.checked; try { bright.dark_when_away = (await api('brightness/away', 'PUT', { on })).on; } catch (error) { event.target.checked = !on; toast(error.detail || error.message); } };
   $('light-after').onchange = async event => { try { await save({ dim_after_seconds: event.target.value ? Number(event.target.value) : null }); renderPanel(); } catch (error) { toast(error.detail || error.message); } };
 }
 

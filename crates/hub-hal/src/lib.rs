@@ -153,6 +153,10 @@ pub trait HidTransport: Send {
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError>;
     fn poll_input(&mut self, logical_id: &str) -> Result<Option<Vec<u8>>, HalError>;
     fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError>;
+    /// How bright the screen of a module is now, in percent, if it can tell.
+    fn backlight(&mut self, _logical_id: &str) -> Option<u8> {
+        None
+    }
     /// Gives every module back and waits until that is done. Nothing can be opened afterwards.
     fn release(&mut self) {}
 }
@@ -166,6 +170,9 @@ impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
     }
     fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError> {
         (**self).send_command(logical_id, command)
+    }
+    fn backlight(&mut self, logical_id: &str) -> Option<u8> {
+        (**self).backlight(logical_id)
     }
     fn release(&mut self) {
         (**self).release();

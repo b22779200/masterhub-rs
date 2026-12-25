@@ -106,7 +106,8 @@ const list = [
   ['page-prev', '上一頁', '上一頁', 'chevron-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'previous' })],
   ['page-first', '回第一頁', '第一頁', 'chevrons-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'first' })],
   ['swap-output', '喇叭和耳機來回換', '喇叭耳機', 'arrow-left-right', 'cyan', '聲音', () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
-  ['alternate', '兩個動作輪流做', '輪流', 'repeat', 'amber', '更多', () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true]
+  ['alternate', '兩個動作輪流做', '輪流', 'repeat', 'amber', '更多', () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true],
+  ['screens-off', '關掉裝置的螢幕和燈', '關螢幕', 'moon', 'violet', '更多', () => ({ type: 'screens_off' })]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
 export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
@@ -126,6 +127,7 @@ export function blockOf(action) {
   }
   if (action.type === 'step_brightness') return action.step < 0 ? ACTIONS.dimmer : ACTIONS.brighter;
   if (action.type === 'key_page') return ACTIONS[{ next: 'page-next', previous: 'page-prev', first: 'page-first' }[action.go]] || UNKNOWN;
+  if (action.type === 'screens_off') return ACTIONS['screens-off'];
   return { open_url: ACTIONS.web, switch_profile: ACTIONS.page }[action.type] || ACTIONS[action.type] || UNKNOWN;
 }
 /** The name as the key shows it, empty if the user does not want it there. */
@@ -259,6 +261,7 @@ export function describe(action, config, model) {
     case 'switch_profile': return `換到「${pageName(config.profiles.find(p => p.id === action.profile_id))}」`;
     case 'launch_app': return action.program ? `打開 ${programName(action.program) || '選好的程式'}` : '打開程式';
     case 'set_brightness': return `電腦螢幕亮度調到 ${action.level}%`;
+    case 'screens_off': return '關掉裝置的螢幕和燈，碰任何一顆就回來';
     case 'step_brightness': return `電腦螢幕${action.step < 0 ? '調暗' : '調亮'} ${Math.abs(action.step)}%`;
     case 'type_text': return action.text ? `打出「${[...action.text].slice(0, 18).join('')}${action.text.length > 18 ? '…' : ''}」` : '打出常用文字';
     case 'timer': {

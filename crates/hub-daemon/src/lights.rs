@@ -22,6 +22,8 @@ pub(crate) struct LightContext {
     pub volume_percent: Option<u8>,
     pub muted: bool,
     pub alert_flash: Option<[u8; 3]>,
+    /// All of them are off.
+    pub dark: bool,
 }
 
 struct Lamp {
@@ -82,7 +84,9 @@ impl Lamps {
             }
             for (zone, shown) in lamp.shown.iter_mut().enumerate() {
                 let zone = zone as u8;
-                let color = if let Some(flash_rgb) = context.alert_flash {
+                let color = if context.dark {
+                    Some(([0; 3], Glow::Steady))
+                } else if let Some(flash_rgb) = context.alert_flash {
                     Some((flash_rgb, Glow::Steady))
                 } else {
                     wanted

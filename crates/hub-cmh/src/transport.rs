@@ -301,6 +301,9 @@ fn usual_capabilities(model: &ModuleModel) -> HidCapabilities {
 }
 
 impl HidTransport for CmhTransport {
+    fn backlight(&mut self, logical_id: &str) -> Option<u8> {
+        self.status(logical_id).ok()?.backlight
+    }
     /// The modules that are plugged in, also while they are left to the official software.
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
         let mut listed = (self.0.list)()?;

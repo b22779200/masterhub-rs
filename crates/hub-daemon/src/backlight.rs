@@ -44,6 +44,26 @@ struct State {
     path: PathBuf,
     settings: Option<Settings>,
     touched: Instant,
+    /// Whether everything goes off while nobody sits at the computer.
+    follows: bool,
+    /// Nobody does now.
+    away: bool,
+    /// Somebody pressed the key for it.
+    off: bool,
+    /// Everything that was asked for is on the modules.
+    settled: bool,
+}
+const FOLLOWS: &str = "dark_when_away";
+impl State {
+    fn save(&self, settings: Option<Settings>, follows: bool) -> Result<(), (u16, &'static str)> {
+        let mut all = settings.map_or_else(|| json!({}), Settings::json);
+        all[FOLLOWS] = json!(follows);
+        let tmp = self.path.with_extension("tmp");
+        fs::create_dir_all(self.path.parent().unwrap_or(Path::new(".")))
+            .and_then(|()| fs::write(&tmp, all.to_string()))
+            .and_then(|()| fs::rename(&tmp, &self.path))
+            .map_err(|_| (500, "設定沒有存成功，請確認磁碟還有空間"))
+    }
 }
 pub(crate) struct Backlight(Mutex<State>);
 
@@ -51,11 +71,16 @@ impl Backlight {
     pub fn open(config_path: &Path) -> Self {
         let path = config_path.with_file_name("backlight.json");
         let raw = fs::read(&path).ok();
-        let settings = raw.and_then(|raw| serde_json::from_slice(&raw).ok());
+        let saved: Option<Value> = raw.and_then(|raw| serde_json::from_slice(&raw).ok());
+        let follows = saved.as_ref().and_then(|saved| saved[FOLLOWS].as_bool());
         Self(Mutex::new(State {
             path,
-            settings: settings.as_ref().and_then(Settings::from),
+            settings: saved.as_ref().and_then(Settings::from),
             touched: Instant::now(),
+            follows: follows.unwrap_or(true),
+            away: false,
+            off: false,
+            settled: false,
         }))
     }
     fn state(&self) -> MutexGuard<'_, State> {
@@ -78,13 +103,49 @@ impl Backlight {
             level
         })
     }
-    /// Somebody uses a module. Whether the screens were dim.
+    /// Somebody uses a module. Whether the screens were dim or off.
     pub fn touch(&self) -> bool {
         let mut state = self.state();
         let quiet = state.touched.elapsed().as_secs();
         state.touched = Instant::now();
         let after = state.settings.and_then(|settings| settings.dim_after);
-        after.is_some_and(|after| quiet >= after)
+        std::mem::take(&mut state.off) || after.is_some_and(|after| quiet >= after)
+    }
+    /// Whether the screens and lights are off altogether.
+    pub fn is_dark(&self) -> bool {
+        let state = self.state();
+        state.off || state.away && state.follows
+    }
+    /// Until somebody uses a module.
+    pub fn switch_off(&self) {
+        let mut state = self.state();
+        (state.off, state.settled) = (true, false);
+    }
+    /// Nobody sits at the computer, or somebody is back.
+    pub fn set_away(&self, away: bool) {
+        let mut state = self.state();
+        (state.away, state.settled, state.touched) = (away, false, Instant::now());
+        state.off &= away;
+    }
+    pub fn settle(&self, settled: bool) {
+        self.state().settled = settled;
+    }
+    /// Whether it is dark on the modules as well.
+    pub fn has_settled(&self) -> bool {
+        self.state().settled
+    }
+    pub fn follows(&self) -> bool {
+        self.state().follows
+    }
+    /// `{"on": …}`
+    pub fn follow(&self, raw: &[u8]) -> ApiResult {
+        let body: Option<Value> = serde_json::from_slice(raw).ok();
+        let on = body.and_then(|body| body["on"].as_bool());
+        let on = on.ok_or((400, "請填要或不要"))?;
+        let mut state = self.state();
+        state.save(state.settings, on)?;
+        state.follows = on;
+        Ok(json!({"on": on}))
     }
     /// `null` until the user has set something.
     pub fn describe(&self) -> Value {
@@ -95,11 +156,7 @@ impl Backlight {
         let settings = body.as_ref().and_then(Settings::from);
         let settings = settings.ok_or((400, "亮度請填 1 到 100"))?;
         let mut state = self.state();
-        let tmp = state.path.with_extension("tmp");
-        fs::create_dir_all(state.path.parent().unwrap_or(Path::new(".")))
-            .and_then(|()| fs::write(&tmp, settings.json().to_string()))
-            .and_then(|()| fs::rename(&tmp, &state.path))
-            .map_err(|_| (500, "設定沒有存成功，請確認磁碟還有空間"))?;
+        state.save(Some(settings), state.follows)?;
         (state.settings, state.touched) = (Some(settings), Instant::now());
         Ok(settings.json())
     }
@@ -135,6 +192,25 @@ mod tests {
         assert!(!light.touch());
         light.put(set.replace("60", "null").as_bytes()).unwrap();
         assert_eq!(at(&keys, 9000), Some(80));
+
+        // Off by the key until something is touched, and off while nobody is there.
+        assert!(!light.is_dark());
+        light.switch_off();
+        assert!(light.is_dark() && light.touch() && !light.is_dark() && !light.touch());
+        light.set_away(true);
+        assert!(
+            !light.touch() && light.is_dark(),
+            "nobody is there to see it"
+        );
+        light.switch_off();
+        light.set_away(false);
+        assert!(!light.is_dark());
+        assert_eq!(light.follow(b"{}").unwrap_err().0, 400);
+        light.follow(br#"{"on": false}"#).unwrap();
+        let light = Backlight::open(&config);
+        light.set_away(true);
+        assert!(!light.is_dark() && !light.follows());
+        assert_eq!(light.wanted(&keys, now), Some(80), "nothing else is lost");
         fs::remove_dir_all(folder).unwrap();
     }
 }

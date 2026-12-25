@@ -127,6 +127,7 @@ fn assess_one(action: &ActionKind, step: Option<usize>) -> Option<RiskyAction> {
         | ActionKind::SetBrightness { .. }
         | ActionKind::StepBrightness { .. }
         | ActionKind::TypeText { .. }
+        | ActionKind::ScreensOff
         | ActionKind::Timer { .. } => return None,
     };
     Some(RiskyAction {
