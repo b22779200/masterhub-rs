@@ -5,6 +5,7 @@
 //! - Never hardcodes input/output/feature report byte lengths.
 //! - Never exposes raw USB HID device paths or serial numbers outside this module.
 
+#[cfg(windows)]
 use crate::privacy::OpaqueIdHasher;
 use hub_hal::{DeviceDescriptor, HalError, HidCapabilities, HidTransport, ModuleModel};
 use std::collections::HashMap;
@@ -14,10 +15,12 @@ pub const COOLER_MASTER_VID: u16 = 0x2516;
 
 /// Native user-mode Windows HID transport.
 pub struct Win32HidTransport {
+    #[cfg(windows)]
     vid: u16,
+    #[cfg(windows)]
     hasher: OpaqueIdHasher,
     /// Private mapping from sanitized logical ID to raw OS HID path (never exported).
-    raw_paths: Mutex<HashMap<String, String>>,
+    raw_paths: Mutex<HashMap<String, DiscoveredDevice>>,
 }
 
 impl Default for Win32HidTransport {
@@ -28,8 +31,12 @@ impl Default for Win32HidTransport {
 
 impl Win32HidTransport {
     pub fn new(vid: u16) -> Self {
+        #[cfg(not(windows))]
+        let _ = vid;
         Self {
+            #[cfg(windows)]
             vid,
+            #[cfg(windows)]
             hasher: OpaqueIdHasher::with_random_session_salt(),
             raw_paths: Mutex::new(HashMap::new()),
         }
@@ -69,40 +76,218 @@ impl HidTransport for Win32HidTransport {
     }
 
     fn poll_input(&mut self, logical_id: &str) -> Result<Option<Vec<u8>>, HalError> {
-        let exists = self
-            .raw_paths
-            .lock()
-            .map(|m| m.contains_key(logical_id))
-            .unwrap_or(false);
-        if !exists {
-            return Err(HalError::DeviceNotFound(logical_id.to_string()));
+        let device = self.device(logical_id)?;
+        #[cfg(windows)]
+        {
+            native_io(&device, Operation::Read, &[])
         }
-        // Async overlapped HID read loop connects here when live hardware mode is active.
-        Ok(None)
+        #[cfg(not(windows))]
+        {
+            let _ = device;
+            Ok(None)
+        }
     }
-
-    fn write_output(&mut self, logical_id: &str, _payload: &[u8]) -> Result<(), HalError> {
-        let exists = self
-            .raw_paths
-            .lock()
-            .map(|m| m.contains_key(logical_id))
-            .unwrap_or(false);
-        if !exists {
-            return Err(HalError::DeviceNotFound(logical_id.to_string()));
+    fn write_output(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
+        let device = self.device(logical_id)?;
+        validate_length(payload, device.capabilities.output_report_bytes)?;
+        #[cfg(windows)]
+        {
+            native_io(&device, Operation::Output, payload)?;
         }
         Ok(())
     }
-
-    fn write_feature(&mut self, logical_id: &str, _payload: &[u8]) -> Result<(), HalError> {
-        let exists = self
-            .raw_paths
-            .lock()
-            .map(|m| m.contains_key(logical_id))
-            .unwrap_or(false);
-        if !exists {
-            return Err(HalError::DeviceNotFound(logical_id.to_string()));
+    fn write_feature(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
+        let device = self.device(logical_id)?;
+        validate_length(payload, device.capabilities.feature_report_bytes)?;
+        #[cfg(windows)]
+        {
+            native_io(&device, Operation::Feature, payload)?;
         }
         Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct DiscoveredDevice {
+    #[cfg(windows)]
+    path: String,
+    capabilities: HidCapabilities,
+}
+impl Win32HidTransport {
+    fn device(&self, logical_id: &str) -> Result<DiscoveredDevice, HalError> {
+        self.raw_paths
+            .lock()
+            .map_err(|_| io_error("HID device state unavailable", std::io::ErrorKind::Other))?
+            .get(logical_id)
+            .cloned()
+            .ok_or_else(|| HalError::DeviceNotFound("unknown logical device".into()))
+    }
+}
+fn io_error(message: &str, kind: std::io::ErrorKind) -> HalError {
+    HalError::Io(std::io::Error::new(kind, message))
+}
+fn validate_length(payload: &[u8], max: usize) -> Result<(), HalError> {
+    if payload.len() > max {
+        return Err(HalError::ReportTooLarge {
+            actual: payload.len(),
+            max,
+        });
+    }
+    if payload.is_empty() || max == 0 {
+        return Err(io_error(
+            "HID report requires a report ID and supported capability",
+            std::io::ErrorKind::InvalidInput,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+enum Operation {
+    Read,
+    Output,
+    Feature,
+}
+
+/// Each call owns its handle, event, OVERLAPPED and buffers until completion.
+/// A bounded read returns None after cancellation has been drained, so no OS operation
+/// can outlive Rust storage. No native path/error text crosses this boundary.
+#[cfg(windows)]
+fn native_io(
+    device: &DiscoveredDevice,
+    operation: Operation,
+    payload: &[u8],
+) -> Result<Option<Vec<u8>>, HalError> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Devices::HumanInterfaceDevice::HidD_SetFeature;
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ACCESS_DENIED, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED,
+        ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    };
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    };
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+    struct Handle(HANDLE);
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+    let path: Vec<u16> = device.path.encode_utf16().chain(Some(0)).collect();
+    let access = match operation {
+        Operation::Read => GENERIC_READ.0,
+        _ => GENERIC_WRITE.0,
+    };
+    // SAFETY: Valid terminated path; handles have RAII cleanup; buffers and OVERLAPPED
+    // remain live until completion, including the cancellation path.
+    unsafe {
+        let handle = Handle(CreateFileW(PCWSTR(path.as_ptr()), access, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None).map_err(|error| {
+            let code = error.code();
+            if code == ERROR_ACCESS_DENIED.to_hresult() || code == ERROR_SHARING_VIOLATION.to_hresult() {
+                io_error("HID access denied or device busy; close competing hardware software and retry", std::io::ErrorKind::PermissionDenied)
+            } else { io_error("HID device could not be opened; reconnect and rediscover", std::io::ErrorKind::NotConnected) }
+        })?);
+        let limit = match operation {
+            Operation::Read => device.capabilities.input_report_bytes,
+            Operation::Output => device.capabilities.output_report_bytes,
+            Operation::Feature => device.capabilities.feature_report_bytes,
+        };
+        if limit == 0 || limit > u32::MAX as usize {
+            return Err(io_error(
+                "unsupported HID report capability",
+                std::io::ErrorKind::InvalidInput,
+            ));
+        }
+        let mut buffer = vec![0u8; limit];
+        if !matches!(operation, Operation::Read) {
+            buffer[..payload.len()].copy_from_slice(payload);
+        }
+        if matches!(operation, Operation::Feature) {
+            if !HidD_SetFeature(handle.0, buffer.as_ptr().cast(), buffer.len() as u32) {
+                return Err(io_error(
+                    "HID feature write failed",
+                    std::io::ErrorKind::Other,
+                ));
+            }
+            return Ok(None);
+        }
+        let event = Handle(
+            CreateEventW(None, true, false, PCWSTR::null()).map_err(|_| {
+                io_error(
+                    "HID completion event unavailable",
+                    std::io::ErrorKind::Other,
+                )
+            })?,
+        );
+        let mut overlapped = OVERLAPPED {
+            hEvent: event.0,
+            ..Default::default()
+        };
+        let read = matches!(operation, Operation::Read);
+        let started = if read {
+            ReadFile(handle.0, Some(&mut buffer), None, Some(&mut overlapped))
+        } else {
+            WriteFile(handle.0, Some(&buffer), None, Some(&mut overlapped))
+        };
+        if let Err(error) = started {
+            if error.code() != ERROR_IO_PENDING.to_hresult() {
+                return Err(io_error(
+                    "HID report operation failed",
+                    std::io::ErrorKind::Other,
+                ));
+            }
+        }
+        let wait = WaitForSingleObject(event.0, if read { 5 } else { 1000 });
+        if wait != WAIT_OBJECT_0 {
+            let _ = CancelIoEx(handle.0, Some(&overlapped));
+            let mut transferred = 0;
+            let completed = GetOverlappedResult(handle.0, &overlapped, &mut transferred, true);
+            // Completion may race cancellation; preserve a report that did complete.
+            if completed.is_ok() {
+                if read {
+                    buffer.truncate(transferred as usize);
+                    return Ok(Some(buffer));
+                }
+                if transferred as usize == limit {
+                    return Ok(None);
+                }
+            }
+            if wait != WAIT_TIMEOUT
+                || completed.is_err_and(|e| e.code() != ERROR_OPERATION_ABORTED.to_hresult())
+            {
+                return Err(io_error(
+                    "HID report wait or completion failed",
+                    std::io::ErrorKind::Other,
+                ));
+            }
+            return if read {
+                Ok(None)
+            } else {
+                Err(io_error(
+                    "HID output timed out or was incomplete",
+                    std::io::ErrorKind::TimedOut,
+                ))
+            };
+        }
+        let mut transferred = 0;
+        GetOverlappedResult(handle.0, &overlapped, &mut transferred, false)
+            .map_err(|_| io_error("HID report completion failed", std::io::ErrorKind::Other))?;
+        if read {
+            buffer.truncate(transferred as usize);
+            Ok(Some(buffer))
+        } else if transferred as usize != limit {
+            Err(io_error(
+                "HID output was incomplete",
+                std::io::ErrorKind::WriteZero,
+            ))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -110,7 +295,7 @@ impl HidTransport for Win32HidTransport {
 fn discover_windows_hid(
     target_vid: u16,
     hasher: &OpaqueIdHasher,
-    raw_paths: &Mutex<HashMap<String, String>>,
+    raw_paths: &Mutex<HashMap<String, DiscoveredDevice>>,
 ) -> Result<Vec<DeviceDescriptor>, HalError> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
@@ -141,7 +326,14 @@ fn discover_windows_hid(
             None,
             DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
         ) else {
-            return Ok(descriptors);
+            raw_paths
+                .lock()
+                .map_err(|_| io_error("HID device state unavailable", std::io::ErrorKind::Other))?
+                .clear();
+            return Err(io_error(
+                "HID enumeration could not be started",
+                std::io::ErrorKind::Other,
+            ));
         };
 
         let mut index = 0u32;
@@ -170,7 +362,9 @@ fn discover_windows_hid(
                 continue;
             }
 
-            let mut buffer = vec![0u8; required_size as usize];
+            // Allocate suitably aligned storage for the SetupAPI detail structure.
+            let mut buffer =
+                vec![0usize; (required_size as usize).div_ceil(std::mem::size_of::<usize>())];
             let detail = buffer.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
             (*detail).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
 
@@ -248,23 +442,27 @@ fn discover_windows_hid(
                             attrs.ProductID,
                         );
                         let logical_id = hasher.logical_id(&model, &raw_path);
-                        let display_name = if product_name.is_empty() {
-                            format!("MasterHUB {}", model.as_code())
-                        } else {
-                            product_name
+                        // Export only a known model label, never arbitrary firmware strings.
+                        let display_name = format!("MasterHUB {}", model.as_code());
+                        let capabilities = HidCapabilities {
+                            input_report_bytes: usize::from(caps.InputReportByteLength),
+                            output_report_bytes: usize::from(caps.OutputReportByteLength),
+                            feature_report_bytes: usize::from(caps.FeatureReportByteLength),
+                            usage_page: caps.UsagePage,
+                            usage: caps.Usage,
                         };
-                        path_map.insert(logical_id.clone(), raw_path);
+                        path_map.insert(
+                            logical_id.clone(),
+                            DiscoveredDevice {
+                                path: raw_path,
+                                capabilities: capabilities.clone(),
+                            },
+                        );
                         descriptors.push(DeviceDescriptor {
                             logical_id,
                             model,
                             display_name,
-                            capabilities: HidCapabilities {
-                                input_report_bytes: usize::from(caps.InputReportByteLength),
-                                output_report_bytes: usize::from(caps.OutputReportByteLength),
-                                feature_report_bytes: usize::from(caps.FeatureReportByteLength),
-                                usage_page: caps.UsagePage,
-                                usage: caps.Usage,
-                            },
+                            capabilities,
                             simulated: false,
                         });
                     }
@@ -277,9 +475,10 @@ fn discover_windows_hid(
         let _ = SetupDiDestroyDeviceInfoList(dev_info);
     }
 
-    if let Ok(mut guard) = raw_paths.lock() {
-        *guard = path_map;
-    }
+    *raw_paths
+        .lock()
+        .map_err(|_| io_error("HID device state unavailable", std::io::ErrorKind::Other))? =
+        path_map;
 
     Ok(descriptors)
 }
@@ -287,6 +486,76 @@ fn discover_windows_hid(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fake_device(limit: usize) -> DiscoveredDevice {
+        DiscoveredDevice {
+            #[cfg(windows)]
+            path: "nonexistent-test-device".into(),
+            capabilities: HidCapabilities {
+                input_report_bytes: limit,
+                output_report_bytes: limit,
+                feature_report_bytes: limit,
+                usage_page: 0,
+                usage: 0,
+            },
+        }
+    }
+    #[test]
+    fn oversized_reports_are_blocked_before_opening_device() {
+        let mut transport = Win32HidTransport::default();
+        for limit in [1, 64, 320] {
+            transport
+                .raw_paths
+                .lock()
+                .unwrap()
+                .insert("sim".into(), fake_device(limit));
+            for error in [
+                transport
+                    .write_output("sim", &vec![0; limit + 1])
+                    .unwrap_err(),
+                transport
+                    .write_feature("sim", &vec![0; limit + 1])
+                    .unwrap_err(),
+            ] {
+                assert!(
+                    matches!(error, HalError::ReportTooLarge {actual, max} if actual == limit+1 && max == limit)
+                );
+            }
+            assert!(validate_length(&vec![0; limit], limit).is_ok());
+        }
+        assert!(validate_length(&[], 0).is_err());
+    }
+    #[test]
+    fn unknown_device_is_safe_and_does_not_echo_untrusted_ids() {
+        let mut transport = Win32HidTransport::default();
+        let untrusted = "untrusted-device-identifier";
+        for error in [
+            transport.poll_input(untrusted).unwrap_err(),
+            transport.write_output(untrusted, &[0]).unwrap_err(),
+            transport.write_feature(untrusted, &[0]).unwrap_err(),
+        ] {
+            assert!(matches!(error, HalError::DeviceNotFound(_)));
+            assert!(!error.to_string().contains(untrusted));
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn open_failure_is_structured_and_sanitized() {
+        let mut transport = Win32HidTransport::default();
+        transport
+            .raw_paths
+            .lock()
+            .unwrap()
+            .insert("sim".into(), fake_device(64));
+        for error in [
+            transport.poll_input("sim").unwrap_err(),
+            transport.write_output("sim", &[0]).unwrap_err(),
+            transport.write_feature("sim", &[0]).unwrap_err(),
+        ] {
+            assert!(matches!(error, HalError::Io(_)));
+            assert!(!error.to_string().contains("nonexistent-test-device"));
+        }
+    }
 
     #[test]
     fn product_classifier_identifies_all_six_modules_and_unknown() {

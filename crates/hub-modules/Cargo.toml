@@ -9,3 +9,4 @@ repository.workspace = true
 hub-hal = { path = "../hub-hal" }
 serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true

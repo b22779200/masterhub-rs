@@ -81,6 +81,7 @@ dependencies = [
  "hub-hal",
  "serde",
  "thiserror",
+ "toml",
 ]
 
 [[package]]
