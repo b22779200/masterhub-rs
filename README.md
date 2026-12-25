@@ -49,7 +49,7 @@ The ~6 MiB resident footprint is a design budget, not a universal verified bench
 
 All six models have virtual coverage. Native Windows transport exists; physical firmware, display uploads, RGB and calibration still require validation. Linux CI checks portable logic, not native Linux hardware support.
 
-## 11 個 crate 的架構 / Workspace architecture
+## 12 個 crate 的架構 / Workspace architecture
 
 | Crate | 職責 / Responsibility |
 | --- | --- |
@@ -60,12 +60,13 @@ All six models have virtual coverage. Native Windows transport exists; physical 
 | `hub-flow` | 按鍵路由、設定保存與防卡鍵 / dispatch and storage |
 | `hub-macros` | 多步驟動作、取消與安全釋放 / macros |
 | `hub-profiles` | 匯入審查、同意確認與乾淨匯出 / safe sharing |
-| `hub-integrations` | 本機 OBS WebSocket v5、憑證與其他服務動作模型 / integrations |
+| `hub-integrations` | 本機 OBS WebSocket v5、憑證、Discord RPC／Streamlabs 協定客戶端與 Twitch 動作模型 / integrations |
+| `hub-autostart` | 單一實例保護、目前使用者登入自啟與去識別化診斷 / instance guard, HKCU Run and diagnostics |
 | `hub-win32` | Windows HID、音訊、輸入、前景程式與系統匣 / OS adapters |
 | `hub-tray` | 中英文系統匣狀態與命令 / tray state model |
 | `hub-daemon` | 本機 HTTP API、控制台與背景引擎 / local server |
 
-`app/` 為瀏覽器控制台，`config/` 為硬體描述，`scripts/` 為安全檢查、啟動與打包。Discord／Streamlabs／Twitch 的動作模型不表示已有完整連線體驗。
+`app/` 為瀏覽器控制台，`config/` 為硬體描述，`scripts/` 為安全檢查、啟動與打包。Discord／Streamlabs 已有協定客戶端，但尚未接通實際桌面通道；Twitch 目前只有動作模型。`hub-autostart` 提供不需 UAC 的 HKCU Run 支援元件，並不表示此啟動器會自動設定登入自啟。
 
 ## 資安與零 UAC / Security
 

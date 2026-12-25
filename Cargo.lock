@@ -117,6 +117,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-autostart"
+version = "0.1.0"
+dependencies = [
+ "hub-actions",
+ "hub-daemon",
+ "hub-flow",
+ "hub-hal",
+ "hub-integrations",
+ "hub-profiles",
+ "hub-win32",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "windows",
+]
+
+[[package]]
 name = "hub-daemon"
 version = "0.1.0"
 dependencies = [

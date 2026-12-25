@@ -1,8 +1,9 @@
-//! Action models for services that have no plugin yet.
+//! Action models for Discord, Streamlabs and Twitch.
 
 use crate::redact::public_text;
 use crate::IntegrationError;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// Longest marker description that Twitch accepts.
 const MAX_MARKER_CHARS: usize = 140;
@@ -34,7 +35,8 @@ pub enum VoiceMode {
     VoiceActivity,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `Debug` leaves out the channel, so that a log does not point to a private server.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DiscordAction {
     ToggleMute,
@@ -95,6 +97,13 @@ impl DiscordAction {
             },
             other => other.clone(),
         }
+    }
+}
+
+impl fmt::Debug for DiscordAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let public = serde_json::to_string(&self.sanitized_for_export()).map_err(|_| fmt::Error)?;
+        write!(f, "DiscordAction({public})")
     }
 }
 
@@ -227,6 +236,10 @@ mod tests {
         assert_eq!(
             action.sanitized_for_export().validate(),
             Err(MissingField("channel_id"))
+        );
+        assert_eq!(
+            format!("{action:?}"),
+            r#"DiscordAction({"type":"select_voice_channel","channel_id":""})"#
         );
     }
 }
