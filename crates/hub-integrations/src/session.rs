@@ -263,6 +263,12 @@ impl<P: Protocol> Session<P> {
         self.results.push_back(ActionResult { id, result });
     }
 
+    /// Id of the request that the service has to answer next. Work that goes on in the
+    /// background is not one.
+    pub(crate) fn open_request(&self) -> Option<u64> {
+        self.active.as_ref().map(|active| active.request)
+    }
+
     pub(crate) fn next_outgoing(&mut self) -> Option<String> {
         self.outgoing.pop_front()
     }

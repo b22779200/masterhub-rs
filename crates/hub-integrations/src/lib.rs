@@ -9,7 +9,9 @@
 //! - [`SecretStore`]: where passwords and tokens live, apart from `profiles.json`.
 //!   [`OsSecretStore`] keeps them in Windows Credential Manager.
 //! - [`DiscordRpcClient`] in a [`DiscordIpc`], and [`StreamlabsClient`]: the same for the
-//!   desktop apps of Discord and Streamlabs. Nothing opens their pipes yet.
+//!   desktop apps of Discord and Streamlabs.
+//! - [`DiscordPipeRunner`] and [`StreamlabsPipeRunner`]: move their messages over the named
+//!   pipe of the app on this computer. A [`PipeConnector`] can put anything else in its place.
 //!
 //! Twitch has an action model only.
 
@@ -18,12 +20,14 @@ mod base64;
 mod discord;
 mod obs;
 mod os_secret;
+mod pipe;
 mod plugin;
 mod redact;
 mod secret;
 mod services;
 mod session;
 mod streamlabs;
+mod timed;
 mod ws;
 
 pub use action::{IntegrationAction, IntegrationKind};
@@ -37,6 +41,9 @@ pub use obs::{
     OBS_RPC_VERSION,
 };
 pub use os_secret::OsSecretStore;
+pub use pipe::{
+    DiscordPipeRunner, LocalPipes, PipeConnector, PipeStream, PipeTimeouts, StreamlabsPipeRunner,
+};
 pub use plugin::{
     ActionId, ActionResult, ConnectionState, Diagnostics, IntegrationPlugin, IntegrationRegistry,
 };
@@ -94,7 +101,9 @@ pub enum ConnectionError {
     RemoteNotAllowed,
     #[error("the address must be localhost or an IP address, with a port")]
     InvalidAddress,
-    #[error("the network connection failed: {0}")]
+    #[error("the program is not running on this computer")]
+    NotRunning,
+    #[error("the connection failed: {0}")]
     Network(std::io::ErrorKind),
     #[error("no answer in time")]
     TimedOut,

@@ -8,7 +8,9 @@
 
 mod client;
 mod line;
+mod link;
 mod message;
 
 pub use client::StreamlabsClient;
 pub use line::{encode_streamlabs_line, StreamlabsLineDecoder, MAX_STREAMLABS_LINE_BYTES};
+pub use link::StreamlabsLink;

@@ -1,6 +1,9 @@
 use super::client::DiscordRpcClient;
 use super::frame::{DiscordFrame, DiscordFrameDecoder, DiscordOpcode};
-use crate::{ConnectionError, ConnectionState, IntegrationError, IntegrationPlugin};
+use crate::pipe::PipeLink;
+use crate::{
+    ConnectionError, ConnectionState, IntegrationError, IntegrationPlugin, Secret, SecretKey,
+};
 use serde::Deserialize;
 use serde_json::json;
 use std::fmt;
@@ -8,7 +11,8 @@ use std::fmt;
 /// What goes over the pipe: the handshake, the frames around the messages of a
 /// [`DiscordRpcClient`], and the answers to pings.
 ///
-/// It opens no pipe itself. The caller connects to `\\.\pipe\discord-ipc-0` (up to `-9`),
+/// It opens no pipe itself; [`DiscordPipeRunner`](crate::DiscordPipeRunner) does. Another
+/// caller connects to `\\.\pipe\discord-ipc-0` (up to `-9`),
 /// calls [`opened`](Self::opened), and from then on writes what
 /// [`take_outgoing`](Self::take_outgoing) returns and passes what it reads to
 /// [`receive`](Self::receive).
@@ -113,6 +117,49 @@ impl DiscordIpc {
             }
         }
         Ok(())
+    }
+}
+
+impl PipeLink for DiscordIpc {
+    type Client = DiscordRpcClient;
+    /// The first Discord on this computer takes 0, a second one 1, and so on.
+    const NAMES: &'static [&'static str] = &[
+        "discord-ipc-0",
+        "discord-ipc-1",
+        "discord-ipc-2",
+        "discord-ipc-3",
+        "discord-ipc-4",
+        "discord-ipc-5",
+        "discord-ipc-6",
+        "discord-ipc-7",
+        "discord-ipc-8",
+        "discord-ipc-9",
+    ];
+    const TOKEN: SecretKey = SecretKey::DiscordToken;
+
+    fn client(&self) -> &DiscordRpcClient {
+        &self.client
+    }
+    fn client_mut(&mut self) -> &mut DiscordRpcClient {
+        &mut self.client
+    }
+    fn set_token(&mut self, token: Option<Secret>) {
+        self.client.set_token(token);
+    }
+    fn open_request(&self) -> Option<u64> {
+        self.client.open_request()
+    }
+    fn opened(&mut self) {
+        self.opened();
+    }
+    fn receive(&mut self, bytes: &[u8]) -> Result<(), ConnectionError> {
+        self.receive(bytes)
+    }
+    fn closed(&mut self) {
+        self.closed();
+    }
+    fn take_outgoing(&mut self) -> Result<Vec<u8>, ConnectionError> {
+        self.take_outgoing()
     }
 }
 

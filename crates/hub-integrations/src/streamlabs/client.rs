@@ -30,6 +30,10 @@ impl StreamlabsClient {
         self.session.credential_changed();
     }
 
+    pub(crate) fn open_request(&self) -> Option<u64> {
+        self.session.open_request()
+    }
+
     fn handle(&mut self, message: Incoming) -> Result<(), IntegrationError> {
         match (self.session.phase(), message) {
             (Phase::Authenticating, Incoming::Answer { id, answer })
