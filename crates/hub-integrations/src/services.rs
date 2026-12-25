@@ -147,7 +147,7 @@ impl StreamlabsAction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TwitchAction {
     CreateMarker {
@@ -162,6 +162,12 @@ pub enum TwitchAction {
         seconds: u16,
     },
     SnoozeNextAd,
+}
+
+impl fmt::Debug for TwitchAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TwitchAction(<redacted>)")
+    }
 }
 
 impl TwitchAction {
