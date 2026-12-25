@@ -1,0 +1,82 @@
+# Windows native background engine
+
+```text
+hub-daemon --serve --mode native --tray --port 17890
+```
+
+The optional tray uses the existing `windows` crate and Win32 directly:
+`RegisterClassW`, a hidden top-level `CreateWindowExW` window,
+`Shell_NotifyIconW`, `CreatePopupMenu`, and `TrackPopupMenuEx`. There is no
+WebView, external GUI framework, or additional crates.io dependency. The
+daemon and its native input loop keep running when the browser is closed.
+`--tray` also works in virtual mode. Without `--tray`, the service remains
+headless. On non-Windows hosts, requesting the tray returns an explicit
+unsupported-platform error; native HID discovery safely returns no devices.
+
+The right-click menu mirrors `hub-tray`, including nested profiles, checked
+selection, separators and disabled entries. Native command IDs belong to one
+menu snapshot and map to `TrayCommand`, the public API exposed by `hub-tray`
+(there is no `MenuItemId` type in that crate). Commands are validated again by
+`TrayController::activate()` before execution. Double-click opens only the
+controller-generated `http://127.0.0.1:<port>` address through the existing
+safe browser-launch backend. The tooltip comes exclusively from
+`StatusSummary`, with at most 127 UTF-16 code units plus a terminating zero;
+it never includes profile names, paths, serial numbers or raw device IDs.
+Explorer restart broadcasts re-add the icon. The icon is removed before its
+window is destroyed. Tray creation, message pumping and shutdown belong to
+the same server thread.
+
+Native mode starts two small Rust threads: HID polling and action execution.
+Discovery runs every two seconds, with no-device waits of 250 ms and active
+polling waits of 10 ms. The existing transport bounds each native read and
+owns/cancels its overlapped I/O. The engine retains at most 64 descriptors
+and 64 queued events; overflow invalidates old gestures and releases held
+keys before accepting the next generation. No raw HID packets, identifiers,
+paths or transport error details are logged by the loop.
+
+Reports pass through the existing clean-room `ModuleRegistry`. The provided
+wire layouts are **normalized formats, not a claim of compatibility with any
+unverified physical firmware**. Unknown models and malformed reports are
+ignored safely. Firmware-specific codecs remain a separate hardware
+verification task; this change neither obtains nor incorporates proprietary
+software or device captures.
+
+`M005S` input passes through a separate `MultiFaderPickupManager` for each
+logical device. Pickup starts conservatively at 50% and resets after profile
+changes, pause or disconnect. Endpoint/session feedback is not yet wired to
+the pickup target; the filter is not a promise of exact takeover from the
+current system volume. Existing flow bindings determine the action performed
+by the filtered event. Live endpoint feedback and dynamic event-to-action
+value mapping remain separate work in the relevant modules.
+
+Device removal on discovery, or a failed device read, emits
+`ControlEvent::DeviceDisconnected`. A separate `PlaybackControl` cancels
+sleeping macros without waiting for the action mutex. Pause and shutdown
+block new actions, invalidate queued gestures, cancel playback, and release
+all held keys. Shutdown then joins the polling/action/foreground workers,
+removes the icon and closes the HTTP listener when the server is dropped.
+No hardware is needed for safe idle operation or the simulated lifecycle
+tests.
+
+`GET /api/health` reports `native_input_available` while the native input
+worker is installed and `tray_active` after successful native icon creation.
+Virtual mode reports native input unavailable. Shutdown clears both states.
+These indicate engine availability, not verified firmware or device presence.
+
+Implementation references: the existing `windows` crate (MIT OR Apache-2.0,
+Windows bindings, direct Rust API) and Microsoft's
+[notification-area API documentation](https://learn.microsoft.com/en-us/windows/win32/shell/notification-area).
+The existing workspace crates remain the integration surface. A third-party
+tray framework is unnecessary for this narrowly scoped Windows adapter.
+
+## Verification
+
+Run the public safety script against both the working tree and index, Rust
+formatting, Windows Clippy, Linux-target Clippy, and the workspace test suite.
+Unit tests cover nested menu ID mapping, UTF-16 truncation, headless stubs,
+mock HID removal/read failure, cancellation of a sleeping sequence, fader
+pickup and pause/resume, plus worker stop with no hardware. HTTP tests cover
+CLI flag parsing, availability reporting and graceful shutdown. An actual
+Windows desktop smoke test can start the command above, check
+`tray_active: true`, and submit `{"command":"shutdown"}` to
+`POST /api/tray/command` using `Content-Type: application/json`.

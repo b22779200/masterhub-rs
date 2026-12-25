@@ -754,6 +754,7 @@ fn serve_mode_options_validate_native_and_virtual_flags() {
     let args = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
     assert!(!ServeOptions::parse(&[]).unwrap().native);
     let options = ServeOptions::parse(&args(&[
+        "--tray",
         "--mode",
         "native",
         "--port",
@@ -763,6 +764,13 @@ fn serve_mode_options_validate_native_and_virtual_flags() {
     ]))
     .unwrap();
     assert!(options.native);
+    assert!(options.tray);
+    assert!(!ServeOptions::parse(&[]).unwrap().tray);
+    assert!(
+        ServeOptions::parse(&args(&["--mode", "virtual", "--tray"]))
+            .unwrap()
+            .tray
+    );
     assert_eq!(options.port, 0);
     assert_eq!(options.path, PathBuf::from("test.json"));
     assert!(
@@ -785,8 +793,14 @@ fn native_watcher_health_and_shutdown_are_platform_aware_and_idempotent() {
     let mut f = Fixture::new(true);
     let health = f.request("GET", "/api/health", Value::Null).1;
     assert_eq!(health["foreground_watcher_active"], cfg!(windows));
+    assert_eq!(health["native_input_available"], true);
+    assert_eq!(health["tray_active"], false);
     f.server.shutdown();
     assert!(!f.server.foreground_watcher_active());
+    assert_eq!(
+        f.request("GET", "/api/health", Value::Null).1["native_input_available"],
+        false
+    );
     assert_eq!(
         f.request("GET", "/api/health", Value::Null).1["foreground_watcher_active"],
         false
@@ -823,4 +837,48 @@ fn idle_native_server_stops_and_joins_watcher_gracefully() {
     stop.store(true, Ordering::Release);
     receive.recv_timeout(Duration::from_secs(5)).unwrap();
     worker.join().unwrap();
+}
+
+#[test]
+fn tray_shutdown_request_stops_native_server_without_external_stop() {
+    use std::sync::{atomic::AtomicBool, mpsc};
+    use std::time::Duration;
+    let mut f = Fixture::new(true);
+    let address = f.server.local_addr().unwrap();
+    let (send, receive) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        f.server.serve_until(&AtomicBool::new(false)).unwrap();
+        assert!(!f.server.foreground_watcher_active());
+        drop(f);
+        send.send(()).unwrap();
+    });
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let body = json!({"command":"shutdown"}).to_string();
+    write!(stream, "POST /api/tray/command HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"));
+    let state: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(state["summary"]["paused"], true);
+    assert_eq!(state["summary"]["is_shutting_down"], true);
+    assert_eq!(state["held_keys_released"], true);
+    receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
+    assert!(TcpStream::connect(address).is_err());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn headless_platform_rejects_native_tray_safely() {
+    let mut f = Fixture::new(false);
+    assert_eq!(
+        f.server.enable_tray().unwrap_err().kind(),
+        std::io::ErrorKind::Unsupported
+    );
+    let health = f.request("GET", "/api/health", Value::Null).1;
+    assert_eq!(health["tray_active"], false);
+    assert_eq!(health["native_input_available"], false);
 }

@@ -1,0 +1,495 @@
+//! Bounded HID polling with interruptible idle waits and no raw device logging.
+use hub_actions::ActionBackend;
+use hub_flow::{DispatchMode, FlowDispatcher, PlaybackControl};
+use hub_hal::{DeviceDescriptor, HidTransport};
+use hub_modules::{ControlEvent, ModuleRegistry, MultiFaderPickupManager};
+use std::collections::HashMap;
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+trait EventTarget {
+    fn profile(&self) -> Option<String>;
+    fn emit(&mut self, event: ControlEvent);
+}
+impl<B: ActionBackend> EventTarget for FlowDispatcher<B> {
+    fn profile(&self) -> Option<String> {
+        Some(self.active_profile_id().into())
+    }
+    fn emit(&mut self, event: ControlEvent) {
+        let _ = self.handle_event(&event);
+    }
+}
+struct QueuedTarget<B: ActionBackend> {
+    dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
+    sender: mpsc::SyncSender<(u64, ControlEvent)>,
+    control: PlaybackControl,
+    epoch: Arc<AtomicU64>,
+    generation: u64,
+}
+impl<B: ActionBackend> EventTarget for QueuedTarget<B> {
+    fn profile(&self) -> Option<String> {
+        self.dispatcher
+            .try_lock()
+            .ok()
+            .map(|d| d.active_profile_id().into())
+    }
+    fn emit(&mut self, event: ControlEvent) {
+        if let ControlEvent::DeviceDisconnected { device_id } = &event {
+            // Cancel sleeping sequences without waiting for the dispatcher mutex.
+            self.control.on_device_disconnected(device_id);
+        }
+        if self.sender.try_send((self.generation, event)).is_err() {
+            // Bound memory and discard stale gestures after overflow. The action
+            // worker releases every held key before accepting the new epoch.
+            self.epoch.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
+struct Poller<T> {
+    transport: T,
+    registry: ModuleRegistry,
+    devices: Vec<DeviceDescriptor>,
+    faders: HashMap<String, MultiFaderPickupManager>,
+    profile: String,
+}
+impl<T: HidTransport> Poller<T> {
+    fn new(transport: T) -> Self {
+        Self {
+            transport,
+            registry: ModuleRegistry::new(),
+            devices: Vec::new(),
+            faders: HashMap::new(),
+            profile: String::new(),
+        }
+    }
+    fn disconnect(&mut self, id: &str, dispatcher: &mut impl EventTarget) {
+        dispatcher.emit(ControlEvent::DeviceDisconnected {
+            device_id: id.into(),
+        });
+        self.faders.remove(id);
+    }
+    fn scan(&mut self, dispatcher: &mut impl EventTarget) {
+        // Discovery failure is not evidence of removal; read errors still release keys.
+        let Ok(mut current) = self.transport.discover() else {
+            return;
+        };
+        current.truncate(64);
+        let removed: Vec<_> = self
+            .devices
+            .iter()
+            .filter(|old| !current.iter().any(|new| new.logical_id == old.logical_id))
+            .map(|device| device.logical_id.clone())
+            .collect();
+        for id in removed {
+            self.disconnect(&id, dispatcher);
+        }
+        self.devices = current;
+    }
+    fn poll(&mut self, dispatcher: &mut impl EventTarget, enabled: bool) {
+        let profile = dispatcher.profile().unwrap_or_else(|| self.profile.clone());
+        if !enabled || self.profile != profile {
+            self.profile = profile;
+            self.faders.clear();
+        }
+        let mut failed = Vec::new();
+        for device in &self.devices {
+            let report = match self.transport.poll_input(&device.logical_id) {
+                Ok(Some(report)) => report,
+                Ok(None) => continue,
+                Err(_) => {
+                    failed.push(device.logical_id.clone());
+                    continue;
+                }
+            };
+            let Some(codec) = self.registry.get(&device.model) else {
+                continue;
+            };
+            let Ok(events) = codec.decode_input(&device.logical_id, &report) else {
+                continue;
+            };
+            for mut event in events {
+                if !enabled
+                    && !matches!(
+                        event,
+                        ControlEvent::KeyRelease(_) | ControlEvent::EncoderRelease(_)
+                    )
+                {
+                    continue;
+                }
+                if let ControlEvent::FaderMove { control, percent } = &mut event {
+                    // Conservative 50% pickup until endpoint feedback is available. Never
+                    // infer a software volume from an arbitrary first physical position.
+                    let filter = self
+                        .faders
+                        .entry(control.device_id.clone())
+                        .or_insert_with(|| MultiFaderPickupManager::new([50; 5]));
+                    let Ok(Some(filtered)) = filter.update(control.index as usize, *percent) else {
+                        continue;
+                    };
+                    *percent = filtered;
+                }
+                // Dispatcher mode is serialized under the same mutex as pause/preview.
+                dispatcher.emit(event);
+            }
+        }
+        for id in failed {
+            self.disconnect(&id, dispatcher);
+            self.devices.retain(|device| device.logical_id != id);
+        }
+    }
+}
+
+pub(crate) struct NativeHidLoop {
+    stop: mpsc::Sender<()>,
+    thread: Option<JoinHandle<()>>,
+    actions: Option<JoinHandle<()>>,
+    control: PlaybackControl,
+    enabled: Arc<AtomicBool>,
+    epoch: Arc<AtomicU64>,
+}
+impl NativeHidLoop {
+    pub(crate) fn start<T: HidTransport + 'static, B: ActionBackend + Send + 'static>(
+        transport: T,
+        dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
+        enabled: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        let (stop, receiver) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel::<(u64, ControlEvent)>(64);
+        let epoch = Arc::new(AtomicU64::new(0));
+        let control = dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .playback_control();
+        let mut target = QueuedTarget {
+            dispatcher: Arc::clone(&dispatcher),
+            sender,
+            control: control.clone(),
+            epoch: Arc::clone(&epoch),
+            generation: 0,
+        };
+        let action_enabled = Arc::clone(&enabled);
+        let action_epoch = Arc::clone(&epoch);
+        let actions = thread::Builder::new()
+            .name("native-actions".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let mut previous_epoch = 0;
+                while let Ok((event_epoch, event)) = events.recv() {
+                    let mut dispatcher = dispatcher.lock().unwrap_or_else(|e| e.into_inner());
+                    let current = action_epoch.load(Ordering::Acquire);
+                    if current != previous_epoch {
+                        dispatcher.release_all_held();
+                        previous_epoch = current;
+                    }
+                    if event_epoch == current
+                        && (action_enabled.load(Ordering::Acquire)
+                            || matches!(
+                                event,
+                                ControlEvent::KeyRelease(_)
+                                    | ControlEvent::EncoderRelease(_)
+                                    | ControlEvent::DeviceDisconnected { .. }
+                            ))
+                    {
+                        let _ = dispatcher.handle_event(&event);
+                    }
+                }
+                dispatcher
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .release_all_held();
+            })?;
+        let poll_enabled = Arc::clone(&enabled);
+        let thread = thread::Builder::new()
+            .name("native-hid".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let mut poller = Poller::new(transport);
+                let mut scan = Instant::now();
+                let mut previous_epoch = 0;
+                loop {
+                    let idle;
+                    {
+                        let epoch = target.epoch.load(Ordering::Acquire);
+                        target.generation = epoch;
+                        if epoch != previous_epoch {
+                            poller.faders.clear();
+                            previous_epoch = epoch;
+                        }
+                        if Instant::now() >= scan {
+                            poller.scan(&mut target);
+                            scan = Instant::now() + Duration::from_secs(2);
+                        }
+                        poller.poll(&mut target, poll_enabled.load(Ordering::Acquire));
+                        idle = poller.devices.is_empty();
+                    }
+                    let wait = if idle {
+                        Duration::from_millis(250)
+                    } else {
+                        Duration::from_millis(10)
+                    };
+                    if receiver.recv_timeout(wait) != Err(mpsc::RecvTimeoutError::Timeout) {
+                        break;
+                    }
+                }
+            });
+        let thread = match thread {
+            Ok(thread) => thread,
+            Err(error) => {
+                let _ = actions.join();
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+            actions: Some(actions),
+            control,
+            enabled,
+            epoch,
+        })
+    }
+
+    pub(crate) fn invalidate_pending(&self) {
+        self.epoch.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_some_and(|thread| !thread.is_finished())
+            && self
+                .actions
+                .as_ref()
+                .is_some_and(|thread| !thread.is_finished())
+    }
+}
+impl Drop for NativeHidLoop {
+    fn drop(&mut self) {
+        self.enabled.store(false, Ordering::Release);
+        self.invalidate_pending();
+        self.control.set_mode(DispatchMode::EditingPreview);
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        if let Some(thread) = self.actions.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hub_actions::{ActionKind, MediaCommand, RecordingBackend};
+    use hub_flow::{AppConfig, Binding, DispatchMode};
+    use hub_hal::{HalError, ModuleModel, VirtualHubTransport};
+    struct Mock {
+        hub: VirtualHubTransport,
+        connected: bool,
+        fail_read: Arc<AtomicBool>,
+    }
+    impl HidTransport for Mock {
+        fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
+            if self.connected {
+                self.hub.discover()
+            } else {
+                Ok(vec![])
+            }
+        }
+        fn poll_input(&mut self, id: &str) -> Result<Option<Vec<u8>>, HalError> {
+            if self.fail_read.load(Ordering::Acquire) {
+                Err(HalError::DeviceNotFound("removed".into()))
+            } else {
+                self.hub.poll_input(id)
+            }
+        }
+        fn write_output(&mut self, _: &str, _: &[u8]) -> Result<(), HalError> {
+            Ok(())
+        }
+        fn write_feature(&mut self, _: &str, _: &[u8]) -> Result<(), HalError> {
+            Ok(())
+        }
+    }
+    fn fixture(
+        model: ModuleModel,
+        action: ActionKind,
+    ) -> (Poller<Mock>, FlowDispatcher<RecordingBackend>) {
+        let mut config = AppConfig::default_starter();
+        config.profiles[0].bindings.push(Binding {
+            model,
+            control_index: 0,
+            label: "test".into(),
+            action: action.into(),
+            awaiting_import_consent: false,
+        });
+        let mut poller = Poller::new(Mock {
+            hub: VirtualHubTransport::full_six_module_kit(),
+            connected: true,
+            fail_read: Arc::new(AtomicBool::new(false)),
+        });
+        let mut dispatcher = FlowDispatcher::new(config, RecordingBackend::default());
+        poller.scan(&mut dispatcher);
+        (poller, dispatcher)
+    }
+    #[test]
+    fn removal_and_read_failure_release_held_keys() {
+        for read_failure in [false, true] {
+            let (mut poller, mut dispatcher) = fixture(
+                ModuleModel::M4315,
+                ActionKind::Hotkey {
+                    keys: vec!["CTRL".into()],
+                },
+            );
+            poller
+                .transport
+                .hub
+                .inject_input("sim-m4315-0", vec![1, 0, 1])
+                .unwrap();
+            poller.poll(&mut dispatcher, true);
+            assert_eq!(dispatcher.backend().executed.len(), 1);
+            poller.transport.connected = false;
+            if read_failure {
+                poller.transport.fail_read.store(true, Ordering::Release);
+                poller.poll(&mut dispatcher, true);
+            } else {
+                poller.scan(&mut dispatcher);
+            }
+            assert_eq!(
+                dispatcher.backend().released_keys,
+                vec![vec!["CTRL".to_string()]]
+            );
+        }
+    }
+    #[test]
+    fn fader_pickup_and_pause_gate_dispatch() {
+        let (mut poller, mut dispatcher) = fixture(
+            ModuleModel::M005S,
+            ActionKind::Media {
+                command: MediaCommand::PlayPause,
+            },
+        );
+        for (position, expected) in [(100, 0), (0, 0), (50, 1), (51, 2), (51, 2)] {
+            poller
+                .transport
+                .hub
+                .inject_input("sim-m005s-0", vec![5, 0, position])
+                .unwrap();
+            poller.poll(&mut dispatcher, true);
+            assert_eq!(dispatcher.backend().executed.len(), expected);
+        }
+        dispatcher.set_mode(DispatchMode::EditingPreview);
+        poller
+            .transport
+            .hub
+            .inject_input("sim-m005s-0", vec![5, 0, 52])
+            .unwrap();
+        poller.poll(&mut dispatcher, false);
+        assert_eq!(dispatcher.backend().executed.len(), 2);
+        dispatcher.set_mode(DispatchMode::Active);
+        // Resume requires pickup again; the paused physical position is discarded.
+        poller
+            .transport
+            .hub
+            .inject_input("sim-m005s-0", vec![5, 0, 100])
+            .unwrap();
+        poller.poll(&mut dispatcher, true);
+        assert_eq!(dispatcher.backend().executed.len(), 2);
+        poller
+            .transport
+            .hub
+            .inject_input("sim-m005s-0", vec![5, 0, 50])
+            .unwrap();
+        poller.poll(&mut dispatcher, true);
+        assert_eq!(dispatcher.backend().executed.len(), 3);
+    }
+    #[test]
+    fn background_disconnect_cancels_sleeping_sequence_without_dispatcher_lock() {
+        struct NotifyingBackend {
+            started: mpsc::Sender<()>,
+            recording: RecordingBackend,
+        }
+        impl ActionBackend for NotifyingBackend {
+            fn execute(
+                &mut self,
+                action: &ActionKind,
+            ) -> Result<hub_actions::ActionOutcome, hub_actions::ActionError> {
+                self.started.send(()).unwrap();
+                self.recording.execute(action)
+            }
+            fn release_held_keys(&mut self, keys: &[String]) {
+                self.recording.release_held_keys(keys);
+            }
+        }
+        let action = serde_json::json!({"type":"hotkey", "keys":["CTRL"]});
+        let mut config = AppConfig::default_starter();
+        config.profiles[0].bindings.push(Binding {
+            model: ModuleModel::M4315,
+            control_index: 0,
+            label: "cancel test".into(),
+            awaiting_import_consent: false,
+            action: serde_json::from_value(serde_json::json!({"name":"long delay", "steps":[
+                {"action":action}, {"delay_ms":60000}, {"action":action} ]}))
+            .unwrap(),
+        });
+        let mut hub = VirtualHubTransport::full_six_module_kit();
+        hub.inject_input("sim-m4315-0", vec![1, 0, 1]).unwrap();
+        let fail_read = Arc::new(AtomicBool::new(false));
+        let (started, receive) = mpsc::channel();
+        let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
+            config,
+            NotifyingBackend {
+                started,
+                recording: RecordingBackend::default(),
+            },
+        )));
+        let worker = NativeHidLoop::start(
+            Mock {
+                hub,
+                connected: true,
+                fail_read: Arc::clone(&fail_read),
+            },
+            Arc::clone(&dispatcher),
+            Arc::new(AtomicBool::new(true)),
+        )
+        .unwrap();
+        receive.recv_timeout(Duration::from_secs(3)).unwrap();
+        fail_read.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Ok(dispatcher) = dispatcher.try_lock() {
+                assert_eq!(dispatcher.backend().recording.executed.len(), 1);
+                assert_eq!(dispatcher.backend().recording.released_keys.len(), 1);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "disconnect did not cancel sleeping sequence"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(worker);
+    }
+    #[test]
+    fn empty_transport_can_stop_without_hardware() {
+        let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
+            AppConfig::default_starter(),
+            RecordingBackend::default(),
+        )));
+        let worker = NativeHidLoop::start(
+            Mock {
+                hub: VirtualHubTransport::full_six_module_kit(),
+                connected: false,
+                fail_read: Arc::new(AtomicBool::new(false)),
+            },
+            dispatcher,
+            Arc::new(AtomicBool::new(true)),
+        )
+        .unwrap();
+        drop(worker);
+    }
+}

@@ -62,7 +62,7 @@ fn main() {
         Some("--diagnose") => run_diagnose(),
         Some("--virtual-self-test") | None => run_virtual_self_test(),
         Some(other) => {
-            eprintln!("Usage: hub-daemon [--virtual-self-test | --diagnose | --serve [--port 17890] [--mode virtual|native] [--config path]] (got: {other})");
+            eprintln!("Usage: hub-daemon [--virtual-self-test | --diagnose | --serve [--tray] [--port 17890] [--mode virtual|native] [--config path]] (got: {other})");
             std::process::exit(2);
         }
     };
