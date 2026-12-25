@@ -8,8 +8,9 @@ schema_version = 1
 [vendor]
 cooler_master_vid = 0x2516
 # Do NOT require vendor-defined usage page; some firmware revisions expose Consumer (0x0C).
-# Verified LED type mapping from clean-room upstream studies:
-# 0 = Base (M0064), 1 = Fader (M005S), 2 = Knob/Dial (M003K / M131E).
+# Which modules have lights (has_rgb) and screens follows the device table of cmh-sdk 0.1.1
+# (https://github.com/infinitygp/cmh-sdk, MIT OR Apache-2.0), whose authors observed it on real
+# modules: only the base, the knobs and the faders have lights. Not checked by this project yet.
 require_vendor_usage_page = false
 
 [[modules]]
@@ -32,7 +33,7 @@ default_output_report_bytes = 320
 default_feature_report_bytes = 32
 controls = 15
 has_display = true
-has_rgb = true
+has_rgb = false
 
 [[modules]]
 model = "M003K"
@@ -54,7 +55,7 @@ default_output_report_bytes = 64
 default_feature_report_bytes = 32
 controls = 2
 has_display = false
-has_rgb = true
+has_rgb = false
 
 [[modules]]
 model = "M131E"
@@ -65,7 +66,7 @@ default_output_report_bytes = 320
 default_feature_report_bytes = 32
 controls = 1
 has_display = true
-has_rgb = true
+has_rgb = false
 
 [[modules]]
 model = "M005S"

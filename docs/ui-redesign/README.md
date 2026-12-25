@@ -16,4 +16,4 @@
 | --- | --- | --- |
 | ![拖拉時的亮點](screenshots/places.jpg) | ![轉了方向的模組](screenshots/turned.jpg) | ![直放的底座](screenshots/standing.jpg) |
 
-第三方素材：HubDeck 模組外殼圖（MIT）、Lucide 圖示（ISC／MIT），全文見根目錄的 [NOTICE.md](../../NOTICE.md)。
+第三方素材：HubDeck 模組外殼圖（MIT）、Lucide 圖示（ISC／MIT），全文見根目錄的 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。

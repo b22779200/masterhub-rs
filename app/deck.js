@@ -1,5 +1,5 @@
 // Draws the base and its modules, and keeps where they sit. The module pictures are HubDeck's
-// (MIT, see NOTICE.md). Colours and positions go in SVG attributes: the page's content security
+// (MIT, see THIRD_PARTY_NOTICES.md). Colours and positions go in SVG attributes: the page's content security
 // policy allows no inline styles.
 import { ICONS } from './icons.js';
 import { MODULES, cid, blockOf } from './model.js';

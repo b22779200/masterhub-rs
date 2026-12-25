@@ -1,7 +1,8 @@
 //! Independent hardware module codecs (M0064, M4315, M003K, M032LE, M131E, M005S).
 //!
 //! Each physical module translates raw HID bytes into semantic `ControlEvent`s and
-//! accepts semantic `RenderCommand`s — completely decoupled from flow routing and UI.
+//! draws through the closed list of `hub_hal::DeviceCommand` — completely decoupled from flow
+//! routing and UI.
 
 use hub_hal::ModuleModel;
 use serde::{Deserialize, Serialize};
@@ -23,11 +24,13 @@ pub enum ModuleError {
         bound: ModuleModel,
         requested: ModuleModel,
     },
-    #[error("display write failed for slot {slot_index}, chunk {chunk_index} of {total_chunks}")]
+    #[error("this screen needs a picture of {side} by {side} pixels")]
+    DisplaySize { side: u32 },
+    #[error("display frame cannot be encoded")]
+    DisplayEncoding(#[from] hub_display::DisplayError),
+    #[error("display write failed for slot {slot_index}")]
     DisplayWrite {
         slot_index: u8,
-        chunk_index: usize,
-        total_chunks: usize,
         #[source]
         source: hub_hal::HalError,
     },
@@ -54,13 +57,6 @@ pub enum ControlEvent {
     RollerMove { control: ControlId, delta: i8 },
     FaderMove { control: ControlId, percent: u8 },
     DeviceDisconnected { device_id: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum RenderCommand {
-    SetRgb { r: u8, g: u8, b: u8, brightness: u8 },
-    SetKeyLabel { key_index: u8, text: String },
-    SetBrightness { brightness: u8 },
 }
 
 /// Smooth soft-takeover filter for physical faders (`M005S`).
@@ -121,8 +117,8 @@ impl FaderPickupFilter {
     }
 }
 
-/// Clean-room modular codec trait. Individual module implementations can be swapped
-/// independently if official firmware revisions change packet layouts.
+/// Decodes the normalized frames of [`HidTransport`](hub_hal::HidTransport). The transport of the
+/// real hardware translates the wire format into them.
 pub trait ModuleCodec: Send + Sync {
     fn model(&self) -> ModuleModel;
     fn decode_input(
@@ -130,11 +126,9 @@ pub trait ModuleCodec: Send + Sync {
         device_id: &str,
         report: &[u8],
     ) -> Result<Vec<ControlEvent>, ModuleError>;
-    fn encode_render(&self, command: &RenderCommand) -> Result<Vec<u8>, ModuleError>;
 }
 
-/// Standard clean-room frame codec used for simulated and normalized module packets.
-/// Real per-model HID wire codecs plug into `ModuleRegistry` without touching `hub-flow`.
+/// Standard codec of the normalized frames.
 pub struct StandardModuleCodec {
     model: ModuleModel,
     max_controls: u8,
@@ -219,23 +213,6 @@ impl ModuleCodec for StandardModuleCodec {
             }
         };
         Ok(vec![evt])
-    }
-
-    fn encode_render(&self, command: &RenderCommand) -> Result<Vec<u8>, ModuleError> {
-        match command {
-            RenderCommand::SetRgb {
-                r,
-                g,
-                b,
-                brightness,
-            } => Ok(vec![0x10, *r, *g, *b, *brightness]),
-            RenderCommand::SetBrightness { brightness } => Ok(vec![0x11, *brightness]),
-            RenderCommand::SetKeyLabel { key_index, text } => {
-                let mut frame = vec![0x12, *key_index];
-                frame.extend(text.as_bytes().iter().take(48));
-                Ok(frame)
-            }
-        }
     }
 }
 

@@ -8,14 +8,10 @@ input rejects controls that do not exist on the selected module.
 
 ## Compatibility boundary
 
-Verified LED targets: Base/M0064 = 0, Fader/M005S = 1,
-Knob/M003K/M131E = 2. The normalized RGB command is
-`[0x10, target, r, g, b, brightness]`. Other opcodes and chunk headers are
-clean-room normalized formats, **not verified firmware layouts**. No vendor
-binary, extracted implementation, serial number, device path or capture is
-included. Independently validate firmware fixtures before live display/RGB use.
-M4315/M032LE keep the standard RGB format because their LED type is unknown.
-Custom firmware codecs can be registered without modifying flow routing.
+Codecs decode the normalized frame `[event, control, value]`: 1 key, 2 encoder rotation,
+3 encoder press, 4 roller, 5 fader. `hub-cmh` turns the reports of real modules into these
+frames; the simulator of `hub-hal` produces them directly. Custom codecs can be
+registered without modifying flow routing.
 
 ## Runtime quirks
 
@@ -28,19 +24,9 @@ codecs unchanged. The caller reloads/applies the file; there is no implicit watc
 [[modules]]
 model = "M005S"
 codec = "wire" # or "standard" for the original normalized layout
-led_target = "Fader" # optional Base/Fader/Knob; requires codec = wire
 ```
 
-## Dynamic reports and pickup
-
-`ReportChunker::new(&live_capabilities, report_id)` uses the detected output limit,
-including report ID. The 13-byte normalized header consists of report ID (u8),
-zero-based sequence (u32 LE), chunk count (u32 LE), payload length (u32 LE).
-Payload begins at offset 13. No report exceeds the detected limit. Empty data emits
-one header; limits without payload capacity are rejected. `reassemble` checks
-order, counts, lengths, IDs and limits, and permits zero padding. Callers serialize
-transfers on a device; the header has no transfer ID. Large display buffers can be
-chunked directly without the legacy 48-byte key-label encoder.
+## Fader pickup
 
 `MultiFaderPickupManager::new([target; 5])` owns five independent filters.
 `update(channel, percent)` returns a value after that channel reaches its pickup
@@ -50,29 +36,31 @@ crossing the target without a sample inside the pickup band does not engage.
 
 ## Windows I/O
 
-Discovery privately stores each device path and live `HidP_GetCaps` lengths.
-Unknown IDs return `DeviceNotFound` without echoing untrusted input. Oversized
-output/feature reports return `ReportTooLarge` before opening a native handle.
-Payloads include the report ID. Short nonempty payloads are zero-padded to the
-runtime report size. Empty reports/zero capabilities are rejected.
+`hub-win32::Win32HidDiscovery` only lists modules, with their live `HidP_GetCaps` lengths,
+under salted IDs. It never opens one for reading or writing. A module is recognized by its
+USB product ID first, because the key panel returns a garbled name in its built-in mode.
 
-`CreateFileW` uses `FILE_SHARE_READ | FILE_SHARE_WRITE` with required access.
-`ReadFile`/`WriteFile` use overlapped I/O and RAII handles. Reads wait 5 ms and
-outputs wait 1000 ms before cancellation. Cancellation is drained before releasing
-buffer/event/OVERLAPPED storage; driver cancellation completion can extend these
-waits. Completion racing cancellation is preserved. Features use `HidD_SetFeature`.
-Access/sharing failures return `HalError::Io` with `PermissionDenied` and a fixed
-competing-software hint; other open failures use `NotConnected`. Raw OS error text
-and arbitrary firmware product strings never cross the public boundary.
+`hub-cmh::CmhTransport` is the only way to a real module. It implements
+`hub_hal::HidTransport` with [`cmh-sdk`](cmh-sdk-review.md):
 
-Each call opens/closes its own handle. This polling baseline is not a persistent
-high-rate background input session. Non-Windows discovery returns an empty list;
-unknown-device polling returns a safe error. Hardware interoperability and official
-software contention require separate real-device validation.
+- One thread reads each module all the time, so nothing is missed between two calls.
+- The key panel and the dial are switched to software control when they appear, also after
+  a replug, and back to their built-in mode at a normal end. After a crash or a forced end,
+  unplug the base and plug it in again.
+- `send_command` takes a `DeviceCommand`: picture, backlight 1–100, light effect, colour and
+  brightness. There is no way to send raw reports. `check` refuses what a model does not have.
+- While the official software runs nothing is opened. If it starts later, every module is
+  let go of at once without another command.
+- `poll_input` fails once when input may have been lost or a module went away. The caller
+  then releases everything that is held.
+- The left roller is control 0 and turning up is positive; the SDK counts the other way.
+  Not confirmed on our hardware yet.
+
+Outside Windows no real module can be used. Lights have no HTTP endpoint and no control in
+the console yet.
 
 ## Tests
 
-Coverage includes six registry models, LED bytes, atomic strategy switching,
-14/31/64/320/1024-byte report limits and reassembly, five independent pickup
-channels/profile reset, oversized reports, unknown IDs and sanitized Windows open
-failures. No physical hardware is required by these tests.
+`crates/hub-cmh/tests/simulated.rs` runs the whole path with the simulator of the SDK. Unit
+tests compare every report that can be written with a fixed list. **Tests never open a real
+module**; `MASTERHUB_NO_HARDWARE=1` keeps a daemon started by a test away from them.

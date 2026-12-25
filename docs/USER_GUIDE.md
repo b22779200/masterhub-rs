@@ -60,7 +60,11 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 ```
 
-實體模式會真的執行動作，請先用無風險的按鍵測試；編輯時可在「進階 → 電腦與引擎」打開「編輯保護」。六種積木都有模擬測試，但不同韌體的顯示、燈光、旋轉方向與推桿校正仍需實機驗證，請勿視為原廠完整替代品。退出本引擎後才能切回原廠軟體。一般操作不要求系統管理員權限，也不會自動提權。
+15 鍵面板與螢幕旋鈕要由本引擎接手後才會回報按鍵。接手時**面板畫面會先變黑，這是正常的**，套用圖示後才有畫面。從系統匣結束時會還給積木的內建模式；如果程式被強制關閉、面板停在黑畫面，請重新插拔底座的 USB。少接幾種積木沒有關係，接上或拔下時會自動更新。原廠軟體執行時，本引擎不會碰積木。
+
+實體模式會真的執行動作，請先用無風險的按鍵測試；編輯時可在「進階 → 電腦與引擎」打開「編輯保護」。
+
+在真的裝置上試過的：15 鍵面板的按鍵與圖片、三旋鈕的旋轉與按壓、雙滾輪的滾動。還沒試過的：螢幕旋鈕、五推桿、三旋鈕的編號對應哪一顆，以及底座的接口位置。不同韌體可能不一樣，請勿視為原廠完整替代品。退出本引擎後才能切回原廠軟體。一般操作不要求系統管理員權限，也不會自動提權。
 
 ## 切換耳機與喇叭、調整指定的聲音
 
@@ -77,9 +81,16 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 ## 把圖示放到積木螢幕
 
-**還不能用。** 引擎還不能保存圖示，傳送到真的螢幕的格式也沒有經過實機驗證，所以實機模式不提供送出按鈕。
+切到「進階」，選 15 鍵螢幕的一顆鍵，在「自己的圖示」選一張 64 KB 以內、256 × 256 以內的 PNG 或 GIF，就能在畫面上預覽。
 
-想先看看樣子，可以切到「進階」，選 15 鍵螢幕的一顆鍵或螢幕旋鈕，在「預覽自己的圖示」選一張 64 KB 以內、256 × 256 以內的 PNG 或 GIF。預覽只在這個分頁裡看得到，關掉或重新整理就消失；GIF 只顯示第一張。虛擬模式可以按「送到模擬螢幕」，不會寫入任何裝置。
+- **實機模式**：按「換掉裝置上這顆鍵的畫面」，真的面板會馬上換圖。送出後會顯示引擎的說明，請看面板確認是否真的出現。接了多個同款面板時，會先請您選擇要用哪一個。
+- **虛擬模式**：按「送到模擬螢幕」只模擬傳送，不會寫入任何裝置。
+- **螢幕旋鈕還不能送**：還沒在真的裝置上試過，目前只能預覽。
+
+請注意：
+
+- 圖示不會存起來。關掉或重新整理網頁後預覽就消失；面板拔除後再接上或重新啟動 MasterHub，也要重新送一次。
+- GIF 目前只會顯示第一張。
 
 ## 錄製按鍵巨集
 
@@ -178,10 +189,10 @@ Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定
 
 ## 進階工具與文件
 
-MasterHub 由 14 個元件組成，一般使用不需要認識它們。想進一步了解時：
+MasterHub 由 15 個元件組成，一般使用不需要認識它們。想進一步了解時：
 
 - [全部元件一覽](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
-- [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：唯讀的命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
+- [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
 - [`hub-plugins` 外掛開發契約](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)：外掛清單的格式與規則。
 - [本機 API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)：給想自行整合的開發者。
 
@@ -189,7 +200,7 @@ MasterHub 由 14 個元件組成，一般使用不需要認識它們。想進一
 
 1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from this project's Releases. Compare `Get-FileHash` output and extract the whole archive.
 2. In the extracted folder run `powershell -NoProfile -File .\scripts\start-masterhub.ps1`. The launcher waits for local health before opening your browser. No administrator rights or developer tools are required.
-3. Select a control in the picture and choose an action; it is saved when 已自動存好 appears. Switch to 試按看看 to try your settings: that happens only in the page and never runs an action. 進階 holds connections, sharing, diagnostics and multi-step keys. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; firmware behavior still needs physical validation.
+3. Select a control in the picture and choose an action; it is saved when 已自動存好 appears. Switch to 試按看看 to try your settings: that happens only in the page and never runs an action. 進階 holds connections, sharing, diagnostics and multi-step keys. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; the key panel turns black when the engine takes over, until you send pictures. A normal exit gives it back; after a forced end, unplug the base and plug it in again. The dial, the faders, the numbering of the three knobs and the places on the base have not been tried on hardware yet.
 
 Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
 

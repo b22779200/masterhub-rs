@@ -8,12 +8,12 @@ use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender,
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
-use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
+use hub_hal::{DeviceDescriptor, HidTransport, ModuleModel, NoHardware, VirtualHubTransport};
 use hub_integrations::{IntegrationAction, IntegrationError, OsSecretStore, SecretStore};
 use hub_modules::{ModuleCodec, StandardModuleCodec};
 use hub_profiles::{ConflictPolicy, ConsentDecision, PendingImport, ProfileImportInspector};
 use hub_tray::{TrayCommand, TrayController, TrayEngine, TrayMenuItem, TrayProfile, TrayState};
-use hub_win32::{OfficialSoftwareProbe, Win32HidTransport};
+use hub_win32::OfficialSoftwareProbe;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
@@ -106,6 +106,18 @@ impl ActionBackend for DaemonBackend {
     }
 }
 
+/// All models there are, so that a page can show the missing ones too. None has to be there.
+fn connected_modules(devices: &[DeviceDescriptor]) -> Value {
+    ["M0064", "M4315", "M003K", "M032LE", "M131E", "M005S"]
+        .iter()
+        .map(|model| {
+            let count = devices.iter().filter(|d| d.model.as_code() == *model);
+            let count = count.count();
+            json!({"model":model, "connected":count > 0, "count":count})
+        })
+        .collect()
+}
+
 fn simulated_switch(name: &str) -> ActionOutcome {
     ActionOutcome {
         executed: true,
@@ -117,9 +129,34 @@ fn simulated_switch(name: &str) -> ActionOutcome {
 /// factory must give a device the same logical ID.
 pub type HidFactory = Box<dyn Fn() -> Box<dyn HidTransport>>;
 
+/// Set to 1, native mode leaves the modules of this computer alone. For tests of the whole
+/// program: they must never send anything to a real module.
+pub const NO_HARDWARE: &str = "MASTERHUB_NO_HARDWARE";
+
+/// Opens the modules, and takes control of them, when it is called for the first time. Virtual
+/// mode never calls it.
 fn hid_of_this_computer() -> HidFactory {
-    let transport = Win32HidTransport::default();
-    Box::new(move || Box::new(transport.clone()))
+    #[cfg(windows)]
+    if std::env::var_os(NO_HARDWARE).is_none_or(|value| value != "1") {
+        let shared = std::cell::OnceCell::new();
+        return Box::new(move || {
+            let modules = shared.get_or_init(|| {
+                hub_cmh::CmhTransport::open(hub_cmh::Options {
+                    take_control: true,
+                    raw_reports: false,
+                })
+            });
+            match modules {
+                Ok(modules) => Box::new(modules.clone()),
+                Err(_) => Box::new(NoHardware),
+            }
+        });
+    }
+    no_hid()
+}
+
+fn no_hid() -> HidFactory {
+    Box::new(|| Box::new(NoHardware))
 }
 
 /// Everything that belongs to the signed-in user. Tests bring their own.
@@ -143,15 +180,15 @@ impl UserServices {
         }
     }
 
-    /// Autostart reports "unsupported", no desktop app is ever running and no sound device can
-    /// be listed. Native mode still looks for the devices of this computer.
+    /// Autostart reports "unsupported", no desktop app is ever running, no sound device can be
+    /// listed and native mode finds no module.
     pub fn detached(secrets: Box<dyn SecretStore>) -> Self {
         Self {
             secrets,
             autostart: Box::new(autostart::unsupported),
             pipes: pipe_connection::no_pipes(),
             audio: audio_devices::none(),
-            hid: hid_of_this_computer(),
+            hid: no_hid(),
         }
     }
 }
@@ -169,6 +206,8 @@ pub struct Server {
     native_tray: Option<hub_win32::tray_win32::NativeTray>,
     preview: bool,
     native_transport: Box<dyn HidTransport>,
+    /// The same modules once more, for giving them back while the server is busy.
+    release_transport: Option<Box<dyn HidTransport>>,
     display: SharedDisplay,
     tray: TrayController,
     paused: bool,
@@ -274,6 +313,7 @@ impl Server {
             config,
             preview: false,
             native_transport: (services.hid)(),
+            release_transport: native.then(|| (services.hid)()),
             display,
             tray: TrayController::new(TrayState::default()),
             paused: false,
@@ -303,6 +343,10 @@ impl Server {
     pub fn shutdown(&mut self) {
         self.paused = true;
         self.suspend_input();
+        // First, because an action that is still running can hold up everything below. Switches
+        // the screens back to the built-in mode.
+        self.native_transport.release();
+        self.native_transport = Box::new(NoHardware);
         self.dispatcher
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -328,7 +372,42 @@ impl Server {
     }
 
     /// Serve until the caller requests shutdown; idle listeners are checked every 20ms.
+    ///
+    /// A slow request can keep the server from noticing for seconds, and Windows gives little
+    /// time at the end of a session. So another thread gives the modules back and lets go of the
+    /// held keys at once.
     pub fn serve_until(&mut self, stop: &AtomicBool) -> io::Result<()> {
+        let mut modules = self.release_transport.take();
+        let dispatcher = Arc::clone(&self.dispatcher);
+        let input_enabled = Arc::clone(&self.input_enabled);
+        let playback = self.playback_control.clone();
+        let (served, serving) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    // Disconnected as soon as the server has ended in another way.
+                    if serving.recv_timeout(Duration::from_millis(20))
+                        != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    {
+                        return;
+                    }
+                }
+                input_enabled.store(false, Ordering::Release);
+                playback.set_mode(DispatchMode::EditingPreview);
+                if let Some(modules) = &mut modules {
+                    modules.release();
+                }
+                let mut dispatcher = dispatcher.lock().unwrap_or_else(|e| e.into_inner());
+                dispatcher.set_mode(DispatchMode::EditingPreview);
+                dispatcher.release_all_held();
+            });
+            // Dropped at the end of this block, also on an error or a panic.
+            let _served = served;
+            self.serve_loop(stop)
+        })
+    }
+
+    fn serve_loop(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
         let mut refresh = Instant::now();
         while !stop.load(Ordering::Acquire) && !self.exit_requested {
@@ -484,7 +563,7 @@ impl Server {
                         VirtualHubTransport::full_six_module_kit().discover()
                     }
                     .map_err(|_| (503, "device discovery unavailable"))?;
-                    Ok(json!({"devices":devices}))
+                    Ok(json!({"modules":connected_modules(&devices), "devices":devices}))
                 }
                 "/api/config" => Ok(json!(self.config)),
                 "/api/config/export" => {
@@ -602,7 +681,13 @@ impl Server {
         } else {
             &mut simulated
         };
-        display::apply(body, &self.display, transport)
+        let mut result = display::apply(body, &self.display, transport)?;
+        if self.native {
+            // A module never says whether it shows a picture.
+            result["verified"] = json!(false);
+            result["message"] = json!("已送出，尚未經實機驗證，請看積木確認");
+        }
+        Ok(result)
     }
 
     /// Works without the devices too: that they cannot be listed is worth reporting.
@@ -1090,7 +1175,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
         "/notice.txt" => (
             "text/plain; charset=utf-8",
-            include_bytes!("../../../NOTICE.md"),
+            include_bytes!("../../../THIRD_PARTY_NOTICES.md"),
         ),
         "/device/dial-0.webp" => (WEBP, include_bytes!("../../../app/device/dial-0.webp")),
         "/device/fadercap-0.webp" => (WEBP, include_bytes!("../../../app/device/fadercap-0.webp")),
@@ -1322,13 +1407,14 @@ pub fn serve_args(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Some(claim_instance(DAEMON_INSTANCE_NAME)?)
     };
+    // Dropped last, so that closing the window waits until the modules are given back.
+    let console = hub_win32::console::ConsoleGuard::install()?;
     let mut server = Server::bind(options.port, options.native, options.path)?;
-    let _shutdown = crate::shutdown::ConsoleShutdown::install()?;
     if options.tray {
         server.enable_tray()?;
     }
     println!("Settings: http://{}", server.local_addr()?);
-    server.serve_until(&crate::shutdown::STOP)?;
+    server.serve_until(console.stop())?;
     Ok(())
 }
 
@@ -1340,7 +1426,7 @@ mod tests {
 
     #[test]
     fn tray_commands_release_real_held_keys_before_pause_and_exit() {
-        for command in ["pause", "shutdown"] {
+        for command in ["pause", "shutdown", "session end"] {
             let path = std::env::temp_dir()
                 .join(format!("masterhub-tray-{command}-{}", std::process::id()))
                 .join("profiles.json");
@@ -1375,9 +1461,13 @@ mod tests {
                     .unwrap();
                 assert_eq!(dispatcher.backend().released_key_count, 0);
             }
-            server
-                .tray_command(json!({"command":command}).to_string().as_bytes())
-                .unwrap();
+            if command == "session end" {
+                server.serve_until(&AtomicBool::new(true)).unwrap();
+            } else {
+                server
+                    .tray_command(json!({"command":command}).to_string().as_bytes())
+                    .unwrap();
+            }
             assert!(server.paused);
             assert_eq!(server.exit_requested, command == "shutdown");
             assert_eq!(

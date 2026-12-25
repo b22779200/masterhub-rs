@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/b22779200/masterhub-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/b22779200/masterhub-rs/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
-[![Rust](https://img.shields.io/badge/rust-stable%20%7C%202021-orange.svg)](rust-toolchain.toml)
+[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20CI-lightgrey.svg)](#six-module-compatibility--%E5%85%AD%E6%A8%A1%E7%B5%84%E7%9B%B8%E5%AE%B9%E7%8B%80%E6%85%8B)
 
 **An unofficial, clean-room, pure-Rust controller for Cooler Master MasterHUB.**  
@@ -20,7 +20,7 @@ Lightweight background daemon decoupled from the browser console — zero Electr
 - [Why masterhub-rs? / 為什麼打造這個專案](#why-masterhub-rs--%E7%82%BA%E4%BB%80%E9%BA%BC%E6%89%93%E9%80%A0%E9%80%99%E5%80%8B%E5%B0%88%E6%A1%88)
 - [Quick Start / 5 秒快速試玩](#quick-start--5-%E7%A7%92%E5%BF%AB%E9%80%9F%E8%A9%A6%E7%8E%A9)
 - [Six-Module Compatibility / 六模組相容狀態](#six-module-compatibility--%E5%85%AD%E6%A8%A1%E7%B5%84%E7%9B%B8%E5%AE%B9%E7%8B%80%E6%85%8B)
-- [Architecture / 四層解耦與 14 Crate 架構](#architecture--%E5%9B%9B%E5%B1%A4%E8%A7%A3%E8%80%A6%E8%88%87-14-crate-%E6%9E%B6%E6%A7%8B)
+- [Architecture / 四層解耦與 15 Crate 架構](#architecture--%E5%9B%9B%E5%B1%A4%E8%A7%A3%E8%80%A6%E8%88%87-15-crate-%E6%9E%B6%E6%A7%8B)
 - [Security & Privacy / 資安、去敏與零 UAC](#security--privacy--%E8%B3%87%E5%AE%89%E5%8E%BB%E6%95%8F%E8%88%87%E9%9B%B6-uac)
 - [Documentation / 完整文件索引](#documentation--%E5%AE%8C%E6%95%B4%E6%96%87%E4%BB%B6%E7%B4%A2%E5%BC%95)
 - [Roadmap / 路線圖](#roadmap--%E8%B7%AF%E7%B7%9A%E5%9C%96)
@@ -32,7 +32,7 @@ Lightweight background daemon decoupled from the browser console — zero Electr
 
 | Aspect / 面向 | `masterhub-rs` Design / 本專案設計 |
 | --- | --- |
-| **Background Footprint / 背景佔用** | Pure Rust daemon without embedded WebView; closing the browser console frees UI memory completely (design budget ~6–15 MiB; portable release build tested at ~1.61 MiB EXE / ~6.03 MiB working set on a dev machine — not a universal benchmark). |
+| **Background Footprint / 背景佔用** | Pure Rust daemon without embedded WebView; closing the browser console frees UI memory completely (design budget ~6–15 MiB; portable release build tested at ~2.18 MiB EXE / ~10 MiB working set on a dev machine — not a universal benchmark). |
 | **Zero-Friction Setup / 傻瓜化防呆** | Portable Windows x64 ZIP, zero installer, zero UAC, zero cloud login; visual console (easy and advanced) with auto-save, undo, in-page try-out, multi-action sequences, key macro recorder, and one-click speaker/headset switching. |
 | **Fault-Tolerant Hardware / 韌體容錯** | Never hardcodes HID report lengths or demands vendor usage pages; dynamically probes Windows `HidP_GetCaps` layered with external `config/quirks.toml`. |
 | **Balanced Security / 資安與體感平衡** | Everyday media/volume/hotkey controls work immediately out of the box; imported community profiles show a one-time plain-language risk review before enabling external apps or plugins. |
@@ -77,18 +77,18 @@ See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for step-by-step usage, safe profil
 
 | Module / 模組 | Hardware Role / 定位 | Virtual Mode / 虛擬模擬 | Physical Windows Hardware / 實機現況 |
 | --- | --- | --- | --- |
-| **M0064** | Base Hub & RGB / 底座 | Full simulation & tests | Real Windows HID enumeration verified (`64/64/32`); live I/O & RGB pending |
-| **M4315** | 15-Key LCD / 15 鍵螢幕 | Codec, PNG/GIF, display sync tests | Real Windows HID enumeration verified (`15xKey w/ IPS, 4x3`, `64/320/32`); live key & screen writes pending |
-| **M003K** | 3-Knob Encoder / 3 旋鈕 | Rotate/press codec tests | Pending physical plug-in scan (`3xKnob, 2x2` name rule to be confirmed) |
-| **M032LE** | Dual Roller / 雙滾輪 | Roller codec tests | Real Windows HID enumeration verified (`64/64/32`); live input & RGB pending |
-| **M131E** | IPS Display Dial / IPS 旋鈕 | Rotate/press & display sync tests | Real Windows HID enumeration verified (`64/320/32`); live input & screen writes pending |
-| **M005S** | 5-Fader Slider / 5 推桿 | Soft-takeover pickup & codec tests | Pending physical plug-in scan & range calibration |
+| **M0064** | Base Hub & RGB / 底座 | Full simulation & tests | Real Windows HID enumeration verified (`64/64/32`); input and lights implemented with `cmh-sdk`, not yet tried on hardware |
+| **M4315** | 15-Key LCD / 15 鍵螢幕 | Codec, PNG/GIF, display sync tests | Real Windows HID enumeration verified (`15xKey w/ IPS, 4x3`, `64/320/32`); keys, pictures and backlight implemented with `cmh-sdk`, not yet tried on hardware; no lights |
+| **M003K** | 3-Knob Encoder / 3 旋鈕 | Rotate/press codec tests | Recognized as `3xKnob, 2x2`; input and lights implemented with `cmh-sdk`, not yet tried on hardware |
+| **M032LE** | Dual Roller / 雙滾輪 | Roller codec tests | Real Windows HID enumeration verified (`64/64/32`); input implemented with `cmh-sdk`, not yet tried on hardware; no lights |
+| **M131E** | IPS Display Dial / IPS 旋鈕 | Rotate/press & display sync tests | Real Windows HID enumeration verified (`64/320/32`); input, pictures and backlight implemented with `cmh-sdk`, not yet tried on hardware; no lights |
+| **M005S** | 5-Fader Slider / 5 推桿 | Soft-takeover pickup & codec tests | Input and lights implemented with `cmh-sdk`, not yet tried on hardware; plug-in scan & range calibration pending |
 
 > **Honest verification boundary / 實機驗證說明**: Unit and integration tests validate software logic and synthetic reports, not physical firmware certification. Want to help verify your hardware safely? Run `hub-probe --scan` and open a [Hardware Capture Issue](https://github.com/b22779200/masterhub-rs/issues/new?template=hardware_capture.yml) — see [docs/HARDWARE_CAPTURE_GUIDE.md](docs/HARDWARE_CAPTURE_GUIDE.md).
 
 ---
 
-## Architecture / 四層解耦與 14 Crate 架構
+## Architecture / 四層解耦與 15 Crate 架構
 
 Hardware quirks stay isolated at the bottom layer so firmware revisions never require rewriting routing, macros, or UI logic:
 
@@ -100,16 +100,17 @@ flowchart LR
     Daemon --> Flow["hub-flow & hub-macros<br/>(Routing, Auto-Profile, Anti-Stuck-Key)"]
     Flow --> Actions["hub-actions & hub-integrations<br/>(OBS v5, Discord, Streamlabs, Twitch)"]
     Flow --> Plugins["hub-plugins<br/>(Phase 2 Manifest Validator)"]
-    Daemon --> Modules["hub-modules & hub-display<br/>(6-Module Codecs, Chunking, PNG/GIF)"]
+    Daemon --> Modules["hub-modules & hub-display<br/>(6-Module Codecs, PNG/GIF to JPEG)"]
     Modules --> HAL["hub-hal & config/quirks.toml"]
-    HAL --> Win32["hub-win32 & hub-probe<br/>(Dynamic HidP_GetCaps, Core Audio, SendInput)"]
+    HAL --> Cmh["hub-cmh<br/>(Real modules through cmh-sdk)"]
+    Cmh --> Win32["hub-win32<br/>(HID discovery, Core Audio, SendInput)"]
 ```
 
 | Crate | Responsibility / 職責 |
 | --- | --- |
-| `hub-hal` | Dynamic HID capability abstraction, `quirks.toml` loader, 6-module `VirtualHubTransport` |
-| `hub-modules` | 6-module `ModuleRegistry`, dynamic `ReportChunker`, LED types (`0/1/2`), 5-fader soft-takeover, `DisplaySyncPipeline` |
-| `hub-display` | Integer scaling, `RGB565`/`RGBA8` encoding, safe PNG/GIF decoding, frame scheduler & 128-bit `FrameCache` |
+| `hub-hal` | Dynamic HID capability abstraction, the closed list of device commands, `quirks.toml` loader, 6-module `VirtualHubTransport` |
+| `hub-modules` | 6-module `ModuleRegistry`, 5-fader soft-takeover, `DisplaySyncPipeline` |
+| `hub-display` | Integer scaling, `RGB565`/`RGBA8`/JPEG encoding, safe PNG/GIF decoding, frame scheduler & 128-bit `FrameCache` |
 | `hub-actions` | Desktop actions (media, audio, hotkeys, URLs, app launch, brightness, profile switch) & safety classification |
 | `hub-macros` | Flat multi-action sequences, recorded macros, mid-run cancellation & anti-stuck-key release |
 | `hub-flow` | Event dispatcher, atomic dual-backup profile store (`profiles.json` + `.prev.json`), foreground auto-profile switching |
@@ -117,9 +118,10 @@ flowchart LR
 | `hub-integrations` | Local OBS WebSocket v5 (RFC 6455), Discord RPC & Streamlabs named pipes, Twitch Helix offline client, `OsSecretStore` |
 | `hub-tray` | Zero-dependency bilingual (繁中/EN) tray menu & safe-shutdown state machine |
 | `hub-autostart` | Single-instance mutex (`Local\masterhub-rs-daemon`), zero-UAC `HKCU\...\Run` autostart, allowlist-only diagnostics |
-| `hub-win32` | User-mode HID I/O, salted opaque IDs, Core Audio (system/app/endpoint/switcher), `SendInput`, foreground basename monitor, native tray |
+| `hub-cmh` | Real modules through [`cmh-sdk`](docs/cmh-sdk-review.md): input, pictures, backlight, lights; gives the modules back at the end |
+| `hub-win32` | User-mode HID discovery, salted opaque IDs, Core Audio (system/app/endpoint/switcher), `SendInput`, foreground basename monitor, native tray |
 | `hub-plugins` | Phase 2 third-party plugin manifest validator & JSON-RPC 2.0 contracts (preview-only; executes no external code) |
-| `hub-probe` | Read-only de-identified hardware scan & JSONL packet capture CLI |
+| `hub-probe` | De-identified hardware scan, JSONL capture and guided hardware tests; asks before it opens a real module |
 | `hub-daemon` | Lightweight loopback HTTP/JSON server, `hub-daemon-background` windowless launcher, static `app/` host |
 
 ---
@@ -147,7 +149,9 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting guidelines.
 | [docs/windows-native-background.md](docs/windows-native-background.md) | Windows 原生系統匣、背景 HID 熱插拔迴圈與無黑窗啟動 |
 | [docs/windows-foreground-and-app-audio.md](docs/windows-foreground-and-app-audio.md) | Windows 前景程式 basename 偵測與個別 App 音訊控制 |
 | [docs/audio-routing.md](docs/audio-routing.md) | 5 種音訊目標與一鍵切換預設輸出（`SwitchDefaultOutput`）技術說明 |
-| [docs/module-codecs-and-hid-io.md](docs/module-codecs-and-hid-io.md) | 6 模組編解碼註冊表、LED 類型映射與動態分段器 |
+| [docs/module-codecs-and-hid-io.md](docs/module-codecs-and-hid-io.md) | 6 模組編解碼註冊表、LED 類型映射、實機連線與軟體控制 |
+| [docs/cmh-sdk-review.md](docs/cmh-sdk-review.md) | `cmh-sdk` 審查結果與會對裝置送出的完整指令清單 |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | 第三方套件、圖片與圖示的授權 |
 | [docs/display-sync.md](docs/display-sync.md) | `M4315` / `M131E` 螢幕圖示與 GIF 動畫快取派送管線 |
 | [docs/plugin-sdk.md](docs/plugin-sdk.md) | Phase 2 第三方外掛清單格式與安全契約 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本變更紀錄 |
@@ -157,7 +161,7 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting guidelines.
 ## Roadmap / 路線圖
 
 - [x] **Phase 0 — Clean-Room Foundation**: Dual licensing, automated de-identification gate, 3-job Windows + Linux CI.
-- [x] **Phase 1 — Full Software & OS Stack**: 14 decoupled crates, 6-module virtual playground, native Win32 HID/Core Audio/SendInput/Tray, OBS/Discord/Streamlabs/Twitch, safe profile import/export, portable Windows ZIP packager.
+- [x] **Phase 1 — Full Software & OS Stack**: 15 decoupled crates, 6-module virtual playground, native Win32 HID/Core Audio/SendInput/Tray, OBS/Discord/Streamlabs/Twitch, safe profile import/export, portable Windows ZIP packager.
 - [ ] **Phase 1.5 — Physical Hardware Verification**: Capture live `hub-probe --listen` input/display/RGB reports across all 6 physical modules (`M0064`, `M4315`, `M003K`, `M032LE`, `M131E`, `M005S`) and align real wire codecs.
 - [ ] **Phase 1.6 — UI Visual Redesign & `v0.1.0` Release**: Finalize visual design direction, verify real hardware end-to-end, and tag `v0.1.0`.
 - [ ] **Phase 2 — Plugin Ecosystem**: Live external plugin host & Stream Deck compatible plugin bridge.
@@ -166,7 +170,7 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting guidelines.
 
 ## Build & Contribute / 從原始碼建置與貢獻
 
-Prerequisites on Windows: Rust stable (MSVC), Visual Studio C++ Build Tools, Python 3, Git. Linux runs all portable workspace checks and tests.
+Prerequisites on Windows: Rust stable 1.88 or later (MSVC), Visual Studio C++ Build Tools, Python 3, Git. Linux runs all portable workspace checks and tests.
 
 ```powershell
 git config core.hooksPath .githooks
@@ -183,4 +187,4 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_
 
 ## License / 授權
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Third-party artwork (HubDeck module pictures, Lucide icons) keeps its own licence: see [NOTICE.md](NOTICE.md).
+Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Third-party crates and artwork (HubDeck module pictures, Lucide icons) keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

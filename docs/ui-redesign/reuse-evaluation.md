@@ -42,7 +42,7 @@
 - **Lucide**：ISC，其中一部分衍生自 Feather（MIT）。HubDeck 自畫的 `crank`、`mochi`、`modes`、`key-light` 四個圖示沒有取用。
 - **字型**：對方隨附的是 SIL OFL 1.1，我們沒有取用。
 
-需要保留的聲明，已放在根目錄的 `NOTICE.md`，也放進免安裝包與控制台的「關於」：
+需要保留的聲明，已放在根目錄的 `THIRD_PARTY_NOTICES.md`，也放進免安裝包與控制台的「關於」：
 
 1. `Copyright (c) 2026 The HubDeck contributors` 與 MIT 全文。
 2. Lucide ISC 全文，連同 Feather 的 MIT 聲明。

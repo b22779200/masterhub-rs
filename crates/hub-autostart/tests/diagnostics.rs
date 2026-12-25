@@ -15,6 +15,7 @@ fn device(model: ModuleModel, text: &str) -> DeviceDescriptor {
         logical_id: text.to_string(),
         model,
         display_name: text.to_string(),
+        placement: None,
         capabilities: HidCapabilities {
             input_report_bytes: 64,
             output_report_bytes: 65,

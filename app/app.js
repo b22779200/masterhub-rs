@@ -1027,7 +1027,7 @@ $('diagnostics').onclick = async () => {
 };
 async function loadNotice() {
   try { const response = await fetch(`${API_BASE}/notice.txt`); if (!response.ok) throw new Error(); $('notice-text').textContent = await response.text(); }
-  catch { $('notice-text').textContent = '讀不到授權聲明。同樣的內容放在安裝資料夾的 NOTICE.md。'; }
+  catch { $('notice-text').textContent = '讀不到授權聲明。同樣的內容放在安裝資料夾的 THIRD_PARTY_NOTICES.md。'; }
 }
 
 /* ---------- buttons ---------- */

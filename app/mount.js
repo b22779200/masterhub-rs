@@ -1,6 +1,6 @@
 // Where a module can sit on the base, and how it can be turned.
 // The contact pads and the shapes come from src/placement.rs of cmh-sdk 0.1.1 (MIT OR Apache-2.0,
-// used here under MIT, see NOTICE.md). Every list of places is worked out from them.
+// used here under MIT, see THIRD_PARTY_NOTICES.md). Every list of places is worked out from them.
 import { MODULES } from './model.js';
 
 // The 27 pads of the base lying down: column and row from 1, and the side of that cell.

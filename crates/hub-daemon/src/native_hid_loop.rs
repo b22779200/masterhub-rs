@@ -3,13 +3,19 @@ use crate::display::SharedDisplay;
 use hub_actions::ActionBackend;
 use hub_flow::{DispatchMode, FlowDispatcher, PlaybackControl};
 use hub_hal::{DeviceDescriptor, HidTransport};
-use hub_modules::{ControlEvent, ModuleRegistry, MultiFaderPickupManager};
+use hub_modules::{ControlEvent, ControlId, ModuleRegistry, MultiFaderPickupManager};
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+/// Reports taken from one module before the next one has its turn.
+const MAX_BURST: usize = 64;
+/// A key that is held this long, while nothing is heard about any key of its module, counts as
+/// released: its release may have got lost, and a stuck key is worse than a hold that ends early.
+const MAX_SILENT_HOLD: Duration = Duration::from_secs(60);
 
 trait EventTarget {
     fn profile(&self) -> Option<String>;
@@ -61,6 +67,8 @@ struct Poller<T> {
     registry: ModuleRegistry,
     devices: Vec<DeviceDescriptor>,
     faders: HashMap<String, MultiFaderPickupManager>,
+    /// Pressed keys, with the time something was last heard about the keys of their module.
+    held: HashMap<ControlId, (Instant, ControlEvent)>,
     profile: String,
 }
 impl<T: HidTransport> Poller<T> {
@@ -70,6 +78,7 @@ impl<T: HidTransport> Poller<T> {
             registry: ModuleRegistry::new(),
             devices: Vec::new(),
             faders: HashMap::new(),
+            held: HashMap::new(),
             profile: String::new(),
         }
     }
@@ -78,6 +87,34 @@ impl<T: HidTransport> Poller<T> {
             device_id: id.into(),
         });
         self.faders.remove(id);
+        self.held.retain(|control, _| control.device_id != id);
+    }
+    fn note_held(&mut self, event: &ControlEvent, now: Instant) {
+        let (control, release) = match event {
+            ControlEvent::KeyPress(c) => (c, Some(ControlEvent::KeyRelease(c.clone()))),
+            ControlEvent::EncoderPress(c) => (c, Some(ControlEvent::EncoderRelease(c.clone()))),
+            ControlEvent::KeyRelease(c) | ControlEvent::EncoderRelease(c) => (c, None),
+            _ => return,
+        };
+        // Every key report tells the state of all keys, so the others are still held for sure.
+        for (other, (heard, _)) in &mut self.held {
+            if other.device_id == control.device_id {
+                *heard = now;
+            }
+        }
+        match release {
+            Some(release) => self.held.insert(control.clone(), (now, release)),
+            None => self.held.remove(control),
+        };
+    }
+    fn release_forgotten(&mut self, dispatcher: &mut impl EventTarget, now: Instant) {
+        self.held.retain(|_, (heard, release)| {
+            let keep = now.saturating_duration_since(*heard) < MAX_SILENT_HOLD;
+            if !keep {
+                dispatcher.emit(release.clone());
+            }
+            keep
+        });
     }
     fn scan(&mut self, dispatcher: &mut impl EventTarget) {
         // Discovery failure is not evidence of removal; read errors still release keys.
@@ -96,19 +133,32 @@ impl<T: HidTransport> Poller<T> {
         }
         self.devices = current;
     }
-    fn poll(&mut self, dispatcher: &mut impl EventTarget, enabled: bool) {
+    /// Whether a module failed, which makes it worth looking for modules again.
+    fn poll(&mut self, dispatcher: &mut impl EventTarget, enabled: bool) -> bool {
         let profile = dispatcher.profile().unwrap_or_else(|| self.profile.clone());
         if !enabled || self.profile != profile {
             self.profile = profile;
             self.faders.clear();
         }
         let mut failed = Vec::new();
-        for device in &self.devices {
+        let devices = std::mem::take(&mut self.devices);
+        let turns = devices
+            .iter()
+            .flat_map(|d| std::iter::repeat_n(d, MAX_BURST));
+        let mut done = None;
+        for device in turns {
+            if done == Some(&device.logical_id) {
+                continue;
+            }
             let report = match self.transport.poll_input(&device.logical_id) {
                 Ok(Some(report)) => report,
-                Ok(None) => continue,
+                Ok(None) => {
+                    done = Some(&device.logical_id);
+                    continue;
+                }
                 Err(_) => {
                     failed.push(device.logical_id.clone());
+                    done = Some(&device.logical_id);
                     continue;
                 }
             };
@@ -119,6 +169,7 @@ impl<T: HidTransport> Poller<T> {
                 continue;
             };
             for mut event in events {
+                self.note_held(&event, Instant::now());
                 if !enabled
                     && !matches!(
                         event,
@@ -143,10 +194,13 @@ impl<T: HidTransport> Poller<T> {
                 dispatcher.emit(event);
             }
         }
-        for id in failed {
-            self.disconnect(&id, dispatcher);
-            self.devices.retain(|device| device.logical_id != id);
+        self.devices = devices;
+        self.release_forgotten(dispatcher, Instant::now());
+        for id in &failed {
+            self.disconnect(id, dispatcher);
+            self.devices.retain(|device| device.logical_id != *id);
         }
+        !failed.is_empty()
     }
 }
 
@@ -232,7 +286,10 @@ impl NativeHidLoop {
                             poller.scan(&mut target);
                             scan = Instant::now() + Duration::from_secs(2);
                         }
-                        poller.poll(&mut target, poll_enabled.load(Ordering::Acquire));
+                        if poller.poll(&mut target, poll_enabled.load(Ordering::Acquire)) {
+                            // It may only have lost input, or be back already.
+                            scan = scan.min(Instant::now() + Duration::from_millis(250));
+                        }
                         idle = poller.devices.is_empty();
                     }
                     let wait = if idle {
@@ -296,7 +353,7 @@ mod tests {
     use super::*;
     use hub_actions::{ActionKind, MediaCommand, RecordingBackend};
     use hub_flow::{AppConfig, Binding, DispatchMode};
-    use hub_hal::{HalError, ModuleModel, VirtualHubTransport};
+    use hub_hal::{DeviceCommand, HalError, ModuleModel, VirtualHubTransport};
     struct Mock {
         hub: VirtualHubTransport,
         connected: bool,
@@ -317,11 +374,8 @@ mod tests {
                 self.hub.poll_input(id)
             }
         }
-        fn write_output(&mut self, _: &str, _: &[u8]) -> Result<(), HalError> {
-            Ok(())
-        }
-        fn write_feature(&mut self, _: &str, _: &[u8]) -> Result<(), HalError> {
-            Ok(())
+        fn send_command(&mut self, _: &str, _: &DeviceCommand) -> Result<(), HalError> {
+            panic!("reading input must not send anything")
         }
     }
     fn fixture(
@@ -373,6 +427,39 @@ mod tests {
                 vec![vec!["CTRL".to_string()]]
             );
         }
+    }
+    #[test]
+    fn a_lost_release_does_not_leave_the_key_held() {
+        let (mut poller, mut dispatcher) = fixture(
+            ModuleModel::M4315,
+            ActionKind::Hotkey {
+                keys: vec!["CTRL".into()],
+            },
+        );
+        let inject = |poller: &mut Poller<Mock>, key, down| {
+            let report = vec![1, key, down];
+            let hub = &mut poller.transport.hub;
+            hub.inject_input("sim-m4315-0", report).unwrap();
+        };
+        // One pass takes everything that is waiting.
+        inject(&mut poller, 0, 1);
+        inject(&mut poller, 5, 1);
+        assert!(!poller.poll(&mut dispatcher, true));
+        assert_eq!(poller.held.len(), 2);
+        let pressed = Instant::now();
+        poller.release_forgotten(&mut dispatcher, pressed + MAX_SILENT_HOLD / 2);
+        assert!(dispatcher.backend().released_keys.is_empty());
+
+        // Another key of the module proves that the first one is still down.
+        let later = pressed + MAX_SILENT_HOLD / 2;
+        let control = poller.held.keys().find(|c| c.index == 5).unwrap().clone();
+        poller.note_held(&ControlEvent::KeyRelease(control), later);
+        poller.release_forgotten(&mut dispatcher, pressed + MAX_SILENT_HOLD);
+        assert!(dispatcher.backend().released_keys.is_empty());
+
+        poller.release_forgotten(&mut dispatcher, later + MAX_SILENT_HOLD);
+        assert_eq!(dispatcher.backend().released_keys.len(), 1);
+        assert!(poller.held.is_empty());
     }
     #[test]
     fn fader_pickup_and_pause_gate_dispatch() {

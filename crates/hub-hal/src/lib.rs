@@ -11,6 +11,11 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use thiserror::Error;
 
+mod command;
+pub use command::{
+    display_size, light_zones, DeviceCommand, LightEffect, IMAGE_BYTES_PER_REPORT, MAX_IMAGE_BYTES,
+};
+
 #[derive(Debug, Error)]
 pub enum HalError {
     #[error("device not found: {0}")]
@@ -19,6 +24,9 @@ pub enum HalError {
     QuirksError(String),
     #[error("report length {actual} exceeds device capability {max}")]
     ReportTooLarge { actual: usize, max: usize },
+    /// The command is not on the list of what a module may be told, or not for this module.
+    #[error("command refused: {0}")]
+    CommandRefused(&'static str),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -67,6 +75,21 @@ pub struct DeviceDescriptor {
     pub display_name: String,
     pub capabilities: HidCapabilities,
     pub simulated: bool,
+    /// Where it sits on the base, if that is known.
+    #[serde(default)]
+    pub placement: Option<ModulePlacement>,
+}
+
+/// The cells a module covers on the 6 x 4 grid of the base, counted from 1 at the top left, seen
+/// with the USB cable at the top left. A module can hang over the edge, so a cell can be 0 or less.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModulePlacement {
+    pub column: i8,
+    pub row: i8,
+    pub columns: u8,
+    pub rows: u8,
+    /// Clockwise.
+    pub rotation_degrees: u16,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -110,12 +133,16 @@ impl QuirksConfig {
     }
 }
 
-/// Abstract HID transport implemented by both native Windows HID and `VirtualHubTransport`.
+/// Access to the modules, implemented for real hardware and by `VirtualHubTransport`.
+///
+/// `poll_input` returns normalized frames `[event, control, value]`, whatever the wire format of
+/// the module is. There is no way to send an arbitrary report: [`DeviceCommand`] is all there is.
 pub trait HidTransport: Send {
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError>;
     fn poll_input(&mut self, logical_id: &str) -> Result<Option<Vec<u8>>, HalError>;
-    fn write_output(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError>;
-    fn write_feature(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError>;
+    fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError>;
+    /// Gives every module back and waits until that is done. Nothing can be opened afterwards.
+    fn release(&mut self) {}
 }
 
 impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
@@ -125,11 +152,27 @@ impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
     fn poll_input(&mut self, logical_id: &str) -> Result<Option<Vec<u8>>, HalError> {
         (**self).poll_input(logical_id)
     }
-    fn write_output(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
-        (**self).write_output(logical_id, payload)
+    fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError> {
+        (**self).send_command(logical_id, command)
     }
-    fn write_feature(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
-        (**self).write_feature(logical_id, payload)
+    fn release(&mut self) {
+        (**self).release();
+    }
+}
+
+/// A computer without modules. Stands in where real devices must not be touched.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoHardware;
+
+impl HidTransport for NoHardware {
+    fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
+        Ok(Vec::new())
+    }
+    fn poll_input(&mut self, _: &str) -> Result<Option<Vec<u8>>, HalError> {
+        Err(HalError::DeviceNotFound("unknown logical device".into()))
+    }
+    fn send_command(&mut self, _: &str, _: &DeviceCommand) -> Result<(), HalError> {
+        Err(HalError::DeviceNotFound("unknown logical device".into()))
     }
 }
 
@@ -139,8 +182,7 @@ impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
 pub struct VirtualHubTransport {
     devices: Vec<DeviceDescriptor>,
     inbox: HashMap<String, VecDeque<Vec<u8>>>,
-    outbox: HashMap<String, Vec<Vec<u8>>>,
-    features: HashMap<String, Vec<Vec<u8>>>,
+    sent: HashMap<String, Vec<DeviceCommand>>,
 }
 
 impl VirtualHubTransport {
@@ -211,14 +253,14 @@ impl VirtualHubTransport {
                     usage: 0x01,
                 },
                 simulated: true,
+                placement: None,
             })
             .collect();
 
         Self {
             devices,
             inbox: HashMap::new(),
-            outbox: HashMap::new(),
-            features: HashMap::new(),
+            sent: HashMap::new(),
         }
     }
 
@@ -237,18 +279,9 @@ impl VirtualHubTransport {
         Ok(())
     }
 
-    pub fn sent_outputs(&self, logical_id: &str) -> &[Vec<u8>] {
-        self.outbox
-            .get(logical_id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    }
-
-    pub fn sent_features(&self, logical_id: &str) -> &[Vec<u8>] {
-        self.features
-            .get(logical_id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    /// Every command the module accepted, oldest first.
+    pub fn sent_commands(&self, logical_id: &str) -> &[DeviceCommand] {
+        self.sent.get(logical_id).map(Vec::as_slice).unwrap_or(&[])
     }
 
     fn find_device(&self, logical_id: &str) -> Result<&DeviceDescriptor, HalError> {
@@ -269,39 +302,12 @@ impl HidTransport for VirtualHubTransport {
         Ok(self.inbox.get_mut(logical_id).and_then(VecDeque::pop_front))
     }
 
-    fn write_output(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
-        let max = self
-            .find_device(logical_id)?
-            .capabilities
-            .output_report_bytes;
-        if payload.len() > max {
-            return Err(HalError::ReportTooLarge {
-                actual: payload.len(),
-                max,
-            });
-        }
-        self.outbox
+    fn send_command(&mut self, logical_id: &str, command: &DeviceCommand) -> Result<(), HalError> {
+        command.check(&self.find_device(logical_id)?.model)?;
+        self.sent
             .entry(logical_id.to_string())
             .or_default()
-            .push(payload.to_vec());
-        Ok(())
-    }
-
-    fn write_feature(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
-        let max = self
-            .find_device(logical_id)?
-            .capabilities
-            .feature_report_bytes;
-        if payload.len() > max {
-            return Err(HalError::ReportTooLarge {
-                actual: payload.len(),
-                max,
-            });
-        }
-        self.features
-            .entry(logical_id.to_string())
-            .or_default()
-            .push(payload.to_vec());
+            .push(command.clone());
         Ok(())
     }
 }
@@ -325,7 +331,7 @@ mod tests {
 
         let too_big = vec![0u8; 65];
         assert!(matches!(
-            hub.write_output("sim-m003k-0", &too_big),
+            hub.inject_input("sim-m003k-0", too_big),
             Err(HalError::ReportTooLarge {
                 actual: 65,
                 max: 64

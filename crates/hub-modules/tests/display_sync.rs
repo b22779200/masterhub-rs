@@ -3,13 +3,21 @@ use hub_display::{
     SourceImage,
 };
 use hub_hal::{
-    DeviceDescriptor, HalError, HidCapabilities, HidTransport, ModuleModel, VirtualHubTransport,
+    DeviceCommand, DeviceDescriptor, HalError, HidTransport, ModuleModel, VirtualHubTransport,
 };
-use hub_modules::display_sync::DISPLAY_REPORT_ID;
-use hub_modules::{DisplaySyncOutcome, DisplaySyncPipeline, ModuleError, ReportChunker};
+use hub_modules::{DisplaySyncOutcome, DisplaySyncPipeline, ModuleError};
 
-fn icon(colors: &[[u8; 3]]) -> AnimatedIcon {
-    let target = DisplayTarget::new(20, 20, ColorFormat::Rgb565, ByteOrder::BigEndian).unwrap();
+fn target(model: &ModuleModel) -> DisplayTarget {
+    let side = if *model == ModuleModel::M4315 {
+        72
+    } else {
+        240
+    };
+    DisplayTarget::new(side, side, ColorFormat::Rgba8, ByteOrder::LittleEndian).unwrap()
+}
+
+fn icon(model: &ModuleModel, colors: &[[u8; 3]]) -> AnimatedIcon {
+    let target = target(model);
     AnimatedIcon::new(
         colors
             .iter()
@@ -48,21 +56,21 @@ fn synthetic_gif_decodes_scales_and_dispatches_both_frames() {
         gif.extend_from_slice(&[lzw, 0x01, 0x00]);
     }
     gif.push(0x3b);
-    let target = DisplayTarget::new(20, 20, ColorFormat::Rgb565, ByteOrder::BigEndian).unwrap();
-    let animated = hub_display::render_icon(&gif, &target, FitMode::Contain, [0; 3]).unwrap();
-    assert_eq!(animated.frames().len(), 2);
     for (id, model) in [
         ("sim-m4315-0", ModuleModel::M4315),
         ("sim-m131e-0", ModuleModel::M131E),
     ] {
+        let animated =
+            hub_display::render_icon(&gif, &target(&model), FitMode::Contain, [0; 3]).unwrap();
+        assert_eq!(animated.frames().len(), 2);
         let mut transport = VirtualHubTransport::full_six_module_kit();
         let mut pipeline = DisplaySyncPipeline::new();
-        pipeline.bind_icon(id, &model, 0, animated.clone()).unwrap();
+        pipeline.bind_icon(id, &model, 0, animated).unwrap();
         let first = pipeline
-            .sync_frame(&mut transport, id, &model, 0, 0, 64)
+            .sync_frame(&mut transport, id, &model, 0, 0)
             .unwrap();
         let second = pipeline
-            .sync_frame(&mut transport, id, &model, 0, 100, 64)
+            .sync_frame(&mut transport, id, &model, 0, 100)
             .unwrap();
         match (first, second) {
             (
@@ -75,54 +83,48 @@ fn synthetic_gif_decodes_scales_and_dispatches_both_frames() {
 }
 
 #[test]
-fn static_frames_roundtrip_at_dynamic_limits_and_skip_without_usb_traffic() {
-    for (id, model) in [
-        ("sim-m4315-0", ModuleModel::M4315),
-        ("sim-m131e-0", ModuleModel::M131E),
+fn static_frames_are_sent_as_one_jpeg_and_skipped_without_traffic() {
+    for (id, model, slot) in [
+        ("sim-m4315-0", ModuleModel::M4315, 14),
+        ("sim-m131e-0", ModuleModel::M131E, 0),
     ] {
-        for limit in [64, 320] {
-            let mut transport = VirtualHubTransport::full_six_module_kit();
-            let mut pipeline = DisplaySyncPipeline::new();
-            let image = icon(&[[255, 0, 0]]);
-            let pixels = image.frames()[0].frame.bytes().to_vec();
-            pipeline.bind_icon(id, &model, 0, image).unwrap();
-            let count = report_count(
-                pipeline
-                    .sync_frame(&mut transport, id, &model, 0, 0, limit)
-                    .unwrap(),
-            );
+        let mut transport = VirtualHubTransport::full_six_module_kit();
+        let mut pipeline = DisplaySyncPipeline::new();
+        let image = icon(&model, &[[255, 0, 0]]);
+        pipeline.bind_icon(id, &model, slot, image).unwrap();
+        let count = report_count(
+            pipeline
+                .sync_frame(&mut transport, id, &model, slot, 0)
+                .unwrap(),
+        );
+        let [DeviceCommand::ShowImage { slot: sent, jpeg }] = transport.sent_commands(id) else {
+            panic!("expected one picture");
+        };
+        assert_eq!(*sent, slot);
+        assert_eq!(count, jpeg.len().div_ceil(312));
+        for elapsed in [0, u64::MAX] {
             assert_eq!(
-                count,
-                (12 + pixels.len()).div_ceil(limit - ReportChunker::HEADER_BYTES)
+                pipeline
+                    .sync_frame(&mut transport, id, &model, slot, elapsed)
+                    .unwrap(),
+                DisplaySyncOutcome::SkippedUnchanged
             );
-            assert!(count > 1);
-            let reports = transport.sent_outputs(id);
-            assert_eq!(reports.len(), count);
-            assert!(reports.iter().all(|r| r.len() <= limit));
-            let chunker = ReportChunker::new(
-                &HidCapabilities {
-                    output_report_bytes: limit,
-                    input_report_bytes: 0,
-                    feature_report_bytes: 0,
-                    usage_page: 0,
-                    usage: 0,
-                },
-                DISPLAY_REPORT_ID,
-            )
-            .unwrap();
-            let payload = chunker.reassemble(reports).unwrap();
-            assert_eq!(&payload[..12], &[1, 0, 20, 0, 0, 0, 20, 0, 0, 0, 0, 1]);
-            assert_eq!(&payload[12..], pixels);
-            for elapsed in [0, u64::MAX] {
-                assert_eq!(
-                    pipeline
-                        .sync_frame(&mut transport, id, &model, 0, elapsed, limit)
-                        .unwrap(),
-                    DisplaySyncOutcome::SkippedUnchanged
-                );
-                assert_eq!(transport.sent_outputs(id).len(), count);
-            }
+            assert_eq!(transport.sent_commands(id).len(), 1);
         }
+        // A picture in another size would not be shown, so it is not sent.
+        let small = icon(&ModuleModel::M4315, &[[0; 3]]);
+        let large = icon(&ModuleModel::M131E, &[[0; 3]]);
+        let wrong = if model == ModuleModel::M4315 {
+            large
+        } else {
+            small
+        };
+        pipeline.bind_icon(id, &model, slot, wrong).unwrap();
+        let error = pipeline
+            .sync_frame(&mut transport, id, &model, slot, 0)
+            .unwrap_err();
+        assert!(matches!(error, ModuleError::DisplaySize { .. }));
+        assert_eq!(transport.sent_commands(id).len(), 1);
     }
 }
 
@@ -135,12 +137,12 @@ fn animation_uses_elapsed_time_boundaries_and_repeats() {
         let mut transport = VirtualHubTransport::full_six_module_kit();
         let mut pipeline = DisplaySyncPipeline::new();
         pipeline
-            .bind_icon(id, &model, 0, icon(&[[255, 0, 0], [0, 255, 0]]))
+            .bind_icon(id, &model, 0, icon(&model, &[[255, 0, 0], [0, 255, 0]]))
             .unwrap();
         let mut keys = Vec::new();
         for (elapsed, index) in [(0, 0), (100, 1), (200, 0)] {
             match pipeline
-                .sync_frame(&mut transport, id, &model, 0, elapsed, 320)
+                .sync_frame(&mut transport, id, &model, 0, elapsed)
                 .unwrap()
             {
                 DisplaySyncOutcome::Sent {
@@ -152,14 +154,14 @@ fn animation_uses_elapsed_time_boundaries_and_repeats() {
                 }
                 _ => panic!("animation change must be dispatched"),
             }
-            let before = transport.sent_outputs(id).len();
+            let before = transport.sent_commands(id).len();
             assert_eq!(
                 pipeline
-                    .sync_frame(&mut transport, id, &model, 0, elapsed + 99, 320)
+                    .sync_frame(&mut transport, id, &model, 0, elapsed + 99)
                     .unwrap(),
                 DisplaySyncOutcome::SkippedUnchanged
             );
-            assert_eq!(transport.sent_outputs(id).len(), before);
+            assert_eq!(transport.sent_commands(id).len(), before);
         }
         assert_ne!(keys[0], keys[1]);
         assert_eq!(keys[0], keys[2]);
@@ -177,11 +179,11 @@ fn disconnect_redraws_all_bound_slots_but_keeps_other_device_cache() {
     ];
     for (id, model, slot) in &slots {
         pipeline
-            .bind_icon(id, model, *slot, icon(&[[0, 0, 255]]))
+            .bind_icon(id, model, *slot, icon(model, &[[0, 0, 255]]))
             .unwrap();
         report_count(
             pipeline
-                .sync_frame(&mut transport, id, model, *slot, 0, 64)
+                .sync_frame(&mut transport, id, model, *slot, 0)
                 .unwrap(),
         );
     }
@@ -191,22 +193,22 @@ fn disconnect_redraws_all_bound_slots_but_keeps_other_device_cache() {
     for (id, model, slot) in &slots[..2] {
         report_count(
             pipeline
-                .sync_frame(&mut transport, id, model, *slot, 0, 64)
+                .sync_frame(&mut transport, id, model, *slot, 0)
                 .unwrap(),
         );
     }
     assert_eq!(
         pipeline
-            .sync_frame(&mut transport, slots[2].0, &slots[2].1, 0, 0, 64)
+            .sync_frame(&mut transport, slots[2].0, &slots[2].1, 0, 0)
             .unwrap(),
         DisplaySyncOutcome::SkippedUnchanged
     );
-    assert!(transport.sent_outputs(slots[2].0).is_empty());
+    assert!(transport.sent_commands(slots[2].0).is_empty());
 }
 
 struct FailingTransport {
     inner: VirtualHubTransport,
-    writes_before_failure: Option<usize>,
+    fails: bool,
 }
 
 impl HidTransport for FailingTransport {
@@ -216,70 +218,49 @@ impl HidTransport for FailingTransport {
     fn poll_input(&mut self, id: &str) -> Result<Option<Vec<u8>>, HalError> {
         self.inner.poll_input(id)
     }
-    fn write_feature(&mut self, id: &str, payload: &[u8]) -> Result<(), HalError> {
-        self.inner.write_feature(id, payload)
-    }
-    fn write_output(&mut self, id: &str, payload: &[u8]) -> Result<(), HalError> {
-        if let Some(remaining) = &mut self.writes_before_failure {
-            if *remaining == 0 {
-                return Err(HalError::Io(std::io::Error::other("simulated disconnect")));
-            }
-            *remaining -= 1;
+    fn send_command(&mut self, id: &str, command: &DeviceCommand) -> Result<(), HalError> {
+        if self.fails {
+            return Err(HalError::Io(std::io::Error::other("simulated disconnect")));
         }
-        self.inner.write_output(id, payload)
+        self.inner.send_command(id, command)
     }
 }
 
 #[test]
-fn failed_first_middle_and_last_chunks_retry_from_zero_including_previous_frame() {
+fn a_failed_picture_is_sent_again_including_the_previous_frame() {
     for (id, model) in [
         ("sim-m4315-0", ModuleModel::M4315),
         ("sim-m131e-0", ModuleModel::M131E),
     ] {
-        for failed_chunk in [0, 1, 15] {
-            for retry_elapsed in [0, 100] {
-                let mut transport = FailingTransport {
-                    inner: VirtualHubTransport::full_six_module_kit(),
-                    writes_before_failure: None,
-                };
-                let mut pipeline = DisplaySyncPipeline::new();
-                pipeline
-                    .bind_icon(id, &model, 0, icon(&[[255, 0, 0], [0, 255, 0]]))
-                    .unwrap();
-                let count = report_count(
-                    pipeline
-                        .sync_frame(&mut transport, id, &model, 0, 0, 64)
-                        .unwrap(),
-                );
-                assert_eq!(count, 16);
-                transport.writes_before_failure = Some(failed_chunk);
-                let error = pipeline
-                    .sync_frame(&mut transport, id, &model, 0, 100, 64)
-                    .unwrap_err();
-                assert!(
-                    matches!(error, ModuleError::DisplayWrite { slot_index: 0, chunk_index, total_chunks: 16, source: HalError::Io(_) } if chunk_index == failed_chunk)
-                );
-                let before = transport.inner.sent_outputs(id).len();
-                assert_eq!(before, count + failed_chunk);
-                transport.writes_before_failure = None;
-                assert_eq!(
-                    report_count(
-                        pipeline
-                            .sync_frame(&mut transport, id, &model, 0, retry_elapsed, 64)
-                            .unwrap()
-                    ),
-                    count
-                );
-                let resent = &transport.inner.sent_outputs(id)[before..];
-                assert_eq!(resent.len(), count);
-                assert_eq!(&resent[0][1..5], &[0; 4]);
-                assert_eq!(
-                    pipeline
-                        .sync_frame(&mut transport, id, &model, 0, retry_elapsed, 64)
-                        .unwrap(),
-                    DisplaySyncOutcome::SkippedUnchanged
-                );
-            }
+        for retry_elapsed in [0, 100] {
+            let mut transport = FailingTransport {
+                inner: VirtualHubTransport::full_six_module_kit(),
+                fails: false,
+            };
+            let mut pipeline = DisplaySyncPipeline::new();
+            pipeline
+                .bind_icon(id, &model, 0, icon(&model, &[[255, 0, 0], [0, 255, 0]]))
+                .unwrap();
+            let mut sync = |transport: &mut FailingTransport, elapsed| {
+                pipeline.sync_frame(transport, id, &model, 0, elapsed)
+            };
+            report_count(sync(&mut transport, 0).unwrap());
+            transport.fails = true;
+            let error = sync(&mut transport, 100).unwrap_err();
+            assert!(matches!(
+                error,
+                ModuleError::DisplayWrite {
+                    slot_index: 0,
+                    source: HalError::Io(_)
+                }
+            ));
+            transport.fails = false;
+            report_count(sync(&mut transport, retry_elapsed).unwrap());
+            assert_eq!(transport.inner.sent_commands(id).len(), 2);
+            assert_eq!(
+                sync(&mut transport, retry_elapsed).unwrap(),
+                DisplaySyncOutcome::SkippedUnchanged
+            );
         }
     }
 }
@@ -291,44 +272,40 @@ fn invalid_requests_do_not_write_and_rebinding_and_unbinding_clear_slot_state() 
     let mut transport = VirtualHubTransport::full_six_module_kit();
     let mut pipeline = DisplaySyncPipeline::new();
     assert!(matches!(
-        pipeline.sync_frame(&mut transport, id, &model, 0, 0, 64),
+        pipeline.sync_frame(&mut transport, id, &model, 0, 0),
         Err(ModuleError::DisplayIconNotBound { .. })
     ));
-    assert!(pipeline.bind_icon(id, &model, 15, icon(&[[0; 3]])).is_err());
-    pipeline.bind_icon(id, &model, 0, icon(&[[0; 3]])).unwrap();
-    assert!(matches!(
-        pipeline.bind_icon(id, &ModuleModel::M131E, 0, icon(&[[0; 3]])),
-        Err(ModuleError::DisplayModelMismatch { .. })
-    ));
-    assert!(matches!(
-        pipeline.sync_frame(&mut transport, id, &ModuleModel::M131E, 0, 0, 64),
-        Err(ModuleError::DisplayModelMismatch { .. })
-    ));
     assert!(pipeline
-        .sync_frame(
-            &mut transport,
-            id,
-            &model,
-            0,
-            0,
-            ReportChunker::HEADER_BYTES
-        )
+        .bind_icon(id, &model, 15, icon(&model, &[[0; 3]]))
         .is_err());
-    assert!(transport.sent_outputs(id).is_empty());
+    pipeline
+        .bind_icon(id, &model, 0, icon(&model, &[[0; 3]]))
+        .unwrap();
+    assert!(matches!(
+        pipeline.bind_icon(id, &ModuleModel::M131E, 0, icon(&model, &[[0; 3]])),
+        Err(ModuleError::DisplayModelMismatch { .. })
+    ));
+    assert!(matches!(
+        pipeline.sync_frame(&mut transport, id, &ModuleModel::M131E, 0, 0),
+        Err(ModuleError::DisplayModelMismatch { .. })
+    ));
+    assert!(transport.sent_commands(id).is_empty());
     report_count(
         pipeline
-            .sync_frame(&mut transport, id, &model, 0, 0, 64)
+            .sync_frame(&mut transport, id, &model, 0, 0)
             .unwrap(),
     );
-    pipeline.bind_icon(id, &model, 0, icon(&[[0; 3]])).unwrap();
+    pipeline
+        .bind_icon(id, &model, 0, icon(&model, &[[0; 3]]))
+        .unwrap();
     report_count(
         pipeline
-            .sync_frame(&mut transport, id, &model, 0, 0, 64)
+            .sync_frame(&mut transport, id, &model, 0, 0)
             .unwrap(),
     );
     pipeline.unbind_icon(id, 0);
     assert!(matches!(
-        pipeline.sync_frame(&mut transport, id, &model, 0, 0, 64),
+        pipeline.sync_frame(&mut transport, id, &model, 0, 0),
         Err(ModuleError::DisplayIconNotBound { .. })
     ));
     pipeline.on_device_disconnected("unbound-logical-device");

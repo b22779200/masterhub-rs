@@ -7,7 +7,7 @@ use hub_daemon::audio_devices::AudioLister;
 use hub_daemon::autostart::AutostartFactory;
 use hub_daemon::server::{Server, UserServices};
 use hub_flow::{AppConfig, AtomicProfileStore};
-use hub_hal::{DeviceDescriptor, HalError, HidTransport, VirtualHubTransport};
+use hub_hal::{DeviceCommand, DeviceDescriptor, HalError, HidTransport, VirtualHubTransport};
 use hub_integrations::MemorySecretStore;
 #[cfg(windows)]
 use hub_win32::audio_endpoints::list_audio_endpoints;
@@ -331,13 +331,16 @@ fn display_preview_renders_generated_png_and_rejects_bad_or_oversized_inputs() {
     );
 }
 
+fn red_gif() -> Vec<u8> {
+    let mut gif = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\xff\0\0\0".to_vec();
+    gif.extend_from_slice(b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0\x3b");
+    gif
+}
+
 fn apply_body(id: &str, model: &str, slot: u8, image: &[u8]) -> Value {
     json!({"logical_id":id, "model":model, "slot_index":slot, "width":72, "height":72,
         "data_base64":base64(image)})
 }
-
-/// 72 x 72 pixels of 2 bytes and 12 bytes in front, in reports of 320 bytes with 13 in front.
-const FULL_PICTURE_CHUNKS: usize = (72 * 72 * 2 + 12_usize).div_ceil(320 - 13);
 
 #[test]
 fn display_apply_sends_once_then_skips_the_unchanged_picture() {
@@ -352,7 +355,7 @@ fn display_apply_sends_once_then_skips_the_unchanged_picture() {
         assert_eq!(status, 200, "{first}");
         assert_eq!(first["status"], "synced");
         assert_eq!(first["frames"], 1);
-        assert_eq!(first["chunks_sent"], FULL_PICTURE_CHUNKS);
+        assert!(first["chunks_sent"].as_u64().unwrap() > 0);
         assert_eq!(first["cache_key_hex"].as_str().unwrap().len(), 32);
         assert_eq!(first.as_object().unwrap().len(), 4);
         let (status, second) = f.request("POST", "/api/display/apply", body.clone());
@@ -362,10 +365,15 @@ fn display_apply_sends_once_then_skips_the_unchanged_picture() {
             json!({"status":"skipped_unchanged", "frames":0, "chunks_sent":0,
                 "cache_key_hex":first["cache_key_hex"]})
         );
-        // Another size is another picture, and going back needs a full transfer again.
+        // The screen decides the size, not the preview.
         let mut smaller = body.clone();
         smaller["width"] = json!(8);
-        let (_, other) = f.request("POST", "/api/display/apply", smaller);
+        let (_, same) = f.request("POST", "/api/display/apply", smaller);
+        assert_eq!(same["status"], "skipped_unchanged");
+        // Another picture, and going back needs a full transfer again.
+        let mut other = body.clone();
+        other["data_base64"] = json!(base64(&red_gif()));
+        let (_, other) = f.request("POST", "/api/display/apply", other);
         assert_eq!(other["status"], "synced");
         assert_ne!(other["cache_key_hex"], first["cache_key_hex"]);
         assert_eq!(f.request("POST", "/api/display/apply", body).1, first);
@@ -447,8 +455,8 @@ impl PluggableHub {
             scans: Arc::default(),
         }
     }
-    fn reports(&self) -> usize {
-        self.hub.lock().unwrap().sent_outputs("sim-m4315-0").len()
+    fn pictures(&self) -> usize {
+        self.hub.lock().unwrap().sent_commands("sim-m4315-0").len()
     }
 }
 impl HidTransport for PluggableHub {
@@ -469,11 +477,8 @@ impl HidTransport for PluggableHub {
             Err(HalError::DeviceNotFound("removed".into()))
         }
     }
-    fn write_output(&mut self, id: &str, payload: &[u8]) -> Result<(), HalError> {
-        self.hub.lock().unwrap().write_output(id, payload)
-    }
-    fn write_feature(&mut self, id: &str, payload: &[u8]) -> Result<(), HalError> {
-        self.hub.lock().unwrap().write_feature(id, payload)
+    fn send_command(&mut self, id: &str, command: &DeviceCommand) -> Result<(), HalError> {
+        self.hub.lock().unwrap().send_command(id, command)
     }
 }
 
@@ -504,10 +509,13 @@ fn native_display_is_redrawn_completely_after_the_device_was_unplugged() {
     let mut apply = || f.request("POST", "/api/display/apply", body.clone());
     let (status, first) = apply();
     assert_eq!(status, 200, "{first}");
-    assert_eq!(first["chunks_sent"], FULL_PICTURE_CHUNKS);
-    assert_eq!(hub.reports(), FULL_PICTURE_CHUNKS);
+    // Nobody knows whether the picture is really there.
+    assert_eq!(first["verified"], false);
+    let message = first["message"].as_str().unwrap();
+    assert!(message.contains("尚未經實機驗證") && !message.contains("已顯示"));
+    assert_eq!(hub.pictures(), 1);
     assert_eq!(apply().1["status"], "skipped_unchanged");
-    assert_eq!(hub.reports(), FULL_PICTURE_CHUNKS);
+    assert_eq!(hub.pictures(), 1);
 
     // No request while the plug is out, so only the polling thread can notice. The second scan
     // starts after everything about the removal is done.
@@ -517,7 +525,7 @@ fn native_display_is_redrawn_completely_after_the_device_was_unplugged() {
     hub.connected.store(true, Ordering::SeqCst);
 
     assert_eq!(apply().1, first);
-    assert_eq!(hub.reports(), 2 * FULL_PICTURE_CHUNKS);
+    assert_eq!(hub.pictures(), 2);
     assert_eq!(apply().1["status"], "skipped_unchanged");
 
     // A request that finds the device gone forgets the screen too.
@@ -525,6 +533,76 @@ fn native_display_is_redrawn_completely_after_the_device_was_unplugged() {
     assert_eq!(apply().0, 404);
     hub.connected.store(true, Ordering::SeqCst);
     assert_eq!(apply().1, first);
+}
+
+/// The real transport on simulated modules, through the HTTP service.
+#[cfg(windows)]
+#[test]
+fn modules_come_and_go_and_their_screens_are_given_back() {
+    use hub_cmh::{CmhTransport, ModuleKind, Options, Simulator};
+    let bus = Simulator::new();
+    let options = Options {
+        take_control: true,
+        raw_reports: false,
+    };
+    let hub = CmhTransport::simulated(bus.clone(), || false, options).unwrap();
+    let path = new_config_path();
+    let services = UserServices {
+        hid: Box::new(move || Box::new(hub.clone())),
+        ..UserServices::detached(Box::new(MemorySecretStore::new()))
+    };
+    let mut f = Fixture {
+        server: Server::bind_with(0, true, path.clone(), services).unwrap(),
+        path,
+    };
+    let connected = |f: &mut Fixture, wanted: &[&str]| {
+        let started = std::time::Instant::now();
+        loop {
+            let (status, list) = f.request("GET", "/api/devices", Value::Null);
+            assert_eq!(status, 200);
+            let modules = list["modules"].as_array().unwrap();
+            let there = modules.iter().filter(|m| m["connected"] == true);
+            if there
+                .map(|m| m["model"].as_str().unwrap())
+                .eq(wanted.iter().copied())
+            {
+                return list;
+            }
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "{list}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    connected(&mut f, &[]);
+    let dial = bus.plug(ModuleKind::DialDisplay, "PRIVATE-1");
+    connected(&mut f, &["M131E"]);
+    let keys = bus.plug(ModuleKind::Keys15, "PRIVATE-2");
+    let list = connected(&mut f, &["M4315", "M131E"]);
+    assert!(!list.to_string().contains("PRIVATE"));
+
+    for (module, model, slot) in [(&keys, "M4315", 14), (&dial, "M131E", 0)] {
+        let devices = list["devices"].as_array().unwrap();
+        let device = devices.iter().find(|d| d["model"] == model).unwrap();
+        assert!(device["placement"].is_null());
+        let id = device["logical_id"].as_str().unwrap();
+        let body = apply_body(id, model, slot, &tiny_png());
+        let (status, result) = f.request("POST", "/api/display/apply", body);
+        assert_eq!(status, 200, "{result}");
+        // The SDK takes nothing but a baseline JPEG in the size of the screen.
+        let pictures = module.pictures();
+        assert_eq!(pictures.len(), 1);
+        assert_eq!(pictures[0].0, slot);
+        let reports = pictures[0].1.len().div_ceil(312);
+        assert_eq!(result["chunks_sent"], reports);
+    }
+
+    bus.unplug("PRIVATE-1");
+    connected(&mut f, &["M4315"]);
+    assert!(keys.in_software_mode());
+    f.server.shutdown();
+    assert!(!keys.in_software_mode());
 }
 
 fn plugin_manifest() -> Value {
@@ -775,7 +853,7 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
             assert_eq!(&response[end + 12..end + 16], b"WEBP", "{path}");
         }
     }
-    let notice = include_str!("../../../NOTICE.md");
+    let notice = include_str!("../../../THIRD_PARTY_NOTICES.md");
     for part in ["HubDeck", "cmh-sdk", "Lucide", "MIT License", "ISC License"] {
         assert!(notice.contains(part), "{part}");
     }
@@ -999,7 +1077,13 @@ fn native_mode_supports_health_and_discovery_but_never_simulates() {
     );
     let (status, result) = f.request("GET", "/api/devices", Value::Null);
     assert_eq!(status, 200);
-    assert!(result["devices"].is_array());
+    // No module is a normal state, and tests must not see those of this computer.
+    assert_eq!(result["devices"], json!([]));
+    let modules = result["modules"].as_array().unwrap();
+    assert_eq!(modules.len(), 6);
+    assert!(modules.iter().all(|m| m["connected"] == false));
+    let body = apply_body("hid-m4315-00000000", "M4315", 0, &tiny_png());
+    assert_eq!(f.request("POST", "/api/display/apply", body).0, 404);
     assert_eq!(
         f.request(
             "POST",
