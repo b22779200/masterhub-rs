@@ -118,6 +118,21 @@ pub trait HidTransport: Send {
     fn write_feature(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError>;
 }
 
+impl<T: HidTransport + ?Sized> HidTransport for Box<T> {
+    fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
+        (**self).discover()
+    }
+    fn poll_input(&mut self, logical_id: &str) -> Result<Option<Vec<u8>>, HalError> {
+        (**self).poll_input(logical_id)
+    }
+    fn write_output(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
+        (**self).write_output(logical_id, payload)
+    }
+    fn write_feature(&mut self, logical_id: &str, payload: &[u8]) -> Result<(), HalError> {
+        (**self).write_feature(logical_id, payload)
+    }
+}
+
 /// Built-in Virtual MasterHUB simulator allowing full UI, module, and flow testing
 /// without physical hardware connected (including all 6 official modules).
 #[derive(Debug, Default)]

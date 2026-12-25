@@ -53,7 +53,7 @@ The ~6 MiB resident footprint is a design budget, not a universal verified bench
 
 All six models have virtual coverage. Native Windows transport exists; physical firmware, display uploads, RGB and calibration still require validation. Linux CI checks portable logic, not native Linux hardware support.
 
-## 12 個 crate 的架構 / Workspace architecture
+## 14 個 crate 的架構 / Workspace architecture
 
 | Crate | 職責 / Responsibility |
 | --- | --- |
@@ -68,7 +68,15 @@ All six models have virtual coverage. Native Windows transport exists; physical 
 | `hub-autostart` | 單一實例保護、目前使用者登入自啟與去識別化診斷 / instance guard, HKCU Run and diagnostics |
 | `hub-win32` | Windows HID、音訊、輸入、前景程式與系統匣 / OS adapters |
 | `hub-tray` | 中英文系統匣狀態與命令 / tray state model |
+| `hub-plugins` | 第三方外掛清單驗證與訊息契約，不載入程式碼 / plugin manifest checks and contracts |
+| `hub-probe` | 唯讀的實機去敏擷取工具 / read-only hardware capture CLI |
 | `hub-daemon` | 本機 HTTP API、控制台與背景引擎 / local server |
+
+`hub-probe` 的用法見[實機擷取指南](docs/HARDWARE_CAPTURE_GUIDE.md)，`hub-plugins` 的清單格式見[外掛開發契約](docs/plugin-sdk.md)，HTTP 介面見[本機 API](docs/daemon-ipc.md)。
+
+控制台可以把 PNG／GIF 圖示套用到 M4315 與 M131E（GIF 只顯示第一幀），也可以貼上外掛清單預覽權限。實機螢幕顯示未經實機驗證；外掛只能預覽，還不能安裝或執行。
+
+The console can send a PNG or the first GIF frame to M4315 and M131E screens (not verified on hardware) and preview the permissions in a plugin manifest. Plugins cannot be installed or run yet.
 
 `app/` 為瀏覽器控制台，`config/` 為硬體描述，`scripts/` 為安全檢查、啟動與打包。Twitch 目前只有動作模型。登入自啟預設關閉，由使用者在控制台打開，不需 UAC。
 

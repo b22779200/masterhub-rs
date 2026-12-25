@@ -145,6 +145,7 @@ dependencies = [
  "hub-integrations",
  "hub-macros",
  "hub-modules",
+ "hub-plugins",
  "hub-profiles",
  "hub-tray",
  "hub-win32",

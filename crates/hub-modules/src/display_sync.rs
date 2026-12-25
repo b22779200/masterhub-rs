@@ -62,6 +62,11 @@ impl DisplaySyncPipeline {
         Ok(())
     }
 
+    /// The icon bound to a slot. Compare before rebinding, which always forces a redraw.
+    pub fn bound_icon(&self, logical_id: &str, slot_index: u8) -> Option<&AnimatedIcon> {
+        self.devices.get(logical_id)?.icons.get(&slot_index)
+    }
+
     /// Remove an icon and its cache entry, without writing a blank frame.
     pub fn unbind_icon(&mut self, logical_id: &str, slot_index: u8) {
         if let Some(device) = self.devices.get_mut(logical_id) {

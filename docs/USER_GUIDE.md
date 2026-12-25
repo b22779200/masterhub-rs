@@ -48,6 +48,19 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 按鍵記住的是裝置名稱，匯出設定檔時會一起帶出去。名稱含有您的姓名時（例如「某某的耳機」），分享前請先改名或移除該按鍵；別人的電腦沒有同名裝置時，也需要重新選擇。
 
+## 把圖示放到積木螢幕
+
+適用 15 鍵面板（M4315）與螢幕旋鈕（M131E）：
+
+1. 選一顆按鍵，按「上傳按鍵圖示」，選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。畫面上的積木會先顯示預覽。
+2. 按「套用到硬體螢幕」。成功時會顯示「已同步 1 幀至螢幕」與送出的封包數；圖示沒有改變時會顯示「畫面未變，命中快取略過重傳」。接了多個同款螢幕時，會先請您選擇要用哪一個。
+
+請注意：
+
+- **實機螢幕顯示未經實機驗證**，顯示已同步也可能看不到圖示。請先用不重要的按鍵試，並歡迎去識別化後回報結果。虛擬模式只模擬傳送。
+- GIF 目前只會顯示第一幀。
+- 積木拔除後再接上，請重新套用一次。圖示只在本次開啟控制台期間保留，不會寫進設定檔。
+
 ## 錄製按鍵巨集
 
 1. 選一顆按鍵，把「按一下要做幾件事？」改成「多動作（一鍵連發）」。
@@ -74,6 +87,14 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 畫面會列出安全按鍵、需確認的動作與無法使用的項目。第一次建議選「只匯入安全按鍵」。出現開啟程式、命令或控制其他軟體的動作時，只有看懂並信任內容才選「全部確認匯入」。不確定就關閉視窗；選檔本身不會讓設定生效。檢查結果有效十分鐘，逾時請重新選檔。
 
 匯入會新增設定頁，同名項目會改名避免覆蓋，原設定頁保留。分享只用「匯出乾淨設定檔」，不要傳整個本機資料夾、OBS 密碼、Discord 或 Streamlabs 權杖、私人檔案路徑、裝置序號或含個資的截圖。乾淨匯出可能省略不能分享的動作，收件者需自己補上。
+
+## 第三方外掛安全預覽
+
+拿到別人做的外掛時，可以先看看它想要哪些權限。打開外掛的清單檔（JSON），把全部內容貼到控制台的「第三方外掛安全預覽」，按「檢查這份清單」。
+
+畫面會列出外掛名稱、動作數量、要求的權限，以及是否屬於高風險。能使用網路、啟動程式、讀取或寫入檔案的外掛都算高風險。格式不對、想存取其他資料夾，或隱瞞風險的清單會被擋下。
+
+這裡只檢查文字，不會下載、安裝或執行外掛；MasterHub 目前也還不能執行外掛。清單是作者自己寫的，**通過檢查不代表外掛安全**，請只使用可信任的來源。
 
 ## 連接這台電腦的 OBS
 
@@ -133,6 +154,15 @@ Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定
 
 這會在視窗顯示錯誤，可用 `Ctrl+C` 退出；直接執行時請保留這個視窗，關掉它會一併結束引擎。已有一份 MasterHub 在執行時，第二份會顯示說明後結束。資產目前未簽章；遇到 Windows 提示時，先核對來源與雜湊，並依組織政策決定是否允許；校驗碼不能取代來源信任。
 
+## 進階工具與文件
+
+MasterHub 由 14 個元件組成，一般使用不需要認識它們。想進一步了解時：
+
+- [全部元件一覽](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
+- [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：唯讀的命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
+- [`hub-plugins` 外掛開發契約](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)：外掛清單的格式與規則。
+- [本機 API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)：給想自行整合的開發者。
+
 ## English quick guide
 
 1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from this project's Releases. Compare `Get-FileHash` output and extract the whole archive.
@@ -140,5 +170,7 @@ Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定
 3. Select a virtual control, choose an action and test it. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; firmware behavior still needs physical validation.
 
 Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
+
+For M4315 and M131E, upload a PNG or GIF and choose 套用到硬體螢幕 to send it to the screen. Only the first GIF frame is sent, and hardware display has not been verified. Apply it again after reconnecting a module. Paste a plugin manifest into 第三方外掛安全預覽 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
 
 Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. Only one copy runs per sign-in: starting the script again opens the console that is already there. Use `-Port 17891` when another program holds the port, and `-AllowMultipleInstances` only to run a second copy on purpose. Starting at sign-in is off until you switch it on in the console, and opens no console window. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.

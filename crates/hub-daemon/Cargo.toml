@@ -17,10 +17,9 @@ hub-tray = { path = "../hub-tray" }
 hub-display = { path = "../hub-display" }
 hub-integrations = { path = "../hub-integrations" }
 hub-profiles = { path = "../hub-profiles" }
-serde_json.workspace = true
-
-[dev-dependencies]
+hub-plugins = { path = "../hub-plugins" }
 hub-macros = { path = "../hub-macros" }
+serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = ["Win32_System_Console"] }

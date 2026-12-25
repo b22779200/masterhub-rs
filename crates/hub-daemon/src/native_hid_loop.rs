@@ -1,4 +1,5 @@
 //! Bounded HID polling with interruptible idle waits and no raw device logging.
+use crate::display::SharedDisplay;
 use hub_actions::ActionBackend;
 use hub_flow::{DispatchMode, FlowDispatcher, PlaybackControl};
 use hub_hal::{DeviceDescriptor, HidTransport};
@@ -28,6 +29,7 @@ struct QueuedTarget<B: ActionBackend> {
     control: PlaybackControl,
     epoch: Arc<AtomicU64>,
     generation: u64,
+    display: SharedDisplay,
 }
 impl<B: ActionBackend> EventTarget for QueuedTarget<B> {
     fn profile(&self) -> Option<String> {
@@ -40,6 +42,11 @@ impl<B: ActionBackend> EventTarget for QueuedTarget<B> {
         if let ControlEvent::DeviceDisconnected { device_id } = &event {
             // Cancel sleeping sequences without waiting for the dispatcher mutex.
             self.control.on_device_disconnected(device_id);
+            // A screen that comes back is blank, so nothing on it may count as already sent.
+            self.display
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .on_device_disconnected(device_id);
         }
         if self.sender.try_send((self.generation, event)).is_err() {
             // Bound memory and discard stale gestures after overflow. The action
@@ -156,6 +163,7 @@ impl NativeHidLoop {
         transport: T,
         dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
         enabled: Arc<AtomicBool>,
+        display: SharedDisplay,
     ) -> io::Result<Self> {
         let (stop, receiver) = mpsc::channel();
         let (sender, events) = mpsc::sync_channel::<(u64, ControlEvent)>(64);
@@ -170,6 +178,7 @@ impl NativeHidLoop {
             control: control.clone(),
             epoch: Arc::clone(&epoch),
             generation: 0,
+            display,
         };
         let action_enabled = Arc::clone(&enabled);
         let action_epoch = Arc::clone(&epoch);
@@ -455,6 +464,7 @@ mod tests {
             },
             Arc::clone(&dispatcher),
             Arc::new(AtomicBool::new(true)),
+            SharedDisplay::default(),
         )
         .unwrap();
         receive.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -488,6 +498,7 @@ mod tests {
             },
             dispatcher,
             Arc::new(AtomicBool::new(true)),
+            SharedDisplay::default(),
         )
         .unwrap();
         drop(worker);

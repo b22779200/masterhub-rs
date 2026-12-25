@@ -93,11 +93,14 @@ layer must bind approval to the full reviewed artifact, not merely plugin ID/ver
 **Declarations and consent are not an OS sandbox.** The future executable host must
 enforce permission scope, artifact integrity, process isolation, resource/time limits,
 safe installation paths and IPC authentication. Never run an untrusted native plugin
-assuming this validation prevents undeclared I/O. No daemon/UI integration is added here.
+assuming this validation prevents undeclared I/O. The daemon and console only preview a
+manifest (`POST /api/plugins/inspect`, see [daemon-ipc.md](daemon-ipc.md)); they cannot
+install, approve or run a plugin.
 
 **宣告與核准不等於作業系統沙箱。** 未來執行主機仍須強制權限範圍、成品完整性、
 程序隔離、資源與時間限制、安全安裝路徑及 IPC 驗證。不能假設通過驗證的原生外掛
-無法進行未宣告 I/O。本次未加入 daemon 或 UI 整合。
+無法進行未宣告 I/O。daemon 與控制台只提供清單預覽（`POST /api/plugins/inspect`，見
+[daemon-ipc.md](daemon-ipc.md)），不能安裝、核准或執行外掛。
 
 ## JSON-RPC bridge / JSON-RPC 轉接
 

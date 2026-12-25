@@ -1,7 +1,8 @@
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
+// A string is sent as it is: it holds JSON that the service has to see unchanged.
 const api = async (path, method = 'GET', body) => {
-  const response = await fetch(`${API_BASE}/api/${path}`, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const response = await fetch(`${API_BASE}/api/${path}`, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(response.status === 409 ? '設定已更新，請按「重新連線」再試一次。' : response.status === 422 ? '此動作尚待允許，請先確認匯入的設定。' : '無法完成操作，請確認背景服務仍在執行。'), { detail: result.error });
   return result;
@@ -65,6 +66,8 @@ let audioDevices = { outputs: [], inputs: [], all: [], failed: false };
 const secrets = [['obs', 'password'], ['discord', 'token'], ['streamlabs', 'token']];
 // Session-only previews: bounded to 32 keys, never written into shared profiles.
 const iconPreviews = new Map();
+// Shown only when there is more than one screen of a model to choose from.
+let screens = [], chosenScreen = '';
 const previewId = () => JSON.stringify([config?.active_profile_id, selected.model, selected.index]);
 const profile = () => config.profiles.find(p => p.id === config.active_profile_id);
 const binding = () => profile()?.bindings.find(b => b.model === selected.model && b.control_index === selected.index);
@@ -87,7 +90,7 @@ function renderProfiles() {
 }
 function lock(value) {
   busy = value;
-  document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input, .settings-tools button, .settings-tools input').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
+  document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input, .settings-tools button, .settings-tools input, .settings-tools textarea').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
   $('test').disabled = value || !connected || native;
   $('preview').disabled = value || !connected;
   $('tray-toggle').disabled = value || !connected;
@@ -193,7 +196,20 @@ function renderActions() {
     choose.onclick = () => file.click(); file.onchange = () => uploadIcon(file.files[0]);
     const hint = document.createElement('small'), picture = iconPreviews.get(previewId());
     hint.textContent = picture ? `共 ${picture.frame_count} 幀 · 顯示第一幀 · 本次開啟期間保留` : '最多 64 KB、256 × 256；只在這台電腦處理，預覽於本次開啟期間保留。';
-    upload.append(choose, file, hint); $('details').append(upload);
+    upload.append(choose, file, hint);
+    if (picture) {
+      const options = screens.filter(screen => screen.model === selected.model);
+      if (options.length > 1) {
+        const which = make('select');
+        which.append(make('option', { value: '', textContent: '請選擇' }), ...options.map((screen, number) => make('option', { value: screen.logical_id, textContent: `第 ${number + 1} 個 ${screen.model}` })));
+        which.value = options.some(screen => screen.logical_id === chosenScreen) ? chosenScreen : '';
+        which.disabled = busy || !connected; which.onchange = () => { chosenScreen = which.value; };
+        upload.append(make('label', { textContent: '要用哪一個螢幕？' }, which));
+      }
+      upload.append(make('button', { textContent: '套用到硬體螢幕', onclick: applyIcon, disabled: busy || !connected }));
+      upload.append(make('small', { textContent: native ? '實機螢幕顯示尚未經過驗證，圖示可能不會出現。重新接上裝置後，請再套用一次。' : '虛擬體驗只模擬傳送，不會寫入任何裝置。' }));
+    }
+    $('details').append(upload);
   }
 }
 function actionFields(action, save, container) {
@@ -432,11 +448,34 @@ async function uploadIcon(file) {
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
-    const picture = await api('display/preview', 'POST', { data_base64: btoa(binary), width: 72, height: 72 });
+    const data_base64 = btoa(binary), picture = await api('display/preview', 'POST', { data_base64, width: 72, height: 72 });
+    picture.data_base64 = data_base64;
     iconPreviews.delete(key); if (iconPreviews.size >= 32) iconPreviews.delete(iconPreviews.keys().next().value);
     iconPreviews.set(key, picture); status(`圖示已準備好，共 ${picture.frame_count} 幀，顯示第一幀。`);
   } catch { status('無法讀取圖片，請選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。', true); }
   finally { lock(false); draw(); renderActions(); }
+}
+// The part of a report that the engine needs for itself; a screen has to accept more than that.
+const reportHeaderBytes = 13;
+async function applyIcon() {
+  const picture = iconPreviews.get(previewId()), { model, index } = selected;
+  if (!picture || busy || !connected) return;
+  lock(true); status('正在同步到硬體螢幕…');
+  let text, failed = false;
+  try {
+    // Asked again each time: a module can be moved or replaced while the page is open.
+    const { devices } = await api('devices');
+    screens = devices.filter(device => device.model === model && device.capabilities.output_report_bytes > reportHeaderBytes);
+    const device = screens.length > 1 ? screens.find(screen => screen.logical_id === chosenScreen) : screens[0];
+    if (!device) { failed = true; text = screens.length ? `找到 ${screens.length} 個 ${model} 螢幕，請先選擇要用哪一個，再按一次。` : `找不到 ${model} 的螢幕，請確認已接上後再試。`; }
+    else {
+      const result = await api('display/apply', 'POST', { logical_id: device.logical_id, model, slot_index: index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
+      text = result.status === 'synced' ? `已同步 ${result.frames} 幀至${native ? '' : '虛擬'}螢幕（送出 ${result.chunks_sent} 個封包）` : '畫面未變，命中快取略過重傳';
+      text += native && result.status === 'synced' ? '。請看一下積木，確認圖示有顯示。' : '。';
+      if (picture.frame_count > 1) text += '動畫目前只會顯示第一幀。';
+    }
+  } catch (error) { failed = true; text = error.detail || error.message; }
+  finally { lock(false); renderActions(); status(text, failed); }
 }
 $('profiles').onchange = async () => {
   lock(true); const next = structuredClone(config); next.active_profile_id = $('profiles').value; next.manual_profile_selection = true;
@@ -635,6 +674,33 @@ $('autostart').onchange = async () => {
     await refreshAutostart();
     $('autostart-status').textContent = `沒有變更成功。${error.detail || '請確認程式仍在執行，再試一次。'}`;
   } finally { lock(false); }
+};
+const permissionTexts = {
+  network: '使用網路：可以把資料傳出去或下載內容', launch_process: '啟動程式：可以執行這台電腦上的其他程式',
+  read_files: '讀取檔案：可以看到這台電腦上的檔案內容', write_files: '寫入檔案：可以新增、修改或刪除檔案'
+};
+function clearPluginReport() { $('plugin-report').replaceChildren(); $('plugin-status').textContent = ''; }
+$('plugin-manifest').oninput = clearPluginReport;
+$('plugin-inspect').onclick = async () => {
+  if (busy || !connected) return;
+  clearPluginReport();
+  const text = $('plugin-manifest').value.replace(/^\uFEFF/, '').trim();
+  if (!text) { $('plugin-status').textContent = '請先貼上外掛清單。'; return; }
+  if (new TextEncoder().encode(text).length > 65536) { $('plugin-status').textContent = '外掛清單太大，上限為 64 KB。'; return; }
+  lock(true); $('plugin-status').textContent = '正在檢查…';
+  try {
+    const plugin = await api('plugins/inspect', 'POST', text);
+    $('plugin-status').textContent = plugin.high_risk ? '這是高風險外掛。只有認識並信任作者時才考慮使用。' : '這個外掛沒有要求敏感權限，但仍要確認來源可信。';
+    // Everything from the manifest is untrusted, so it is only ever added as text.
+    for (const line of [
+      `名稱：${plugin.name}（版本 ${plugin.version}）`, `提供 ${plugin.action_count} 個動作`,
+      ...plugin.permissions.map(permission => `要求權限－${permissionTexts[permission] || permission}`),
+      ...(plugin.permissions.length ? [] : ['沒有要求任何權限']),
+      ...(plugin.requires_user_approval ? ['使用前需要您同意一次；外掛不能替自己同意'] : []),
+      '以上是作者自己的說明，不保證外掛實際的行為'
+    ]) $('plugin-report').append(make('li', { textContent: line }));
+  } catch (error) { $('plugin-status').textContent = `未通過檢查。${error.detail || '請確認程式仍在執行，再試一次。'}`; }
+  finally { lock(false); }
 };
 $('diagnostics').onclick = async () => {
   if (busy || !connected) return;
