@@ -126,6 +126,7 @@ dependencies = [
  "hub-hal",
  "hub-integrations",
  "hub-modules",
+ "hub-profiles",
  "hub-tray",
  "hub-win32",
  "serde_json",

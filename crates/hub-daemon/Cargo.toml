@@ -14,6 +14,7 @@ hub-win32 = { path = "../hub-win32" }
 hub-tray = { path = "../hub-tray" }
 hub-display = { path = "../hub-display" }
 hub-integrations = { path = "../hub-integrations" }
+hub-profiles = { path = "../hub-profiles" }
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]

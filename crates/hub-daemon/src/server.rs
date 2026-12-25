@@ -1,13 +1,17 @@
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::native_hid_loop::NativeHidLoop;
+use crate::obs_connection::{ObsConnection, ObsSender};
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
-use hub_integrations::IntegrationAction;
+use hub_integrations::{IntegrationAction, OsSecretStore, SecretStore};
 use hub_modules::{ModuleCodec, StandardModuleCodec};
+use hub_profiles::{ConflictPolicy, ConsentDecision, PendingImport, ProfileImportInspector};
 use hub_tray::{TrayCommand, TrayController, TrayEngine, TrayMenuItem, TrayProfile, TrayState};
 use hub_win32::{OfficialSoftwareProbe, Win32HidTransport};
 use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -25,10 +29,21 @@ type ApiResult = Result<Value, (u16, &'static str)>;
 struct DaemonBackend {
     released_key_count: u64,
     native: bool,
+    obs: Option<ObsSender>,
 }
 impl ActionBackend for DaemonBackend {
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
         if self.native {
+            if matches!(action, ActionKind::ExternalPlugin { plugin_id, .. } if plugin_id == "obs")
+            {
+                let action = IntegrationAction::from_action_kind(action)
+                    .map_err(|_| ActionError::ExecutionFailed("無法辨識 OBS 動作".into()))?;
+                return self
+                    .obs
+                    .as_ref()
+                    .ok_or_else(|| ActionError::ExecutionFailed("OBS 尚未設定".into()))?
+                    .run(action);
+            }
             return hub_win32::Win32ActionBackend.execute(action);
         }
         Ok(ActionOutcome {
@@ -73,16 +88,30 @@ pub struct Server {
     tray: TrayController,
     paused: bool,
     exit_requested: bool,
+    obs: ObsConnection,
+    pending_imports: HashMap<String, (Instant, PendingImport)>,
+    next_review: u64,
 }
 
 impl Server {
     /// Always binds IPv4 loopback; port zero is supported for integration tests.
     pub fn bind(port: u16, native: bool, path: PathBuf) -> io::Result<Self> {
+        Self::bind_with_secret_store(port, native, path, Box::new(OsSecretStore::new()))
+    }
+
+    /// Test callers must inject MemorySecretStore to avoid the real user's credential vault.
+    pub fn bind_with_secret_store(
+        port: u16,
+        native: bool,
+        path: PathBuf,
+        secrets: Box<dyn SecretStore>,
+    ) -> io::Result<Self> {
         let path = if path.is_absolute() {
             path
         } else {
             std::env::current_dir()?.join(path)
         };
+        let obs = ObsConnection::new(path.with_file_name("obs-local.json"), secrets)?;
         let store = AtomicProfileStore::new(path);
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
@@ -90,6 +119,7 @@ impl Server {
             config.clone(),
             DaemonBackend {
                 native,
+                obs: Some(obs.sender()),
                 ..Default::default()
             },
         )));
@@ -132,6 +162,9 @@ impl Server {
             tray: TrayController::new(TrayState::default()),
             paused: false,
             exit_requested: false,
+            obs,
+            pending_imports: HashMap::new(),
+            next_review: 0,
         })
     }
 
@@ -161,6 +194,7 @@ impl Server {
             .unwrap_or_else(|e| e.into_inner())
             .release_all_held();
         self.native_tray.take();
+        self.obs.shutdown();
     }
 
     fn suspend_input(&self) {
@@ -294,6 +328,10 @@ impl Server {
 
     fn route(&mut self, req: &Request) -> ApiResult {
         match (req.method.as_str(), req.path.as_str()) {
+            ("POST", "/api/profiles/import/inspect") => return self.inspect_import(&req.body),
+            ("POST", "/api/profiles/import/commit") => return self.commit_import(&req.body),
+            ("GET", "/api/integrations/obs/status") => return self.obs.status(),
+            ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
             ("GET", "/api/tray/state") => return self.tray_state(),
             ("POST", "/api/tray/command") => return self.tray_command(&req.body),
@@ -326,7 +364,15 @@ impl Server {
                     Ok(json!({"devices":devices}))
                 }
                 "/api/config" => Ok(json!(self.config)),
-                "/api/config/export" => Ok(json!(self.config.export_sanitized())),
+                "/api/config/export" => {
+                    let exported = hub_profiles::export_verified_clean(&self.config)
+                        .map_err(|_| (422, "無法確認設定檔已清理完成，請先檢查內容"))?;
+                    let config: Value = serde_json::from_str(&exported.json)
+                        .map_err(|_| (500, "無法產生乾淨設定檔"))?;
+                    Ok(
+                        json!({"config":config, "cleaned_count":exported.cleanup.by_sanitizers + exported.cleanup.by_final_scan.total()}),
+                    )
+                }
                 _ => Err((404, "route not found")),
             };
         }
@@ -423,6 +469,109 @@ impl Server {
             }
             _ => Err((404, "route not found")),
         }
+    }
+
+    fn inspect_import(&mut self, body: &[u8]) -> ApiResult {
+        self.pending_imports
+            .retain(|_, (created, _)| created.elapsed() < Duration::from_secs(600));
+        if self.pending_imports.len() >= 8 {
+            return Err((429, "待確認的設定檔太多，請十分鐘後再試或重新啟動"));
+        }
+        let raw = std::str::from_utf8(body).map_err(|_| (400, "請選擇正確的設定檔"))?;
+        let pending = ProfileImportInspector::default()
+            .inspect(raw)
+            .map_err(|_| (400, "無法讀取設定檔，請確認格式與版本"))?;
+        self.next_review = self
+            .next_review
+            .checked_add(1)
+            .ok_or((503, "請重新啟動後再匯入"))?;
+        let seed = RandomState::new();
+        let review_id = format!(
+            "review-{:016x}{:016x}",
+            seed.hash_one((self.next_review, 0)),
+            seed.hash_one((self.next_review, 1))
+        );
+        let response = json!({"review_id":review_id, "report":pending.report(),
+            "summary":pending.report().summary().zh_tw, "expires_in_seconds":600});
+        self.pending_imports
+            .insert(review_id, (Instant::now(), pending));
+        Ok(response)
+    }
+
+    fn commit_import(&mut self, body: &[u8]) -> ApiResult {
+        let value: Value = serde_json::from_slice(body).map_err(|_| (400, "請先檢查設定檔"))?;
+        let object = value.as_object().ok_or((400, "請先檢查設定檔"))?;
+        if object.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "review_id" | "decision" | "selected_ids" | "conflict_policy"
+            )
+        }) {
+            return Err((400, "只能確認已檢查的設定檔，不能在確認時更換內容"));
+        }
+        // This API intentionally never exposes ReplaceExisting.
+        if object
+            .get("conflict_policy")
+            .is_some_and(|policy| policy != "rename_on_conflict")
+        {
+            return Err((400, "為保留原設定頁，同名頁面會自動更名"));
+        }
+        let decision = match value["decision"].as_str() {
+            Some("approve_all") => ConsentDecision::ApproveAll,
+            Some("safe_only") => ConsentDecision::SafeOnly,
+            Some("selected_ids") => {
+                let ids = value["selected_ids"]
+                    .as_array()
+                    .ok_or((400, "請選擇要允許的按鍵"))?
+                    .iter()
+                    .map(|id| {
+                        id.as_u64()
+                            .and_then(|n| usize::try_from(n).ok())
+                            .ok_or((400, "按鍵選項無效"))
+                    })
+                    .collect::<Result<BTreeSet<_>, _>>()?;
+                ConsentDecision::ApproveItems { ids }
+            }
+            _ => return Err((400, "請選擇匯入方式")),
+        };
+        let id = value["review_id"].as_str().ok_or((400, "請先檢查設定檔"))?;
+        let (created, pending) = self
+            .pending_imports
+            .remove(id)
+            .ok_or((409, "這份檢查已失效，請重新選擇設定檔"))?;
+        if created.elapsed() >= Duration::from_secs(600) {
+            return Err((409, "檢查已超過十分鐘，請重新選擇設定檔"));
+        }
+        let approved = pending
+            .finish(&decision)
+            .map_err(|_| (400, "按鍵選項不屬於這份檢查，請重新選擇設定檔"))?;
+        let skipped = approved.skipped_count();
+        let shared = Arc::clone(&self.dispatcher);
+        let mut dispatcher = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let mut current = self.config.clone();
+        current.active_profile_id = dispatcher.active_profile_id().into();
+        let mut outcome = approved
+            .merge_into(&current, ConflictPolicy::RenameOnConflict)
+            .map_err(|_| (400, "無法加入設定頁，請重新檢查設定檔"))?;
+        validate_config(&outcome.config)?;
+        outcome.config.revision = current
+            .revision
+            .checked_add(1)
+            .ok_or((400, "設定版本已滿"))?;
+        self.store
+            .save(&outcome.config)
+            .map_err(|_| (500, "無法保存設定檔，原設定未變更，請重新檢查後再試"))?;
+        dispatcher.replace_config(outcome.config.clone(), false);
+        if let Some(worker) = &self.native_hid_loop {
+            worker.invalidate_pending();
+        }
+        dispatcher.set_mode(if self.preview || self.paused {
+            DispatchMode::EditingPreview
+        } else {
+            DispatchMode::Active
+        });
+        self.config = outcome.config;
+        Ok(json!({"config":self.config, "profiles":outcome.profiles, "skipped_count":skipped}))
     }
 
     fn tray_state(&mut self) -> ApiResult {
@@ -949,7 +1098,13 @@ mod tests {
             let path = std::env::temp_dir()
                 .join(format!("masterhub-tray-{command}-{}", std::process::id()))
                 .join("profiles.json");
-            let mut server = Server::bind(0, false, path.clone()).unwrap();
+            let mut server = Server::bind_with_secret_store(
+                0,
+                false,
+                path.clone(),
+                Box::new(hub_integrations::MemorySecretStore::new()),
+            )
+            .unwrap();
             let mut config = AppConfig::default_starter();
             config.profiles[0].bindings.push(Binding {
                 model: ModuleModel::M4315,
@@ -1007,7 +1162,13 @@ mod tests {
         let path = std::env::temp_dir()
             .join(format!("masterhub-watcher-{}", std::process::id()))
             .join("profiles.json");
-        let mut server = Server::bind(0, false, path.clone()).unwrap();
+        let mut server = Server::bind_with_secret_store(
+            0,
+            false,
+            path.clone(),
+            Box::new(hub_integrations::MemorySecretStore::new()),
+        )
+        .unwrap();
         let mut config = AppConfig::default_starter();
         config.profiles[0].bindings = vec![Binding {
             model: ModuleModel::M4315,
@@ -1075,5 +1236,34 @@ mod tests {
             1
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn expired_import_review_cannot_change_configuration_or_be_replayed() {
+        let path = std::env::temp_dir()
+            .join(format!("masterhub-expired-review-{}", std::process::id()))
+            .join("profiles.json");
+        let mut server = Server::bind_with_secret_store(
+            0,
+            false,
+            path.clone(),
+            Box::new(hub_integrations::MemorySecretStore::new()),
+        )
+        .unwrap();
+        let original = json!(server.config);
+        let review = server
+            .inspect_import(original.to_string().as_bytes())
+            .unwrap();
+        let id = review["review_id"].as_str().unwrap();
+        server.pending_imports.get_mut(id).unwrap().0 = Instant::now() - Duration::from_secs(601);
+        let result = server.commit_import(
+            json!({"review_id":id, "decision":"approve_all"})
+                .to_string()
+                .as_bytes(),
+        );
+        assert_eq!(result.unwrap_err().0, 409);
+        assert_eq!(json!(server.config), original);
+        assert!(!path.exists());
+        assert!(!server.pending_imports.contains_key(id));
     }
 }

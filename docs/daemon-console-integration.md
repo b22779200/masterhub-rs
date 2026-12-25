@@ -1,6 +1,6 @@
 # 控制台與背景服務整合
 
-本次沿用 workspace 既有的 `hub-tray`、`hub-display`、`hub-integrations`，
+本次沿用 workspace 既有的 `hub-tray`、`hub-display`、`hub-integrations`、`hub-profiles`，
 不新增 crates.io 相依。專案維持 MIT OR Apache-2.0，後端為純 Rust，控制台為
 HTML/CSS/JavaScript；HTTP API、虛擬模組與影像預覽可跨平台測試，原生裝置探索僅限 Windows。
 
@@ -62,7 +62,63 @@ JSON 沿用 `IntegrationAction::to_action_kind()` 的 `external_plugin` 格式�
 儲存單一動作或流程時，由 `hub-integrations` 解析與驗證 OBS 內容。
 虛擬 `POST /api/simulate/event` 回傳「已模擬派送 OBS 動作」，不連線 OBS，
 也不要求本機安裝或啟動 OBS。匯入的外部動作仍須使用者確認後才能模擬。
-原生輸入仍維持既有尚未接線的界線，本次不建立 OBS 連線、不收密碼。
+原生輸入的 OBS 動作由 daemon 的背景 `ObsWebSocketRunner` 執行；
+虛擬按鍵測試仍只模擬。連線設定卡片可在兩種模式下明確要求連接本機 OBS。
+
+## 社群設定檔的安全分享
+
+設定分享沿用倉內已合併、同為 MIT OR Apache-2.0 的 `hub-profiles` Rust API；
+憑證與實機連線沿用 `hub-integrations`。HTTP 與虛擬模組可跨平台測試，
+`OsSecretStore` 正式持久化僅支援 Windows，其他系統回傳 503，沒有明文檔案備援。
+未加入外部套件，也不複製其他軟體實作。
+
+「匯出乾淨設定檔」呼叫 `GET /api/config/export`，回應為 `{config, cleaned_count}`。
+`config` 是 `export_verified_clean()` 產生並通過最後掃描的設定 JSON；
+`cleaned_count` 是既有清理器修改數加上最後掃描遮蔽數。介面下載時只保存 `config`，
+所以檔案仍可直接匯入。這個回應包裝與舊版裸設定不同，既有 API 使用者需改讀 `config`。
+掃描只能辨認已知模式，無法保證辨認沒有標記的短密碼或私人姓名，分享前仍應檢查內容。
+
+「安全匯入設定檔」先將 JSON 送至 `POST /api/profiles/import/inspect`。
+回傳 `review_id`、`ImportReviewReport` 格式的 `report`、繁體中文 `summary`，
+以及 `expires_in_seconds: 600`；不寫入設定、不執行按鍵。所有高風險動作依實際內容
+重新判斷，檔案內自行宣稱已同意的旗標無效。介面將外來名稱、風險與目標一律當純文字顯示。
+伺服器最多保留八份審查快照；十分鐘或服務重啟後失效。
+
+使用者決定後送到 `POST /api/profiles/import/commit`：
+
+```json
+{"review_id":"<inspect 回傳的識別碼>","decision":"safe_only","conflict_policy":"rename_on_conflict"}
+```
+
+`decision` 必填，可為 `approve_all`、`safe_only`，或 `selected_ids` 搭配
+`"selected_ids":[0,2]`（只接受該次報告的高風險項目編號）。安全按鍵一律保留。
+`conflict_policy` 省略時也是 `rename_on_conflict`，此 API 不接受覆寫現有頁。
+確認請求不能附帶新設定或其他欄位，使用的是伺服器保留的原審查內容。
+`PendingImport::finish()` 後以 `ApprovedImport::merge_into()` 合併最新設定，
+不採用外部版本號、不改變活動設定頁。同名頁另存並修正頁間連結。
+驗證與 `AtomicProfileStore` 存檔成功後才更新 `FlowDispatcher`，保留暫停與編輯保護。
+回傳 `{config, profiles, skipped_count}`；審查只能消費一次，失敗後請重新檢查檔案。
+未知或過期識別碼回傳 409，無效選項回傳 400，暫存已滿回傳 429。
+舊 `/api/config/import` 只供相容，仍是完整設定替換，不用於這個精靈。
+
+## OBS 本機連線與密碼
+
+`GET /api/integrations/obs/status` 提供 `endpoint`（固定 127.0.0.1 加設定位址埠）、
+`port`、`password_configured`、`state`（disconnected / connecting / ready / auth_failed）
+與不含外來內容的繁體中文 `last_error`。狀態來自真正 runner，保存成功不代表已連線。
+
+`PUT /api/integrations/obs/config` 接受 1–65535 的 `port`（預設 4455），
+可提供 `password` 寫入 `SecretStore`，或 `clear_password: true` 刪除；兩者不能同時提供。
+不提供密碼代表保留原值；空密碼請改用清除選項。所有非本機 endpoint 與未知欄位會被拒絕。
+正式服務使用 Windows 憑證保管庫 `OsSecretStore`，介面只顯示是否已保存，不回填密碼。
+連接埠單獨保存在與 profiles.json 同目錄的 `obs-local.json`，只包含 `{port}`，
+不進入分享內容。重啟時僅重新連接曾明確保存的本機設定。
+
+背景連線與回應各有兩秒期限，不阻塞 HTTP 狀態查詢；失敗或密碼不符不自動重試，
+請確認 OBS 已開啟、伺服器已啟用後，再按「保存並連線」。本機設定切換時不會把舊連線的
+狀態顯示為新連線結果，服務結束時會關閉連線並等待背景工作結束。
+`Server::bind_with_secret_store()` 供測試注入 `MemorySecretStore`，全部 daemon 測試
+與瀏覽器驗收皆使用記憶體憑證，不存取測試機的真實 Windows 憑證庫。
 
 ## 驗收範圍
 
