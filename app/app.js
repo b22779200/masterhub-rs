@@ -1,5 +1,5 @@
 import { MODULES, BASE, HAS_SCREEN, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
-import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, defaultLayout, loadLayout, saveLayout, putAt, putAnywhere, turnBase } from './deck.js';
+import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, STATES, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, takeOffBase, putOnBase, exchange, settle, turnBase } from './deck.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -19,9 +19,9 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 /* ---------- state ---------- */
 // `config` is what the page shows; `confirmed` is what the engine last said it saved.
 let config = null, confirmed = null, native = false, connected = false, busy = false, version = '';
-let devices = [], devicesKnown = false, trayPaused = false, protectedMode = false, recording = false;
+let devices = [], devicesKnown = false, detected = null, trayPaused = false, protectedMode = false, recording = false;
 let layout = loadLayout(), layoutBefore = null, layoutStored = true;
-const ui = { adv: false, mode: 'edit', view: 'home', sel: null, picking: false, pending: null, step: null, swap: null, query: '', module: null, tryPage: null };
+const ui = { adv: false, mode: 'edit', view: 'home', sel: null, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
 let pc = newComputer(), turns = {}, faders = {}, log = [];
 // Session-only previews: bounded to 32 keys, never written into shared profiles.
@@ -33,7 +33,10 @@ const pageId = () => trying() ? ui.tryPage : config.active_profile_id;
 const page = () => config?.profiles.find(p => p.id === pageId());
 const find = id => { const { model, index } = parseCid(id); return page()?.bindings.find(b => b.model === model && b.control_index === index); };
 const awaiting = b => !!(b?.awaiting_import_consent || b?.action.awaiting_import_consent);
-const connectedModels = () => devicesKnown ? new Set(devices.map(d => d.model)) : new Set([BASE, ...Object.keys(MODULES)]);
+// What was found last; a failed look does not mean that nothing is connected.
+const connectedModels = () => detected || new Set();
+const stateOf = model => layout.preview.includes(model) && !connectedModels().has(model) ? 'preview' : !devicesKnown ? 'unknown' : !connectedModels().has(model) ? 'preview' : devices.some(d => d.model === model && !d.simulated) ? 'on' : 'simulated';
+const stateText = model => !devicesKnown ? '無法確認' : connectedModels().has(model) ? STATES[stateOf(model)][1] : '還沒接上';
 const pictureId = id => JSON.stringify([pageId(), id]);
 const pictureOf = id => iconPreviews.has(pictureId(id)) ? pictureId(id) : '';
 
@@ -134,13 +137,20 @@ function accept(action, adding) {
 }
 
 /* ---------- the deck ---------- */
-let lastDeck = '';
+let lastDeck = '', lastSpare = '';
 function buildDeck() {
-  const html = drawBase(layout, connectedModels(), ui.view === 'arrange' && !trying());
-  if (html !== lastDeck) { const focus = document.activeElement?.dataset?.hold; $('deckbox').innerHTML = html; lastDeck = html; if (focus) $('deckbox').querySelector(`[data-hold="${focus}"]`)?.focus(); }
-  const models = connectedModels(), missing = Object.keys(MODULES).filter(m => !models.has(m)), waiting = Object.keys(MODULES).filter(m => models.has(m) && !layout.at[m]);
-  const group = (title, list, cls, todo) => list.length ? `<div class="spares ${cls}"><h3>${title}</h3>${list.map(m => `<button class="spare" data-do="${todo}:${m}">${moduleThumb(m)}<span><b>${MODULES[m].name}</b></span></button>`).join('')}</div>` : '';
-  $('spare').innerHTML = !config ? '' : group('還沒接上', missing, 'missing', 'module') + group('沒排在底座上', waiting, 'waiting', ui.view === 'arrange' && !trying() ? 'put' : 'module');
+  if (drag?.started) return;
+  const placing = ui.view === 'module' && !trying() && ui.placing, html = drawBase(layout, stateOf, ui.view === 'arrange' && !trying(), placing);
+  if (html !== lastDeck) {
+    const { hold, c } = document.activeElement?.dataset || {}, placer = document.activeElement?.id === 'placer';
+    $('deckbox').innerHTML = html; lastDeck = html;
+    if (placer) $('placer')?.focus(); else if (hold || c) $('deckbox').querySelector(hold ? `[data-hold="${hold}"]` : `[data-c="${c}"]`)?.focus();
+  }
+  const aside = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), here = m => connectedModels().has(m);
+  const group = (title, list, cls) => list.length ? `<div class="spares ${cls}"><h3>${title}</h3>${list.map(m => `<button class="spare" data-do="module:${m}" data-spare="${m}" aria-label="${MODULES[m].name}，${stateText(m)}。按下後選位置，或直接拖到底座上">${moduleThumb(m)}<span><b>${MODULES[m].name}</b><small>${stateText(m)}</small></span></button>`).join('')}</div>` : '';
+  const spare = !config ? '' : group('沒接上，可以拖上來預覽', aside.filter(m => !here(m)), 'missing') + group('沒排在底座上', aside.filter(here), 'waiting');
+  if (spare !== lastSpare) { const focus = document.activeElement?.dataset?.spare; $('spare').innerHTML = spare; lastSpare = spare; if (focus) $('spare').querySelector(`[data-spare="${focus}"]`)?.focus(); }
+  renderAsk(); if (placing) showPlace();
 }
 function paintDeck() {
   if (!config) return;
@@ -163,23 +173,24 @@ function fillPictures(root) {
 const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
 const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
 function refresh() {
-  $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''}`;
+  $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
   $('modes').innerHTML = modeButton('edit', 'pen-line', '改設定') + modeButton('try', 'hand', '試按看看');
   for (const button of document.querySelectorAll('.lvl button')) button.setAttribute('aria-pressed', String(button.dataset.do === `level:${ui.adv ? 'adv' : 'easy'}`));
   $('undo').disabled = !undoStack.length || trying() || !connected;
-  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，拖出底座就是拿下來' : '點一顆，就能改它要做的事';
+  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，拖出底座就是拿下來' : ui.view === 'module' && ui.placing ? `在底座上點一個位置，放下${MODULES[ui.placing].name}` : '點一顆就能改；拖著模組可以換位置';
   $('signal').classList.toggle('ok', connected);
-  const count = devices.filter(d => d.model !== BASE).length;
-  $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : `${native ? '' : '虛擬體驗，'}${count} 個模組已接上`;
+  const real = devices.filter(d => MODULES[d.model] && !d.simulated).length, count = devices.filter(d => MODULES[d.model]).length;
+  $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : native ? `${real} 個模組已接上` : `虛擬體驗，模擬 ${count} 個模組`;
   const alerts = [];
+  if (connected && !devicesKnown) alerts.push('暫時偵測不到模組的狀態，不代表沒有接上。會自動再試，已存好的設定不受影響。');
   if (connected && trayPaused) alerts.push('控制暫停中，真的按下按鍵不會有反應。');
   if (connected && protectedMode) alerts.push('編輯保護開著，真的按下按鍵不會執行動作。可以在「進階 → 電腦與引擎」關掉。');
   if (connected && refresh.official) alerts.push('官方軟體也在執行，按鍵可能會重複反應。');
   $('alert').textContent = alerts.join(' '); $('alert').hidden = !alerts.length;
-  const none = connected && devicesKnown && !count;
+  const none = connected && devicesKnown && !count && !layout.shown.length && !ui.placing && ui.view !== 'arrange';
   $('notice').hidden = connected && !none;
-  const notice = !connected ? (refresh.started ? '<h2>背景引擎沒有在執行</h2><p>按鍵現在不會有反應，你存好的設定都還在。請重新打開 MasterHub，這裡會自己接上。</p><button class="main" data-do="reconnect">重新連線</button>' : '<h2>正在連接…</h2>') : '<h2>還沒找到你的模組</h2><p>把底座的 USB 線接上電腦，模組壓到底。這裡會自己亮起來。</p>';
+  const notice = !connected ? (refresh.started ? '<h2>背景引擎沒有在執行</h2><p>按鍵現在不會有反應，你存好的設定都還在。請重新打開 MasterHub，這裡會自己接上。</p><button class="main" data-do="reconnect">重新連線</button>' : '<h2>正在連接…</h2>') : '<h2>還沒找到你的模組</h2><p>把底座的 USB 線接上電腦，模組壓到底。這裡會自己更新。</p><button class="main" data-do="view:arrange">先放模組上來預覽</button>';
   if ($('notice').drawn !== notice) { $('notice').innerHTML = notice; $('notice').drawn = notice; }
   if (config) { renderPages(); buildDeck(); paintDeck(); }
 }
@@ -191,7 +202,7 @@ function renderPages() {
   const put = (id, html) => { if ($(id).drawn !== html) { const focus = document.activeElement?.closest(`#${id}`) && document.activeElement.dataset.do; $(id).innerHTML = html; $(id).drawn = html; if (focus) [...$(id).querySelectorAll('[data-do]')].find(e => e.dataset.do === focus)?.focus(); } };
   put('side-pages', `<h3>按鍵組</h3>${config.profiles.map(p => `<button class="pg" data-do="page:${esc(p.id)}" ${p.id === pageId() ? 'aria-current="true"' : ''}>${miniDeck(p.bindings)}<span><b>${esc(pageName(p))}</b><small>${p.match_process ? `打開 ${esc(p.match_process)} 時` : '自己選'}</small></span></button>`).join('')}<button class="nav" data-do="page:">${icon('plus', 19)}新增一組</button>`);
   const models = connectedModels();
-  put('side-modules', [BASE, ...Object.keys(MODULES)].map(m => `<li><i class="dot ${devicesKnown && models.has(m) ? 'ok' : ''}"></i>${MODULES[m]?.name || '底座'}<span>${!devicesKnown ? '無法確認' : models.has(m) ? m : '還沒接上'}</span></li>`).join(''));
+  put('side-modules', [BASE, ...Object.keys(MODULES)].map(m => `<li><i class="dot ${devicesKnown && models.has(m) ? 'ok' : ''}"></i>${MODULES[m]?.name || '底座'}<span>${m}　${stateText(m)}</span></li>`).join(''));
   put('side-tools', TOOLS.map(nav).join(''));
 }
 
@@ -220,24 +231,26 @@ function renderHome(box) {
   box.innerHTML = head('想改什麼？', '點左邊圖上的任何一顆，就能直接改它。', '') + `<div class="homes">${HOMES.map(([view, name, title, text]) => `<button class="big" data-do="view:${view}"><span class="pic">${icon(name, 30)}</span><span><b>${title}</b><small>${text}</small></span></button>`).join('')}</div>`;
 }
 const pickButtons = models => models.map(m => `<h3>${MODULES[m].name}</h3><div class="row-buttons">${[...Array(MODULES[m].count).keys()].map(i => { const id = cid(m, i); return `<button data-do="select:${id}">${esc(find(id)?.label || controlName(id))}</button>`; }).join('')}</div>`).join('');
-function renderWhich(box) { box.innerHTML = head('點圖上的任何一顆', '按鍵、旋鈕、滾輪都可以。也可以從下面挑。') + pickButtons(Object.keys(MODULES).filter(m => connectedModels().has(m))); }
+function renderWhich(box) { box.innerHTML = head('點圖上的任何一顆', '按鍵、旋鈕、滾輪都可以。也可以從下面挑。') + pickButtons(Object.keys(MODULES).filter(m => connectedModels().has(m) || layout.shown.includes(m))); }
 function renderSets(box) {
   box.innerHTML = head('套用現成的一組', `會換掉「${esc(pageName(page()))}」的 15 顆鍵，旋鈕和滾輪不變。不喜歡就按上面的「復原」。`) + SETS.map((set, i) => `<button class="set" data-do="set:${i}">${miniDeck(setBindings(set))}<span><b>${set.name}</b><small>${set.hint}</small></span></button>`).join('') + `<p class="tip">直播那一組要先連上 OBS 才有作用。<button data-do="links">去連線</button></p>`;
 }
 function renderModule(box) {
-  const m = ui.module, { name } = MODULES[m], here = connectedModels().has(m);
-  box.innerHTML = head(here ? `${name}沒排在底座上` : `${name}還沒接上`, here ? '它已經接上，只是圖上還沒排位置。底座放不下時，要先把別的模組拿下來。' : '接上之後，這裡會自己亮起來，不用按任何按鈕。') +
-    (here ? '' : `<ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul>`) +
-    `<button class="line wide" data-do="view:arrange">${icon('layout-grid', 18)}排模組位置</button><div class="block"><h3>${here ? '現在就能設定' : '也可以先設定好'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>`;
+  const m = ui.module, { name, w, h } = MODULES[m], here = connectedModels().has(m), on = layout.shown.includes(m), room = freePlace(layout, m);
+  box.innerHTML = head(name, `${stateText(m)}${on ? here ? '，已排在底座上。' : '，正在底座上預覽。' : '，還沒排在底座上。'}`) +
+    (ui.placing ? `<div class="block"><h3>選一個位置</h3><p>在底座上點一下，或用方向鍵移動、按 Enter 放下。它要佔 ${w} × ${h} 格。</p>${room ? '' : `<p class="tip warn">底座沒有這麼大的空位。點想放的位置，就能和那裡的模組交換${layout.standing ? '' : '；底座改成直放也可能放得下'}。</p>`}<p id="place-note" role="status"></p><div class="row-buttons">${room ? '<button class="main" data-do="room">放到空位</button>' : ''}${on ? '<button data-do="cancel">不移動了</button>' : ''}</div></div>`
+      : `<div class="row-buttons"><button data-do="place:${m}">換位置</button><button data-do="off:${m}">拿下來</button></div>`) +
+    `<div class="block"><h3>${here ? '設定這個模組' : '沒接上也能先設定、試按'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>` +
+    (here || !devicesKnown ? '' : `<div class="block"><h3>怎麼接上？</h3><ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈，這裡會自己更新。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul></div>`);
 }
 function renderArrange(box) {
-  const models = connectedModels(), off = Object.keys(MODULES).filter(m => !layout.at[m]), on = Object.keys(MODULES).filter(m => layout.at[m]);
-  box.innerHTML = head('排模組位置', '讓圖上的位置和你桌上的一樣。按鍵的設定不會跟著變。') +
+  const off = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), on = Object.keys(MODULES).filter(m => layout.shown.includes(m)), row = (m, buttons) => `<li><span><b>${MODULES[m].name}</b><small>${layout.shown.includes(m) ? STATES[stateOf(m)][1] : stateText(m)}</small></span><span class="gap"></span>${buttons}</li>`;
+  box.innerHTML = head('排模組位置', '讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。') +
     `<h3>底座怎麼放？</h3><div class="seg" role="group"><button data-do="base:lying" aria-pressed="${!layout.standing}">橫放</button><button data-do="base:standing" aria-pressed="${layout.standing}">直放</button></div>
-    <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => `<li><b>${MODULES[m].name}</b>${models.has(m) ? '' : '還沒接上'}<span class="gap"></span><button class="line" data-do="off:${m}">拿下來</button></li>`).join('') || '<li>底座是空的。</li>'}</ul></div>
-    ${off.length ? `<div class="block"><h3>不在底座上</h3><ul class="plain">${off.map(m => `<li><b>${MODULES[m].name}</b>${models.has(m) ? '' : '還沒接上'}<span class="gap"></span><button class="line" data-do="put:${m}">放上去</button></li>`).join('')}</ul><p>位置不夠時，會先把擋住的模組拿下來。</p></div>` : ''}
+    <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">換位置</button><button class="line" data-do="off:${m}">拿下來</button>`)).join('') || '<li>底座是空的。</li>'}</ul></div>
+    ${off.length ? `<div class="block"><h3>不在底座上</h3><ul class="plain">${off.map(m => row(m, `<button class="line" data-do="put:${m}">放上去</button>`)).join('')}</ul></div>` : ''}
     <div class="row-buttons"><button class="main" data-do="view:home">完成</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>取消這次調整</button><button data-do="layout:default">回到預設</button></div>
-    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '位置只記在這個瀏覽器裡。換一個瀏覽器，或清除瀏覽資料，就要再排一次。它也不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">還不能單獨把一個模組轉方向。</p>`;
+    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '電腦知道接了哪些模組，但不知道它們在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">還不能單獨把一個模組轉方向。</p>`;
 }
 
 const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? `要先連上 ${block.app}` : '';
@@ -261,7 +274,7 @@ function renderControl(box) {
   const turnable = model !== 'M4315';
   box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${b ? chip(b, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${b ? esc(describe(b.action, config)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次</button>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
-  ${turnable ? `<p class="tip">${{ M003K: '左轉、右轉或按下', M131E: '左轉、右轉或按下', M032LE: '往上滾或往下滾', M005S: '推到任何位置' }[model]}，目前都會做同一件事。引擎還不會分辨方向和位置。</p>` : ''}<div id="editor"></div>`;
+  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${turnable ? `<p class="tip">${{ M003K: '左轉、右轉或按下', M131E: '左轉、右轉或按下', M032LE: '往上滾或往下滾', M005S: '推到任何位置' }[model]}，目前都會做同一件事。引擎還不會分辨方向和位置。</p>` : ''}<div id="editor"></div>`;
   const editor = $('editor');
   if (ui.pending) {
     const { block: chosen, adding } = ui.pending;
@@ -489,10 +502,10 @@ function renderIconUpload(box, id) {
   part.append(make('h3', { textContent: '預覽自己的圖示' }), make('p', { className: 'tip warn', textContent: '還不能存。圖示只在這個分頁裡看得到，關掉或重新整理就消失。' }), buttons, file, make('p', { className: 'soft', textContent: picture ? `共 ${picture.frame_count} 張畫面，只顯示第一張。` : '最多 64 KB、256 × 256，只在這台電腦處理。' }));
   if (picture && native) part.append(make('p', { textContent: '送到真的螢幕：還不能用，要等實機驗證過傳送格式。' }));
   if (picture && !native) {
-    const screens = devices.filter(d => d.model === model && d.capabilities.output_report_bytes > reportHeaderBytes);
+    const screens = devices.filter(d => d.model === model && d.reportBytes > reportHeaderBytes);
     if (screens.length > 1) {
-      const which = make('select'); which.append(make('option', { value: '', textContent: '請選擇' }), ...screens.map((s, n) => make('option', { value: s.logical_id, textContent: `第 ${n + 1} 個 ${model}` })));
-      which.value = screens.some(s => s.logical_id === chosenScreen) ? chosenScreen : ''; which.onchange = () => { chosenScreen = which.value; }; part.append(make('label', { className: 'field', textContent: '要用哪一個螢幕？' }, which));
+      const which = make('select'); which.append(make('option', { value: '', textContent: '請選擇' }), ...screens.map((s, n) => make('option', { value: s.id, textContent: `第 ${n + 1} 個 ${model}` })));
+      which.value = screens.some(s => s.id === chosenScreen) ? chosenScreen : ''; which.onchange = () => { chosenScreen = which.value; }; part.append(make('label', { className: 'field', textContent: '要用哪一個螢幕？' }, which));
     }
     part.append(make('div', { className: 'row-buttons' }, make('button', { textContent: '送到模擬螢幕', onclick: () => applyIcon(picture, model, index) })), make('p', { className: 'soft', textContent: '虛擬體驗只模擬傳送，不會寫入任何裝置。' }));
   }
@@ -515,9 +528,9 @@ const reportHeaderBytes = 13;
 async function applyIcon(picture, model, slot_index) {
   if (native || !connected) return;
   try {
-    const screens = (await api('devices')).devices.filter(d => d.model === model && d.capabilities.output_report_bytes > reportHeaderBytes), device = screens.length > 1 ? screens.find(s => s.logical_id === chosenScreen) : screens[0];
+    const screens = (await readDevices()).filter(d => d.model === model && d.reportBytes > reportHeaderBytes), device = screens.length > 1 ? screens.find(s => s.id === chosenScreen) : screens[0];
     if (!device) return toast(screens.length ? '請先選擇要用哪一個螢幕。' : `找不到 ${model} 的螢幕。`);
-    const result = await api('display/apply', 'POST', { logical_id: device.logical_id, model, slot_index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
+    const result = await api('display/apply', 'POST', { logical_id: device.id, model, slot_index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
     toast(result.status === 'synced' ? `已送 ${result.frames} 張到模擬螢幕（${result.chunks_sent} 個封包）` : '畫面沒有變，不用重送。');
   } catch (error) { toast(error.detail || error.message); }
 }
@@ -526,7 +539,7 @@ async function applyIcon(picture, model, slot_index) {
 let run = 0, bubbleTimer = 0;
 const setMode = mode => {
   if (recording || !connected || ui.mode === mode) return;
-  run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null;
+  run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null; ui.ask = null; ui.placing = null;
   ui.tryPage = config.active_profile_id; refresh(); renderPanel(true);
 };
 function report(id, who, text) {
@@ -562,21 +575,23 @@ function renderTry(box) {
 function turn(id, step) { turns[id] = (turns[id] || 0) + step; paintDeck(); runBinding(id); }
 
 /* ---------- pointer and keyboard on the deck ---------- */
-let drag = null, dragBlock = null;
+let drag = null, dragBlock = null, swallowClick = false;
 const hitAt = event => event.target.closest?.('.hit')?.dataset.c;
 const deckScale = () => $('deck').getScreenCTM().a;
 const isTurnable = id => /^M003K|^M032LE|^M131E/.test(id);
 function wireStage() {
   const stage = $('stage');
   stage.addEventListener('pointerdown', event => {
-    if (event.button || recording) return;
-    const id = hitAt(event), hold = event.target.closest?.('.hold')?.dataset.hold;
-    if (hold) { drag = { hold, x: event.clientX, y: event.clientY, scale: deckScale(), at: null }; $(`m-${hold}`).classList.add('lifted'); $(`m-${hold}`).parentElement.append($(`m-${hold}`)); }
+    swallowClick = false; if (event.button || recording || drag) return;
+    const id = hitAt(event), spare = event.target.closest?.('[data-spare]')?.dataset.spare, onBase = !trying() && !event.target.closest?.('.takeoff,#placer') && event.target.closest?.('.mod')?.dataset.model;
+    if (spare || onBase) startModule(spare || onBase, !!spare, event);
     else if (id && trying()) { drag = { id, x: event.clientX, y: event.clientY, from: faders[id] ?? 50, ran: null, moved: false }; stage.querySelector(`[data-c="${id}"]`).classList.add('down'); }
+    else if (event.target.id === 'placer') movePlace(event);
   });
+  stage.addEventListener('pointermove', event => { if (event.target.id === 'placer' && !drag) movePlace(event); });
   addEventListener('pointermove', event => {
     if (!drag) return;
-    if (drag.hold) return moveModule(event);
+    if (drag.model) return moveModule(event);
     if (drag.id.startsWith('M005S')) {
       const value = clamp(Math.round(drag.from + (drag.y - event.clientY) / (deckScale() * 1.14)), 0, 100); if (value === (faders[drag.id] ?? 50)) return;
       drag.moved = true; faders[drag.id] = value; paintDeck(); if (drag.ran === null || Math.abs(value - drag.ran) >= 10) { drag.ran = value; runBinding(drag.id); }
@@ -586,23 +601,34 @@ function wireStage() {
     }
   });
   const end = event => {
-    if (!drag) return; const { id, hold, moved, at } = drag; drag = null;
+    if (!drag) return; const { id, model, started, spare, moved, at } = drag; drag = null; document.body.classList.remove('dragging'); $('ghost').hidden = true;
     document.querySelectorAll('.hit.down').forEach(e => e.classList.remove('down'));
-    if (hold) { lastDeck = ''; if (event.type === 'pointerup' && at === 'off') takeOff(hold); else if (event.type === 'pointerup' && at) putDown(hold, at); else refresh(); }
+    if (model) {
+      if (!started) return;
+      // The click that follows belongs to the drag, not to the key under it.
+      swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); lastDeck = '';
+      if (event.type !== 'pointerup' || !at) refresh(); else if (at !== 'off') putDown(model, at); else if (spare) refresh(); else takeOff(model);
+    }
     else if (!moved && event.type === 'pointerup' && !id.startsWith('M005S')) runBinding(id);
   };
   addEventListener('pointerup', end); addEventListener('pointercancel', end);
   stage.addEventListener('wheel', event => { const id = hitAt(event); if (!trying() || !id || !isTurnable(id)) return; event.preventDefault(); if (event.timeStamp - (wireStage.last || 0) < 60) return; wireStage.last = event.timeStamp; turn(id, event.deltaY < 0 ? 1 : -1); }, { passive: false });
-  stage.addEventListener('click', event => { const id = hitAt(event), off = event.target.closest?.('.takeoff')?.dataset.off; if (off) takeOff(off); else if (id && !trying()) DO.select(id); });
+  stage.addEventListener('click', event => {
+    if (swallowClick) return event.stopPropagation();
+    const id = hitAt(event), off = event.target.closest?.('.takeoff')?.dataset.off, hold = event.target.closest?.('.hold')?.dataset.hold;
+    if (off) takeOff(off); else if (event.target.id === 'placer') putDown(ui.placing, place); else if (hold) DO.place(hold); else if (id && !trying()) DO.select(id);
+  });
   stage.addEventListener('keydown', event => {
     const id = hitAt(event), target = event.target, step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key], press = event.key === 'Enter' || event.key === ' ';
     if (target.dataset?.off && press) { event.preventDefault(); return takeOff(target.dataset.off); }
+    const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (target.dataset?.hold) {
-      const model = target.dataset.hold, way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+      const model = target.dataset.hold;
       if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); takeOff(model); }
-      if (way) { event.preventDefault(); putDown(model, layout.at[model].map((n, i) => n + way[i])); }
+      if (way || press) { event.preventDefault(); DO.place(model); if (way) stepPlace(way); }
       return;
     }
+    if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (press) { event.preventDefault(); putDown(ui.placing, place); } return; }
     if (!id) return;
     if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) runBinding(id); } else DO.select(id); }
     else if (step && trying() && !id.startsWith('M4315')) { event.preventDefault(); if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step); }
@@ -616,18 +642,63 @@ function wireStage() {
 }
 
 /* ---------- where the modules sit ---------- */
-function moveModule(event) {
-  const { hold: model, scale } = drag, [x, y] = layout.at[model], [cols, rows] = grid(layout), { w, h } = MODULES[model];
-  const left = x + (event.clientX - drag.x) / scale / 100, top = y + (event.clientY - drag.y) / scale / 100, middle = [left + w / 2, top + h / 2];
-  $(`m-${model}`).setAttribute('transform', `translate(${left * 100} ${top * 100})`);
-  drag.at = middle[0] < 0 || middle[1] < 0 || middle[0] > cols || middle[1] > rows ? 'off' : w > cols || h > rows ? null : [clamp(Math.round(left), 0, cols - w), clamp(Math.round(top), 0, rows - h)];
-  const landing = $('landing'); landing.setAttribute('visibility', Array.isArray(drag.at) ? 'visible' : 'hidden');
-  if (Array.isArray(drag.at)) for (const [name, value] of [['x', drag.at[0] * 100 + 4], ['y', drag.at[1] * 100 + 4], ['width', w * 100 - 8], ['height', h * 100 - 8]]) landing.setAttribute(name, value);
-}
+// `place` is where a module would land while a place is being chosen.
+let place = [0, 0];
+const inside = (model, [x, y]) => { const [cols, rows] = grid(layout), { w, h } = MODULES[model]; return [clamp(x, 0, cols - w), clamp(y, 0, rows - h)]; };
+const cellAt = event => { const m = $('deck').getScreenCTM(); return [(event.clientX - m.e) / m.a / 100, (event.clientY - m.f) / m.a / 100]; };
 const names = models => models.map(m => MODULES[m].name).join('、');
-function layoutChanged(text) { layoutStored = saveLayout(layout); refresh(); renderPanel(); if (text) toast(text); }
-function putDown(model, at) { const off = at ? putAt(layout, model, at) : putAnywhere(layout, model); if (off === null) return refresh(); layoutChanged(off.length ? `${MODULES[model].name}放上去了，${names(off)}先拿下來` : ''); }
-function takeOff(model) { delete layout.at[model]; layoutChanged(`${MODULES[model].name}拿下來了`); }
+function showLanding(model, at) {
+  const landing = $('landing'); landing.setAttribute('visibility', at ? 'visible' : 'hidden'); if (!at) return;
+  const { w, h } = MODULES[model]; landing.classList.toggle('no', inTheWay(layout, model, at).length > 0);
+  for (const [name, value] of [['x', at[0] * 100 + 4], ['y', at[1] * 100 + 4], ['width', w * 100 - 8], ['height', h * 100 - 8]]) landing.setAttribute(name, value);
+}
+function startModule(model, spare, event) {
+  const { w, h } = MODULES[model], [x, y] = cellAt(event);
+  drag = { model, spare, x: event.clientX, y: event.clientY, grab: spare ? [w / 2, h / 2] : [x - layout.at[model][0], y - layout.at[model][1]], at: null, started: false };
+}
+function moveModule(event) {
+  const { model, spare, grab } = drag;
+  if (!drag.started) {
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) return;
+    drag.started = true; document.body.classList.add('dragging'); closeAsk();
+    if (spare) { $('ghost').innerHTML = moduleThumb(model); $('ghost').hidden = false; } else $(`m-${model}`).classList.add('lifted');
+  }
+  const { w, h } = MODULES[model], [cols, rows] = grid(layout), [px, py] = cellAt(event), left = px - grab[0], top = py - grab[1], middle = [left + w / 2, top + h / 2];
+  if (spare) { $('ghost').style.left = `${event.clientX}px`; $('ghost').style.top = `${event.clientY}px`; } else $(`m-${model}`).setAttribute('transform', `translate(${left * 100} ${top * 100})`);
+  drag.at = middle[0] < 0 || middle[1] < 0 || middle[0] > cols || middle[1] > rows ? 'off' : inside(model, [Math.round(left), Math.round(top)]);
+  showLanding(model, drag.at === 'off' ? null : drag.at);
+}
+function showPlace() {
+  place = inside(ui.placing, place); showLanding(ui.placing, place);
+  const blocked = inTheWay(layout, ui.placing, place), note = $('place-note');
+  if (note) note.textContent = `第 ${place[1] + 1} 排、左邊數來第 ${place[0] + 1} 格：${blocked.length ? `有${names(blocked)}，放下時會問你要不要交換` : '可以放'}`;
+}
+const movePlace = event => { const { w, h } = MODULES[ui.placing], [x, y] = cellAt(event); place = [Math.round(x - w / 2), Math.round(y - h / 2)]; showPlace(); };
+const stepPlace = way => { place = place.map((n, i) => n + way[i]); showPlace(); };
+function layoutChanged(text) { layoutStored = saveLayout(layout); lastDeck = ''; ui.ask = null; refresh(); renderPanel(); if (text) toast(text); }
+/** Puts a module down when the place is free; otherwise says why not and offers to exchange. */
+function putDown(model, at) {
+  if (inTheWay(layout, model, at).length) { ui.ask = { model, at }; lastDeck = ''; refresh(); $('ask').querySelector('button')?.focus(); return; }
+  putOnBase(layout, model, at, connectedModels()); if (ui.placing === model) ui.placing = null;
+  layoutChanged(`${MODULES[model].name}放好了${connectedModels().has(model) || !devicesKnown ? '' : '，只是預覽'}`); focusModule(model);
+}
+function focusModule(model) { $('deckbox').querySelector(ui.view === 'arrange' ? `[data-hold="${model}"]` : `#m-${model} .hit`)?.focus({ preventScroll: true }); }
+function takeOff(model) { takeOffBase(layout, model, connectedModels()); if (ui.view === 'module') { ui.placing = ui.module; place = layout.at[ui.module] || [0, 0]; } layoutChanged(`${MODULES[model].name}拿下來了，收在旁邊`); $('spare').querySelector(`[data-spare="${model}"]`)?.focus({ preventScroll: true }); }
+function renderAsk() {
+  const box = $('ask'), { ask } = ui; box.hidden = !ask; if (!ask) return;
+  const { model, at } = ask, { name, w, h } = MODULES[model], blocked = inTheWay(layout, model, at), trial = exchange(structuredClone(layout), model, at, connectedModels()), room = freePlace(layout, model);
+  const html = `<h2>這裡放不下${name}</h2><p>它要佔 ${w} × ${h} 格，這個位置已經有「${names(blocked)}」。${[trial.moved.length ? `交換後，${names(trial.moved)}會移到別的空位。` : '', trial.off.length ? `交換後，${names(trial.off)}會先收到旁邊。` : ''].join('')}</p><div class="row-buttons"><button class="main" data-do="exchange">交換</button>${room ? '<button data-do="room">放到空位</button>' : ''}<button data-do="cancel">不換</button></div>`;
+  if (box.drawn !== html) { box.innerHTML = html; box.drawn = html; }
+}
+function closeAsk() { ui.ask = null; $('ask').hidden = true; }
+/** Follows what is plugged in and out. Returns what to tell the user. */
+function follow(before) {
+  const old = JSON.stringify(layout), { placed, noRoom, gone } = settle(layout, connectedModels());
+  if (JSON.stringify(layout) !== old) { layoutStored = saveLayout(layout); ui.ask = null; if (ui.placing && layout.shown.includes(ui.placing)) ui.placing = null; }
+  if (!before) return '';
+  const fresh = list => list.filter(m => !before.has(m)), left = Object.keys(MODULES).filter(m => before.has(m) && !connectedModels().has(m)), joined = Object.keys(MODULES).filter(m => connectedModels().has(m) && !before.has(m) && layout.shown.includes(m));
+  return [joined.length ? `${names(joined)}接上了${fresh(placed).length ? '，已放到底座的空位' : ''}` : '', fresh(noRoom).length ? `${names(fresh(noRoom))}接上了，底座沒有空位，先收在旁邊` : '', left.length ? `${names(left)}拔掉了${gone.length ? '，先收在旁邊' : ''}` : ''].filter(Boolean).join('；');
+}
 
 /* ---------- pages ---------- */
 function newPage() {
@@ -685,7 +756,17 @@ function adopt(latest) {
   confirmed = latest; config = structuredClone(latest); ui.pending = null; ui.step = null; refresh(); renderPanel();
 }
 function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
-async function refreshDevices() { try { devices = (await api('devices')).devices; devicesKnown = true; } catch (error) { if (error.offline) throw error; devicesKnown = false; } }
+// The one place that knows the shape of the engine's device list. Fields may be missing, and later ones, such as a position, belong here.
+async function readDevices() {
+  const { devices: list } = await api('devices'); if (!Array.isArray(list)) throw new Error('unexpected device list');
+  return list.map(d => ({ id: d.logical_id, model: d.model, simulated: d.simulated === true, reportBytes: d.capabilities?.output_report_bytes ?? 0 }));
+}
+async function refreshDevices() {
+  const before = detected;
+  try { devices = await readDevices(); devicesKnown = true; detected = new Set(devices.map(d => d.model)); }
+  catch (error) { if (error.offline) throw error; devicesKnown = false; return; }
+  const text = follow(before); if (text) { toast(text); renderPanel(); }
+}
 async function connect() {
   if (connect.running) return; connect.running = true;
   try {
@@ -708,17 +789,22 @@ async function refreshTray() {
   $('tray-toggle').innerHTML = icon(trayPaused ? 'play' : 'pause', 16); $('tray-toggle').append(trayPaused ? '恢復控制' : '暫停控制');
   $('tray-toggle').setAttribute('aria-pressed', String(trayPaused)); refreshTray.closing = summary.is_shutting_down;
 }
-// Never while trying: trying does not talk to the engine.
-setInterval(async () => {
-  if (document.hidden || busy || recording || trying() || drag) return;
+// Looks for modules every five seconds, also while trying: that only reads. The rest waits until trying is over.
+let looks = 0, looking = false;
+async function look(all) {
+  if (looking || document.hidden || busy || recording || drag) return;
   if (!connected) return connect();
+  looking = true;
   try {
-    await Promise.all([refreshTray(), refreshDevices()]);
+    const tray = all && !trying(); await Promise.all([refreshDevices(), tray && refreshTray()]);
+    if (!tray) return refresh();
     const latest = await api('config'), typing = document.activeElement?.closest('#panel') && document.activeElement.matches('input,select,textarea');
     if (trying() || recording || drag) return;
     if (!dirty && !sending && !typing && !ui.pending && (latest.revision !== confirmed.revision || latest.active_profile_id !== config.active_profile_id)) adopt(latest); else refresh();
-  } catch { /* engineDown has said so */ }
-}, 10000);
+  } catch { /* engineDown has said so */ } finally { looking = false; }
+}
+setInterval(() => look(++looks % 2 === 0), 5000);
+document.addEventListener('visibilitychange', () => look(true));
 /** While a service request runs, the static tools wait. Editing keys does not use this. */
 function lock(value) {
   busy = value;
@@ -928,12 +1014,16 @@ function goTo(view) {
   if (ui.view === 'arrange' && view !== 'arrange') layoutBefore = null;
   if (view === 'arrange') layoutBefore ||= structuredClone(layout);
   if (trying()) setMode('edit');
-  Object.assign(ui, { view, picking: false, pending: null, step: null, swap: null, query: '' });
+  Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '' });
   refresh(); renderPanel(true); if (view === 'about') loadNotice();
 }
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
-  select: id => { ui.sel = id; goTo('control'); }, module: model => { ui.module = model; goTo('module'); },
+  select: id => { ui.sel = id; goTo('control'); }, module: model => { ui.module = model; if (layout.shown.includes(model)) goTo('module'); else DO.place(model); },
+  place: model => { ui.module = model; goTo('module'); ui.placing = model; place = layout.shown.includes(model) ? [...layout.at[model]] : freePlace(layout, model) || [0, 0]; refresh(); renderPanel(true); $('placer')?.focus({ preventScroll: true }); },
+  room: () => { const model = ui.ask?.model || ui.placing; ui.ask = null; putDown(model, freePlace(layout, model)); },
+  exchange: () => { const { model, at } = ui.ask, { off } = exchange(layout, model, at, connectedModels()); if (ui.placing === model) ui.placing = null; layoutChanged(`${MODULES[model].name}放好了${off.length ? `，${names(off)}收在旁邊` : ''}`); focusModule(model); },
+  cancel: () => { if (ui.ask) { closeAsk(); if (ui.placing) $('placer')?.focus(); } else { ui.placing = null; refresh(); renderPanel(); } },
   links: () => { ui.adv = true; goTo('links'); }, reconnect: connect, mode: setMode, page: selectPage, undo,
   level: level => { ui.adv = level === 'adv'; if (!ui.adv && ['links', 'share', 'plugin', 'computer', 'later', 'about'].includes(ui.view)) ui.view = 'home'; if (!ui.adv && ui.step !== null) ui.step = null; refresh(); renderPanel(); },
   choose: id => choose(ACTIONS[id]), repick: () => { ui.picking = true; ui.query = ''; renderPanel(true); }, unpick: () => { ui.picking = false; ui.step = null; renderPanel(true); }, unpend: () => { ui.pending = null; renderPanel(true); },
@@ -946,8 +1036,8 @@ const DO = {
   drop: i => { ui.step = null; editSteps(steps => steps.splice(Number(i), 1)); }, delay: () => editSteps(steps => steps.push({ delay_ms: 500 })),
   single: () => { const first = find(ui.sel).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(ui.sel)); bind(ui.sel, first); if (keep) { config.profiles.find(p => p.id === config.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel).awaiting_import_consent = true; } renderPanel(); },
   set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; }); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
-  put: model => putDown(model), off: takeOff, base: way => { if (layout.standing !== (way === 'standing')) { const before = Object.keys(layout.at); turnBase(layout); const off = before.filter(m => !layout.at[m]); layoutChanged(off.length ? `${names(off)}放不下，先拿下來` : ''); } },
-  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(); layoutChanged(what === 'back' ? '已回到調整前的樣子' : '已回到預設的位置'); }
+  put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, base: way => { if (layout.standing !== (way === 'standing')) { const off = turnBase(layout, connectedModels()); layoutChanged(off.length ? `${names(off)}放不下，先收在旁邊` : ''); } },
+  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(); if (detected) settle(layout, connectedModels()); layoutChanged(what === 'back' ? '已回到調整前的樣子' : '已回到預設的位置'); }
 };
 document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (name !== 'reconnect' && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
 document.addEventListener('input', event => {
@@ -956,7 +1046,7 @@ document.addEventListener('input', event => {
 });
 document.addEventListener('focusout', event => { if (event.target.id === 'label') typingKey = null; });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && trying()) setMode('edit');
+  if (event.key === 'Escape') { if (drag?.model) { drag = null; $('ghost').hidden = true; document.body.classList.remove('dragging'); lastDeck = ''; refresh(); } else if (ui.ask || ui.placing) DO.cancel(); else if (trying()) setMode('edit'); }
   if (event.key === 'Enter' && event.target.matches?.('#fields input') && ui.pending) { event.target.dispatchEvent(new Event('change')); DO.accept(); }
   if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && !event.target.matches?.('input,textarea')) { event.preventDefault(); undo(); }
 });

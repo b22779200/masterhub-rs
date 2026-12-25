@@ -10,4 +10,6 @@
 | --- | --- | --- |
 | ![簡易畫面](screenshots/easy.jpg) | ![進階畫面](screenshots/advanced.jpg) | ![試按畫面](screenshots/try.jpg) |
 
+沒接上的模組也能放上來預覽：![預覽沒接上的模組](screenshots/preview.jpg)
+
 第三方素材：HubDeck 模組外殼圖（MIT）、Lucide 圖示（ISC／MIT），全文見根目錄的 [NOTICE.md](../../NOTICE.md)。

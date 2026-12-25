@@ -11,8 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The console no longer offers sending icons to a real screen; that waits for hardware verification. The API is unchanged.
 
 ### Added
-- Arranging modules on the base (lying or standing), remembered in the browser only; modules that are not connected are shown beside the base.
-- Trying controls inside the page, simulated from the saved settings without any request to the engine.
+- Modules are detected while the page is open and shown as connected, preview only, or unknown. They can be arranged on the base by dragging, clicking or keyboard, exchanged when there is no room, and previewed while not connected. Places are remembered in the browser only.
+- Trying controls inside the page, simulated from the saved settings without sending the engine anything to run.
 - `NOTICE.md` with the licences of the HubDeck pictures and Lucide icons, in the portable package and in the console's 關於 view.
 - **Modular 14-crate pure-Rust workspace**:
   - `hub-hal`: dynamic HID capability abstraction, `config/quirks.toml` loader, and built-in 6-module `VirtualHubTransport`.

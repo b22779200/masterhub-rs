@@ -28,6 +28,7 @@
   <div id="deckbox"></div>
   <div id="spare"></div>
   <div id="notice" role="alert" hidden></div>
+  <div id="ask" role="alertdialog" aria-label="這裡放不下" hidden></div>
   <div id="bubble" aria-hidden="true"></div>
   <footer><span id="picture-note">圖上的圖示和燈色是示意，還不會出現在真的裝置上。</span><span>關掉這個視窗也沒關係，按鍵照樣能用。</span></footer>
 </main>
@@ -92,6 +93,7 @@
 </div>
 
 <dialog id="import-dialog" aria-labelledby="import-title"><div class="dialog-head"><h2 id="import-title">安全匯入設定檔</h2><button id="import-close">關閉</button></div><p>先選擇設定檔，再決定哪些按鍵可以使用；原本的每一組都會保留。</p><label class="field">選擇設定檔<input id="import-file" type="file" accept=".json,application/json"></label><p id="import-status" role="status">尚未選擇設定檔。</p><section id="import-review" hidden><h3>請先確認這些按鍵</h3><p id="import-summary"></p><ul id="import-risks"></ul><p id="import-ignored"></p><p>以下兩個選項都會新增按鍵組，不會取代原本的設定。</p><div class="row-buttons"><button id="import-safe" class="main">僅匯入安全按鍵</button><button id="import-all">全部確認匯入</button></div></section></dialog>
+<div id="ghost" aria-hidden="true" hidden></div>
 <div id="toast" role="status"></div>
 </body>
 </html>
