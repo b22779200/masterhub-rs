@@ -5,6 +5,7 @@ members = [
     "crates/hub-modules",
     "crates/hub-actions",
     "crates/hub-flow",
+    "crates/hub-win32",
     "crates/hub-daemon",
 ]
 

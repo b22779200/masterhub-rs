@@ -8,6 +8,8 @@ schema_version = 1
 [vendor]
 cooler_master_vid = 0x2516
 # Do NOT require vendor-defined usage page; some firmware revisions expose Consumer (0x0C).
+# Verified LED type mapping from clean-room upstream studies:
+# 0 = Base (M0064), 1 = Fader (M005S), 2 = Knob/Dial (M003K / M131E).
 require_vendor_usage_page = false
 
 [[modules]]

@@ -1,0 +1,221 @@
+//! Key name mapping and Windows `SendInput` hotkey / media key dispatch.
+
+use hub_actions::{ActionError, MediaCommand};
+
+/// Maps human-friendly key names (e.g. `"Ctrl"`, `"Shift"`, `"F13"`, `"M"`) to Windows VK codes.
+pub fn key_name_to_vk(name: &str) -> Option<u16> {
+    let norm = name.trim().to_ascii_uppercase();
+    match norm.as_str() {
+        "CTRL" | "CONTROL" | "LCTRL" => Some(0x11),
+        "RCTRL" => Some(0xA3),
+        "SHIFT" | "LSHIFT" => Some(0x10),
+        "RSHIFT" => Some(0xA1),
+        "ALT" | "LALT" => Some(0x12),
+        "RALT" => Some(0xA5),
+        "WIN" | "LWIN" | "SUPER" | "META" => Some(0x5B),
+        "RWIN" => Some(0x5C),
+        "ENTER" | "RETURN" => Some(0x0D),
+        "ESC" | "ESCAPE" => Some(0x1B),
+        "SPACE" => Some(0x20),
+        "TAB" => Some(0x09),
+        "BACKSPACE" => Some(0x08),
+        "DELETE" | "DEL" => Some(0x2E),
+        "INSERT" | "INS" => Some(0x2D),
+        "HOME" => Some(0x24),
+        "END" => Some(0x23),
+        "PAGEUP" | "PGUP" => Some(0x21),
+        "PAGEDOWN" | "PGDN" => Some(0x22),
+        "LEFT" => Some(0x25),
+        "UP" => Some(0x26),
+        "RIGHT" => Some(0x27),
+        "DOWN" => Some(0x28),
+        "PRINTSCREEN" | "PRTSC" => Some(0x2C),
+        "MEDIA_PLAY_PAUSE" => Some(0xB3),
+        "MEDIA_NEXT" => Some(0xB0),
+        "MEDIA_PREV" => Some(0xB1),
+        "MEDIA_STOP" => Some(0xB2),
+        "VOLUME_MUTE" => Some(0xAD),
+        "VOLUME_DOWN" => Some(0xAE),
+        "VOLUME_UP" => Some(0xAF),
+        _ => {
+            if let Some(rest) = norm.strip_prefix('F') {
+                if let Ok(num) = rest.parse::<u16>() {
+                    if (1..=24).contains(&num) {
+                        return Some(0x6F + num);
+                    }
+                }
+            }
+            if norm.len() == 1 {
+                let b = norm.as_bytes()[0];
+                if b.is_ascii_uppercase() || b.is_ascii_digit() {
+                    return Some(u16::from(b));
+                }
+            }
+            None
+        }
+    }
+}
+
+pub fn media_command_to_vk(cmd: &MediaCommand) -> u16 {
+    match cmd {
+        MediaCommand::PlayPause => 0xB3,
+        MediaCommand::NextTrack => 0xB0,
+        MediaCommand::PrevTrack => 0xB1,
+        MediaCommand::Stop => 0xB2,
+        MediaCommand::VolumeMute => 0xAD,
+    }
+}
+
+#[cfg(windows)]
+pub fn send_hotkey_chord(keys: &[String]) -> Result<(), ActionError> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+
+    if keys.is_empty() {
+        return Err(ActionError::ExecutionFailed(
+            "empty hotkey chord".to_string(),
+        ));
+    }
+    let mut vks = Vec::with_capacity(keys.len());
+    for k in keys {
+        let vk = key_name_to_vk(k)
+            .ok_or_else(|| ActionError::ExecutionFailed(format!("unknown key name: {k}")))?;
+        vks.push(vk);
+    }
+
+    let mut inputs = Vec::with_capacity(vks.len() * 2);
+    for &vk in &vks {
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    ..Default::default()
+                },
+            },
+        });
+    }
+    for &vk in vks.iter().rev() {
+        inputs.push(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        });
+    }
+
+    // SAFETY: `inputs` is a valid contiguous slice of Win32 `INPUT` structs.
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        return Err(ActionError::ExecutionFailed(format!(
+            "SendInput dispatched {sent}/{} events",
+            inputs.len()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn send_hotkey_chord(keys: &[String]) -> Result<(), ActionError> {
+    if keys.is_empty() {
+        return Err(ActionError::ExecutionFailed(
+            "empty hotkey chord".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn send_single_vk(vk: u16) -> Result<(), ActionError> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    ..Default::default()
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        },
+    ];
+    // SAFETY: `inputs` is a valid fixed-size array of Win32 `INPUT` structs.
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent != 2 {
+        return Err(ActionError::ExecutionFailed(format!(
+            "SendInput dispatched {sent}/2 events"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn send_single_vk(_vk: u16) -> Result<(), ActionError> {
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn release_vks(keys: &[String]) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+    };
+
+    let inputs: Vec<INPUT> = keys
+        .iter()
+        .filter_map(|k| key_name_to_vk(k))
+        .map(|vk| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        })
+        .collect();
+    if !inputs.is_empty() {
+        // SAFETY: `inputs` is a valid contiguous slice of key-up events.
+        unsafe {
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn release_vks(_keys: &[String]) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_mapping_covers_modifiers_letters_digits_and_function_keys() {
+        assert_eq!(key_name_to_vk("Ctrl"), Some(0x11));
+        assert_eq!(key_name_to_vk("shift"), Some(0x10));
+        assert_eq!(key_name_to_vk("M"), Some(b'M' as u16));
+        assert_eq!(key_name_to_vk("9"), Some(b'9' as u16));
+        assert_eq!(key_name_to_vk("F1"), Some(0x70));
+        assert_eq!(key_name_to_vk("F24"), Some(0x87));
+        assert_eq!(key_name_to_vk("F25"), None);
+        assert_eq!(media_command_to_vk(&MediaCommand::PlayPause), 0xB3);
+    }
+}
