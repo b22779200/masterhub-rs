@@ -77,9 +77,11 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
                         .map_err(|_| ActionError::ExecutionFailed("set mute failed".into()))?;
                     Ok(format!("{who}{}", if muted { "恢復了" } else { "靜音了" }))
                 }
-                AudioOp::SwitchDefaultOutput(_) => Err(ActionError::ExecutionFailed(
-                    "unexpected output switch in endpoint volume handler".into(),
-                )),
+                AudioOp::SwitchDefaultOutput(_) | AudioOp::SwapDefaultOutput(..) => {
+                    Err(ActionError::ExecutionFailed(
+                        "unexpected output switch in endpoint volume handler".into(),
+                    ))
+                }
             }
         })();
 
@@ -272,6 +274,9 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
     if let AudioOp::SwitchDefaultOutput(name) = op {
         return crate::audio_endpoints::native::switch_default_output(name);
     }
+    if let AudioOp::SwapDefaultOutput(first, second) = op {
+        return crate::audio_endpoints::native::swap_default_output(first, second);
+    }
     if matches!(
         target,
         AudioTarget::DefaultInput | AudioTarget::DefaultOutput | AudioTarget::NamedEndpoint(_)
@@ -296,7 +301,10 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
             unsafe { CoUninitialize() };
         }
     }
-    if matches!(op, AudioOp::SwitchDefaultOutput(_)) {
+    if matches!(
+        op,
+        AudioOp::SwitchDefaultOutput(_) | AudioOp::SwapDefaultOutput(..)
+    ) {
         return Err(ActionError::ExecutionFailed(
             "application sessions cannot switch default output".into(),
         ));
@@ -398,7 +406,7 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
                             }
                         );
                     }
-                    AudioOp::SwitchDefaultOutput(_) => {
+                    AudioOp::SwitchDefaultOutput(_) | AudioOp::SwapDefaultOutput(..) => {
                         return Err(ActionError::ExecutionFailed(
                             "application sessions cannot switch default output".into(),
                         ))

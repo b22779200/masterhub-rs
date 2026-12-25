@@ -50,6 +50,8 @@ pub enum AudioOp {
     StepPercent(i8),
     ToggleMute,
     SwitchDefaultOutput(String),
+    /// To the second of these if the first one is in use, otherwise to the first.
+    SwapDefaultOutput(String, String),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,6 +123,11 @@ pub enum ActionKind {
         #[serde(default = "default_flash_seconds")]
         flash_seconds: u8,
     },
+    /// Two actions that take turns. For a single control only, neither in a sequence nor in itself.
+    Alternate {
+        first: Box<ActionKind>,
+        second: Box<ActionKind>,
+    },
     /// Reserved Phase 2 extension point (e.g., OBS / Stream Deck compatible plugins).
     ExternalPlugin {
         plugin_id: String,
@@ -136,6 +143,10 @@ impl ActionKind {
             Self::LaunchApp { .. } | Self::ExternalPlugin { .. } => {
                 ActionSafetyClass::RequiresImportConsent
             }
+            Self::Alternate { first, second } => match first.safety_class() {
+                ActionSafetyClass::EverydayDirect => second.safety_class(),
+                asks => asks,
+            },
             Self::Hotkey { .. }
             | Self::Media { .. }
             | Self::Audio { .. }
@@ -158,6 +169,10 @@ impl ActionKind {
             },
             Self::TypeText { text } => Self::TypeText {
                 text: scrub_user_path(text),
+            },
+            Self::Alternate { first, second } => Self::Alternate {
+                first: first.sanitized_for_export().into(),
+                second: second.sanitized_for_export().into(),
             },
             other => other.clone(),
         }

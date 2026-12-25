@@ -51,6 +51,8 @@ struct DaemonBackend {
     streamlabs: Option<PipeSender>,
     timers: SharedTimers,
     active_control: Option<(ModuleModel, u8)>,
+    /// Which of two outputs the simulated computer uses.
+    swapped: bool,
 }
 impl DaemonBackend {
     /// `None` for an action that belongs to Windows and not to another app.
@@ -142,6 +144,14 @@ impl ActionBackend for DaemonBackend {
                     op: AudioOp::SwitchDefaultOutput(name),
                     ..
                 } => return Ok(simulated_switch(name)),
+                ActionKind::Audio {
+                    op: AudioOp::SwapDefaultOutput(first, second),
+                    ..
+                } => {
+                    self.swapped = !self.swapped;
+                    let name = if self.swapped { first } else { second };
+                    return Ok(simulated_switch(name));
+                }
                 ActionKind::Audio { .. } => "音量調整已模擬",
                 ActionKind::OpenUrl { .. } => "開啟網頁已模擬",
                 _ => "動作已模擬",
@@ -1571,6 +1581,9 @@ fn connected_app(action: &ActionKind) -> Option<&'static str> {
 }
 
 fn validate_app_action(action: &ActionKind) -> Result<(), (u16, &'static str)> {
+    if matches!(action, ActionKind::Alternate { .. }) {
+        return Err((400, "actions in turn are for a single control"));
+    }
     let error = match connected_app(action) {
         None => return Ok(()),
         Some("Discord") => (400, "invalid Discord action"),
@@ -1613,6 +1626,10 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         let mut controls = std::collections::HashSet::new();
         for binding in &profile.bindings {
             match &binding.action {
+                hub_flow::BindingAction::Single(ActionKind::Alternate { first, second }) => {
+                    validate_app_action(first)?;
+                    validate_app_action(second)?;
+                }
                 hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
                 hub_flow::BindingAction::Sequence(sequence) => {
                     // Inspect the existing sequence JSON without a new macros dependency.

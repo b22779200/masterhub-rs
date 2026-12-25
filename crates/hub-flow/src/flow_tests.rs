@@ -441,3 +441,32 @@ fn further_pages_of_a_set_come_and_go_with_it() {
     }
     assert!(!many.pages_fit());
 }
+
+#[test]
+fn two_actions_on_one_key_take_turns() {
+    let hotkey = |key: &str| ActionKind::Hotkey {
+        keys: vec![key.into()],
+    };
+    let both = ActionKind::Alternate {
+        first: hotkey("A").into(),
+        second: hotkey("B").into(),
+    };
+    let mut config = AppConfig::default_starter();
+    for index in 0..2 {
+        let key = serde_json::json!({"model":"M4315","control_index":index,"label":"",
+            "action":both});
+        let key = serde_json::from_value(key).unwrap();
+        config.profiles[0].bindings.push(key);
+    }
+    let mut flow = FlowDispatcher::new(config, RecordingBackend::default());
+    for index in [0, 0, 1, 0] {
+        let id = ControlId {
+            device_id: "keys".into(),
+            model: ModuleModel::M4315,
+            index,
+        };
+        flow.handle_event(&ControlEvent::KeyPress(id)).unwrap();
+    }
+    let done = ["A", "B", "A", "A"].map(hotkey);
+    assert_eq!(flow.backend().executed, done);
+}

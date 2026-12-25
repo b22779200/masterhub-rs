@@ -204,6 +204,8 @@ function choose(block) {
     if (block.id === 'volume' && parseCid(ui.sel).model !== 'M005S') action.op = { StepPercent: ui.way === 'decrease' ? -5 : 5 };
     if (block.id === 'launch_app') quietly(loadApps());
     if (block.id === 'output') action.op.SwitchDefaultOutput = audioDevices.outputs.find(d => !d.ambiguous)?.name || '';
+    if (block.id === 'swap-output') action.op.SwapDefaultOutput = [0, 1].map(i => audioDevices.outputs.filter(d => !d.ambiguous)[i]?.name || '');
+    if (block.id === 'alternate' && current && !current.action.steps && current.action.type !== 'alternate') action.first = structuredClone(current.action);
     if (block.id === 'page') action.profile_id = config.profiles.find(p => p.id !== config.active_profile_id)?.id || '';
     ui.pending = { block, action, adding }; renderPanel(true); $('dynamic').querySelector('input,select')?.focus(); return;
   }
@@ -355,7 +357,7 @@ function renderArrange(box) {
 
 const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? `要先連上 ${block.app}` : '';
 function tiles(current) {
-  const step = ui.step === 'add', all = Object.values(ACTIONS).filter(b => b.id !== 'sequence' || (ui.adv && !step));
+  const step = ui.step === 'add', all = Object.values(ACTIONS).filter(b => b.id === 'sequence' ? ui.adv && !step : b.id !== 'alternate' || !step);
   const tile = b => `<button class="tile" data-do="choose:${b.id}" ${step ? '' : `draggable="true" data-drag="${b.id}"`} data-find="${b.name}${b.group}${b.app || ''}" aria-pressed="${!step && blockOf(current?.action) === b}">${blockChip(b, 42)}<span>${b.name}${needs(b) ? `<small>${needs(b)}</small>` : ''}</span></button>`;
   return [...new Set(all.map(b => b.group))].map(g => { const list = all.filter(b => b.group === g), grid = `<div class="tiles">${list.map(tile).join('')}</div>`; return list[0].app ? `<details class="group"><summary>${g}</summary>${grid}</details>` : `<div class="group"><h3>${g}</h3>${grid}</div>`; }).join('');
 }
@@ -453,7 +455,16 @@ function showCut() { if ($('cut') && cut) nameOver(drawCut($('cut'), cut), nameO
 function actionFields(get, set, box) {
   const action = get(), { id } = blockOf(action), mine = drawing, edit = (fn, redraw = false) => { if (mine !== drawing) return; const next = structuredClone(get()); fn(next); set(next, redraw); };
   const field = (text, input, name) => { input.dataset.field = name; box.append(make('label', { className: 'field', textContent: text }, input)); return input; };
-  if (NAME_FIELDS[id]) {
+  if (id === 'alternate') {
+    for (const [part, text] of [['first', '第一次按'], ['second', '第二次按']]) {
+      const own = make('div', { className: 'turn-part' }), select = make('select'), now = blockOf(action[part]);
+      select.append(...Object.values(ACTIONS).filter(b => b.make && b.id !== 'alternate').map(b => make('option', { value: b.id, textContent: b.app ? `${b.app}：${b.name}` : b.name }))); select.value = now.id; select.dataset.field = `turn-${part}`;
+      select.onchange = () => edit(next => { next[part] = ACTIONS[select.value].make(); }, true);
+      own.append(make('label', { className: 'field', textContent: `${text}，做什麼？` }, select)); box.append(own);
+      actionFields(() => get()[part], (next, redraw) => edit(whole => { whole[part] = next; }, redraw), own);
+    }
+    box.append(make('p', { className: 'soft', textContent: '按一次做第一件，再按一次做第二件，然後從頭來。沒做成功的會再試同一件。' }));
+  } else if (NAME_FIELDS[id]) {
     const [name, text] = NAME_FIELDS[id], input = field(text, make('input', { value: action.payload[name] || '', maxLength: 256, autocomplete: 'off' }), name);
     input.onchange = () => edit(next => { next.payload[name] = input.value.trim(); });
     box.append(make('p', { className: 'soft', textContent: '要和那個程式裡的名稱一模一樣。' }));
@@ -580,11 +591,18 @@ function deviceOptions(select, groups, saved, value) {
 }
 function audioFields(action, edit, field, box) {
   const { target, op } = action;
-  if (op.SwitchDefaultOutput !== undefined) {
+  if (op.SwapDefaultOutput) {
+    op.SwapDefaultOutput.forEach((own, i) => {
+      const select = field(i ? '再按一次換到哪裡？' : '先換到哪裡？', make('select'), `swap-${i}`); if (!own) select.append(make('option', { value: '', textContent: '請選擇' }));
+      deviceOptions(select, [['這台電腦的喇叭與耳機', audioDevices.outputs]], own, name => name); select.value = own;
+      select.onchange = () => edit(next => { next.op.SwapDefaultOutput[i] = select.value; }, true);
+    });
+    box.append(make('p', { className: 'soft', textContent: '會先看現在用的是哪一個，再換到另一個；在別的地方換過也不會亂。沒接上的裝置會告訴你。' }));
+  } else if (op.SwitchDefaultOutput !== undefined) {
     const select = field('聲音要改從哪裡出來？', make('select'), 'output'); if (!op.SwitchDefaultOutput) select.append(make('option', { value: '', textContent: '請選擇' }));
     deviceOptions(select, [['這台電腦的喇叭與耳機', audioDevices.outputs]], op.SwitchDefaultOutput, name => name); select.value = op.SwitchDefaultOutput;
     select.onchange = () => edit(next => { next.op = { SwitchDefaultOutput: select.value }; }, true);
-    box.append(make('p', { className: 'soft', textContent: '一顆按鍵固定換到一個裝置。想在耳機和喇叭之間來回，請用兩顆按鍵各選一個。' }));
+    box.append(make('p', { className: 'soft', textContent: '一顆按鍵固定換到一個裝置。想用一顆按鍵來回換，請選「喇叭和耳機來回換」。' }));
   } else {
     const select = field('要調整哪個聲音？', make('select'), 'target'), named = list => markAmbiguous(list, audioDevices.all);
     for (const [value, text] of [['DefaultOutput', '電腦的聲音（喇叭或耳機）'], ['DefaultInput', '麥克風'], ['ForegroundApp', '目前使用中視窗的程式'], ['app', '指定一個程式…']]) select.append(make('option', { value, textContent: text }));
@@ -1031,8 +1049,9 @@ async function runBinding(id) {
   if (!b) return done(way ? `${wayName(model, way)}還沒設定` : '這顆還沒設定');
   if (awaiting(b)) return done('匯入的設定還沒允許，不會執行');
   pc.page = pageId();
+  let whole = b.action; if (whole.type === 'alternate') { const turn = `${pageId()}|${id}`; pc.second ??= {}; whole = (pc.second[turn] = !pc.second[turn]) ? whole.first : whole.second; }
   const act = action => { const result = simulate(action, pc, config, at); if (level && flash) { const number = Number(result.text.match(/(\d+)%$/)?.[1]); if (!Number.isNaN(number)) flash.reading = levelReading(level === 'volume' ? '音量' : '亮度', number); } if (result.page && trying()) pc.page = ui.tryPage = result.page; done(result.text); return result; }, home = () => { const p = page(); if (trying() && mine === run && model === 'M4315' && p?.page_of && p.back_to_first && !(b.action.steps?.map(s => s.action) || [b.action]).some(a => a && /^(switch_profile|key_page)$/.test(a.type))) { ui.tryPage = p.page_of; refresh(); } };
-  if (!b.action.steps) { act(b.action); return home(); }
+  if (!b.action.steps) { act(whole); return home(); }
   if (!b.action.steps.length) return done('還沒有步驟');
   for (const step of b.action.steps) {
     if (step.action) { if (act(step.action).stop) return; await new Promise(go => setTimeout(go, 350)); }

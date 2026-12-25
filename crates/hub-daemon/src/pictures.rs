@@ -36,7 +36,7 @@ use std::{fs, io};
 
 /// The blocks of `app/model.js` in the order of the built-in pictures, with their short names.
 /// `tests/console.rs` compares both lists.
-pub const BLOCKS: [(&str, &str); 42] = [
+pub const BLOCKS: [(&str, &str); 44] = [
     ("play", "播放"),
     ("next", "下一首"),
     ("prev", "上一首"),
@@ -78,6 +78,8 @@ pub const BLOCKS: [(&str, &str); 42] = [
     ("page-next", "下一頁"),
     ("page-prev", "上一頁"),
     ("page-first", "第一頁"),
+    ("swap-output", "喇叭耳機"),
+    ("alternate", "輪流"),
     ("other", "其他動作"),
 ];
 /// Made by `scripts/draw-default-faces.mjs`: for every block one picture without its name and one with it.
@@ -114,6 +116,7 @@ pub fn block_of(action: &BindingAction) -> &'static str {
             },
             ActionKind::Audio { target, op } => match (target, op) {
                 (_, AudioOp::SwitchDefaultOutput(_)) => "output",
+                (_, AudioOp::SwapDefaultOutput(..)) => "swap-output",
                 (AudioTarget::DefaultInput, AudioOp::ToggleMute) => "mic",
                 (AudioTarget::DefaultOutput, AudioOp::StepPercent(5)) => "louder",
                 (AudioTarget::DefaultOutput, AudioOp::StepPercent(-5)) => "quieter",
@@ -130,6 +133,7 @@ pub fn block_of(action: &BindingAction) -> &'static str {
                 }
             }
             ActionKind::OpenUrl { .. } => "web",
+            ActionKind::Alternate { .. } => "alternate",
             ActionKind::SwitchProfile { .. } => "page",
             ActionKind::KeyPage { go } => match go {
                 PageStep::Next => "page-next",

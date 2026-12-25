@@ -43,6 +43,20 @@ pub fn match_endpoint<'a>(
     }
 }
 
+/// Which of two outputs has its turn: the second if the first is in use. One that is not plugged in
+/// is named, because nothing else would explain why nothing happens.
+#[cfg(any(windows, test))]
+fn other_output<'a>(
+    outputs: &'a [AudioEndpoint],
+    in_use: Option<&str>,
+    first: &str,
+    second: &str,
+) -> Result<&'a AudioEndpoint, ActionError> {
+    let first_in_use = match_endpoint(outputs, first).is_ok_and(|e| Some(e.id.as_str()) == in_use);
+    let name = if first_in_use { second } else { first };
+    match_endpoint(outputs, name).map_err(|_| failure(&format!("找不到「{name}」，可能沒有接上")))
+}
+
 fn failure(message: &str) -> ActionError {
     ActionError::ExecutionFailed(message.into())
 }
@@ -106,7 +120,8 @@ pub(crate) mod native {
     use windows::core::{IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::{
-        eCapture, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        eCapture, eMultimedia, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        DEVICE_STATE_ACTIVE,
     };
     use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
     use windows::Win32::System::Com::{
@@ -143,9 +158,13 @@ pub(crate) mod native {
         device: IMMDevice,
     }
 
-    fn enumerate(flow: AudioFlow) -> Result<Vec<NativeEndpoint>, ActionError> {
+    fn hasher() -> &'static OpaqueIdHasher {
         static HASHER: OnceLock<OpaqueIdHasher> = OnceLock::new();
-        let hasher = HASHER.get_or_init(OpaqueIdHasher::with_random_session_salt);
+        HASHER.get_or_init(OpaqueIdHasher::with_random_session_salt)
+    }
+
+    fn enumerate(flow: AudioFlow) -> Result<Vec<NativeEndpoint>, ActionError> {
+        let hasher = hasher();
         // SAFETY: Caller holds ComGuard; interfaces and allocated strings remain local.
         unsafe {
             let enumerator: IMMDeviceEnumerator =
@@ -275,6 +294,31 @@ pub(crate) mod native {
         }
     }
 
+    /// The one that Windows uses now, as an opaque ID.
+    fn default_output() -> Option<String> {
+        // SAFETY: Caller holds ComGuard; the string is freed after it was copied.
+        let raw = unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .ok()?;
+            TaskString(device.GetId().ok()?).0.to_string().ok()?
+        };
+        Some(hasher().namespaced_id("audio", &raw))
+    }
+
+    pub(crate) fn swap_default_output(first: &str, second: &str) -> Result<String, ActionError> {
+        let _com = ComGuard::new()?;
+        let outputs: Vec<_> = enumerate(AudioFlow::Output)?
+            .into_iter()
+            .map(|e| e.public)
+            .collect();
+        let name = &other_output(&outputs, default_output().as_deref(), first, second)?.name;
+        switch_default_output(name)?;
+        Ok(format!("聲音改從「{name}」出來"))
+    }
+
     pub(crate) fn switch_default_output(name: &str) -> Result<String, ActionError> {
         let _com = ComGuard::new()?;
         let devices = enumerate(AudioFlow::Output)?;
@@ -372,6 +416,19 @@ mod tests {
             assert_eq!(policy.calls.last().unwrap().1, role);
         }
     }
+    #[test]
+    fn two_outputs_take_turns() {
+        let outputs = [endpoint("a", "喇叭"), endpoint("b", "耳機")];
+        let next = |in_use, second| other_output(&outputs, in_use, "喇叭", second);
+        assert_eq!(next(Some("a"), "耳機").unwrap().id, "b");
+        assert_eq!(next(Some("b"), "耳機").unwrap().id, "a");
+        // From a third one, or from none, it begins with the first.
+        assert_eq!(next(Some("c"), "耳機").unwrap().id, "a");
+        assert_eq!(next(None, "耳機").unwrap().id, "a");
+        let missing = next(Some("a"), "藍牙").unwrap_err().to_string();
+        assert!(missing.contains("找不到「藍牙」"));
+    }
+
     #[test]
     fn invalid_selection_never_calls_policy() {
         let mut policy = FakePolicy::default();

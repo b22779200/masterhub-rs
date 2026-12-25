@@ -95,6 +95,9 @@ impl ActionBackend for Win32ActionBackend {
                 executed: true,
                 summary: format!("profile switch handled by flow ({profile_id})"),
             }),
+            ActionKind::Alternate { .. } => {
+                Err(ActionError::ExecutionFailed("這裡不能放輪流的動作".into()))
+            }
             ActionKind::KeyPage { .. } => Ok(ActionOutcome {
                 executed: true,
                 summary: "page of keys handled by flow".into(),

@@ -11,6 +11,10 @@ pub(crate) fn map_actions<E: From<MacroError>>(
     mut change: impl FnMut(&ActionKind) -> Result<ActionKind, E>,
 ) -> Result<(), E> {
     match action {
+        BindingAction::Single(ActionKind::Alternate { first, second }) => {
+            **first = change(first)?;
+            **second = change(second)?;
+        }
         BindingAction::Single(single) => *single = change(single)?,
         BindingAction::Sequence(sequence) => {
             let awaiting = sequence.awaiting_import_consent();

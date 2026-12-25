@@ -55,7 +55,7 @@ pub(crate) fn change(
             let now = percent(speaker.level()?);
             ((now + i32::from(*by)).clamp(0, 100), true)
         }
-        AudioOp::SwitchDefaultOutput(_) => {
+        AudioOp::SwitchDefaultOutput(_) | AudioOp::SwapDefaultOutput(..) => {
             return Err(ActionError::ExecutionFailed(
                 "unexpected output switch in volume handler".into(),
             ))

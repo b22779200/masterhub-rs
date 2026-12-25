@@ -92,7 +92,9 @@ const list = [
   ['timer', '倒數計時或番茄鐘', '計時器', 'history', 'amber', '更多', () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
   ['page-next', '下一頁', '下一頁', 'chevron-right', 'amber', '分頁', () => ({ type: 'key_page', go: 'next' })],
   ['page-prev', '上一頁', '上一頁', 'chevron-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'previous' })],
-  ['page-first', '回第一頁', '第一頁', 'chevrons-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'first' })]
+  ['page-first', '回第一頁', '第一頁', 'chevrons-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'first' })],
+  ['swap-output', '喇叭和耳機來回換', '喇叭耳機', 'arrow-left-right', 'cyan', '聲音', () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
+  ['alternate', '兩個動作輪流做', '輪流', 'repeat', 'amber', '更多', () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
 export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
@@ -104,6 +106,7 @@ export function blockOf(action) {
   if (action.type === 'external_plugin') return ACTIONS[`${action.plugin_id}-${action.action}`] || UNKNOWN;
   if (action.type === 'media') return ACTIONS[{ PlayPause: 'play', NextTrack: 'next', PrevTrack: 'prev', Stop: 'stop', VolumeMute: 'mute' }[action.command]] || UNKNOWN;
   if (action.type === 'audio' && action.op.SwitchDefaultOutput !== undefined) return ACTIONS.output;
+  if (action.type === 'audio' && action.op.SwapDefaultOutput) return ACTIONS['swap-output'];
   if (action.type === 'audio' || action.type === 'hotkey') {
     const same = JSON.stringify(action.type === 'audio' ? [action.target, action.op] : action.keys);
     const simple = (action.type === 'audio' ? ['mic', 'louder', 'quieter'] : ['copy', 'paste', 'undo', 'shot']).map(id => ACTIONS[id]);
@@ -236,9 +239,11 @@ export function describe(action, config, model) {
     case 'audio': {
       const who = targetName(action.target), { op } = action;
       if (op === 'ToggleMute') return `${who}靜音或恢復`;
+      if (op.SwapDefaultOutput) return `聲音在「${op.SwapDefaultOutput.map(name => name || '還沒選').join('」和「')}」之間換`;
       if (op.SwitchDefaultOutput !== undefined) return `聲音改從「${op.SwitchDefaultOutput}」出來`;
       return op.SetPercent !== undefined ? `${who}音量調到 ${op.SetPercent}%` : `${who}音量${op.StepPercent < 0 ? '調小' : '調大'} ${Math.abs(op.StepPercent)}%`;
     }
+    case 'alternate': return `輪流：${describe(action.first, config, model)}；${describe(action.second, config, model)}`;
     case 'open_url': return `打開 ${host(action.url)}`;
     case 'switch_profile': return `換到「${pageName(config.profiles.find(p => p.id === action.profile_id))}」`;
     case 'launch_app': return action.program ? `打開 ${programName(action.program) || '選好的程式'}` : '打開程式';
@@ -275,6 +280,7 @@ export function labelFor(action, config) {
 const KEY_NAMES = /^(L|R)?(CTRL|SHIFT|ALT|WIN)$|^(CONTROL|SUPER|META|ENTER|RETURN|ESC|ESCAPE|SPACE|TAB|BACKSPACE|DELETE|DEL|INSERT|INS|HOME|END|PAGEUP|PGUP|PAGEDOWN|PGDN|LEFT|UP|RIGHT|DOWN|PRINTSCREEN|PRTSC|MEDIA_(PLAY_PAUSE|NEXT|PREV|STOP)|VOLUME_(MUTE|DOWN|UP)|[A-Z0-9]|F([1-9]|1[0-9]|2[0-4]))$/i;
 /** Why an action cannot be saved yet, or an empty string. */
 export function problem(action, config) {
+  if (action.type === 'alternate') { const first = problem(action.first, config), second = problem(action.second, config); return first ? `第一次：${first}` : second ? `第二次：${second}` : ''; }
   if (action.type === 'open_url') {
     try { const { protocol, hostname } = new URL(action.url); if (/^https?:$/.test(protocol) && (hostname.includes('.') || hostname === 'localhost')) return ''; } catch { /* below */ }
     return '這不像網址。網址通常長得像 www.youtube.com';
@@ -293,6 +299,7 @@ export function problem(action, config) {
   if (action.type === 'timer') return action.seconds >= 5 && action.seconds <= 86400 ? '' : '計時時間請設在 5 秒到 24 小時之間。';
   if (action.type === 'switch_profile') return config.profiles.some(p => p.id === action.profile_id) ? '' : '請選一組要換過去的按鍵。';
   if (action.type === 'audio') {
+    if (action.op.SwapDefaultOutput) { const [one, two] = action.op.SwapDefaultOutput; return !one || !two ? '請選兩個喇叭或耳機。' : one === two ? '兩個要選不一樣的。' : ''; }
     if (action.op.SwitchDefaultOutput === '') return '請選一個耳機或喇叭。';
     if (action.target.NamedApp !== undefined && (!action.target.NamedApp || /[\\/:*?"<>|]/.test(action.target.NamedApp))) return '請只填程式的檔名，例如 Spotify.exe，不要填完整路徑。';
   }
@@ -314,6 +321,7 @@ export function simulate(action, pc, config, at) {
       return say(action.command === 'NextTrack' ? '會跳到下一首' : '會回到上一首');
     case 'audio': {
       const who = targetName(action.target), { op } = action;
+      if (op.SwapDefaultOutput) { const [one, two] = op.SwapDefaultOutput; pc.output = pc.output === one ? two : one; return { text: `聲音改從「${pc.output}」出來` }; }
       if (op.SwitchDefaultOutput !== undefined) { pc.output = op.SwitchDefaultOutput; return { text: `聲音改從「${pc.output}」出來` }; }
       if (op === 'ToggleMute') { pc.muted[who] = !pc.muted[who]; pc.volumes[who] ??= 50; return { text: pc.muted[who] ? `${who}靜音了` : `${who}恢復了` }; }
       const now = pc.volumes[who] ?? 50;

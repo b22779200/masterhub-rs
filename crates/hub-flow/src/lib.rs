@@ -11,7 +11,7 @@ use hub_hal::ModuleModel;
 use hub_modules::{ControlEvent, ControlId};
 pub use playback::{BindingAction, PlaybackControl, StepReport};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -550,6 +550,8 @@ pub struct FlowDispatcher<B: ActionBackend> {
     held_hotkeys: HashMap<ControlId, Vec<String>>,
     /// When a fader that does something once was last moved, and what came of it.
     slides: HashMap<ControlId, (Instant, ActionOutcome)>,
+    /// The controls with two actions in turn whose second one comes next, by set of keys.
+    second: HashSet<(String, ControlId, Option<Gesture>)>,
 }
 
 impl<B: ActionBackend> FlowDispatcher<B> {
@@ -564,6 +566,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             backend,
             held_hotkeys: HashMap::new(),
             slides: HashMap::new(),
+            second: HashSet::new(),
         }
     }
 
@@ -614,6 +617,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         }
         self.config = config;
         self.slides.clear();
+        self.second.clear();
     }
 
     /// A handle for input/UI watchers; usable while a sequence blocks this thread.
@@ -767,6 +771,18 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                 }
             }
         }
+        let mut turn = None;
+        if let BindingAction::Single(ActionKind::Alternate { first, second }) = binding.action {
+            let id = self.config.active_profile_id.clone();
+            let place = (id, control.clone(), binding.gesture);
+            let one = if self.second.contains(&place) {
+                second
+            } else {
+                first
+            };
+            binding.action = (*one).into();
+            turn = Some(place);
+        }
         let moves = match &binding.action {
             BindingAction::Single(action) => changes_page(action),
             BindingAction::Sequence(sequence) => sequence
@@ -775,6 +791,12 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                 .any(|step| matches!(step, SequenceStep::Action(action) if changes_page(action))),
         };
         let outcome = self.execute_action(control, binding.action, hold, cancel)?;
+        // One that did not work is tried again.
+        if let Some(place) = turn {
+            if !self.second.remove(&place) {
+                self.second.insert(place);
+            }
+        }
         if control.model == ModuleModel::M4315 && !moves {
             self.back_to_first();
         }
