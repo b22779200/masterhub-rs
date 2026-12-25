@@ -3,6 +3,7 @@ name = "hub-daemon"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 hub-actions = { path = "../hub-actions" }
