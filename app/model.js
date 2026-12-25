@@ -135,7 +135,8 @@ export function blockOf(action) {
 /** The name as the key shows it, empty if the user does not want it there. */
 export const nameOn = binding => binding.hide_name ? '' : binding.label;
 /** Everything that the drawn picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
-export const lookOf = binding => { const name = [...nameOn(binding)].slice(0, 16).join(''); return `${binding.model === 'M131E' ? 'r1' : 1}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
+export const hasStyle = style => !!style && Object.values(style).some(Boolean);
+export const lookOf = binding => { const name = [...nameOn(binding)].slice(0, 16).join(''), { icon = '', back = '', size = '', place = '' } = binding.style || {}; return `${binding.model === 'M131E' ? 'r1' : 1}${hasStyle(binding.style) ? `~${icon}~${back}~${size}~${place}` : ''}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
 /** The binding with the name and the picture of a control. The same as `Profile::face` in hub-flow. */
 export const faceOf = (bindings, model, index) => [undefined, ...WAYS.M131E].map(way => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === way)).find(Boolean);
 /** What an action for every movement does on one of them: a step follows the direction. The same as `Gesture::turned` in hub-flow. */
@@ -167,8 +168,8 @@ export function editControl(bindings, id, config, edit) {
   }
   const face = faceOf(bindings, model, index), was = face && structuredClone(face); edit(bindings);
   const now = faceOf(bindings, model, index); if (!was || !now || now.gesture === was.gesture) return;
-  for (const b of bindings.filter(mine)) { delete b.picture; delete b.hide_name; }
-  if (was.picture) now.picture = was.picture; if (was.hide_name) now.hide_name = true;
+  for (const b of bindings.filter(mine)) { delete b.picture; delete b.hide_name; delete b.style; }
+  if (was.picture) now.picture = was.picture; if (was.hide_name) now.hide_name = true; if (was.style) now.style = was.style;
   if (was.label !== labelFor(was.action, config)) now.label = was.label;
 }
 /** What the screen dial shows for a moment after a movement, as if it were a control of its own; undefined if there is nothing to tell. The same as `moved_face` in pictures.rs. */
@@ -178,7 +179,7 @@ export function movedFace(bindings, way) {
   if (!mine) { if (!all || HOLD.includes(way)) return undefined; shown = { ...all, action: turnedAction(all.action, way) }; if (blockOf(shown.action) === blockOf(all.action)) return undefined; }
   // The name of the whole dial says nothing about one movement.
   if (!mine || mine === face) { const block = blockOf(shown.action); shown.label = block.short || block.name; }
-  delete shown.picture; delete shown.hide_name; if (shown.moved_picture) shown.picture = shown.moved_picture; if (face.hide_name) shown.hide_name = true;
+  delete shown.picture; delete shown.hide_name; delete shown.style; if (shown.moved_picture) shown.picture = shown.moved_picture; if (face.hide_name) shown.hide_name = true;
   return shown;
 }
 /** Which number the screen dial shows while this movement changes it: `volume`, `brightness` or null. The same as `level_of` in pictures.rs. */
@@ -311,7 +312,7 @@ export function labelFor(action, config) {
   return field && action.payload[field] ? cut(action.payload[field]) : block.short || block.name;
 }
 
-const KEY_NAMES = /^(L|R)?(CTRL|SHIFT|ALT|WIN)$|^(CONTROL|SUPER|META|ENTER|RETURN|ESC|ESCAPE|SPACE|TAB|BACKSPACE|DELETE|DEL|INSERT|INS|HOME|END|PAGEUP|PGUP|PAGEDOWN|PGDN|LEFT|UP|RIGHT|DOWN|PRINTSCREEN|PRTSC|MEDIA_(PLAY_PAUSE|NEXT|PREV|STOP)|VOLUME_(MUTE|DOWN|UP)|[A-Z0-9]|F([1-9]|1[0-9]|2[0-4]))$/i;
+const KEY_NAMES = /^(L|R)?(CTRL|SHIFT|ALT|WIN)$|^(CONTROL|SUPER|META|ENTER|RETURN|ESC|ESCAPE|SPACE|TAB|BACKSPACE|DELETE|DEL|INSERT|INS|HOME|END|PAGEUP|PGUP|PAGEDOWN|PGDN|LEFT|UP|RIGHT|DOWN|PRINTSCREEN|PRTSC|MEDIA_(PLAY_PAUSE|NEXT|PREV|STOP)|VOLUME_(MUTE|DOWN|UP)|CAPSLOCK|NUM([0-9]|ADD|SUBTRACT|MULTIPLY|DIVIDE|DECIMAL)|[A-Z0-9;=,./`[\]\\'-]|F([1-9]|1[0-9]|2[0-4]))$/i;
 /** Why an action cannot be saved yet, or an empty string. */
 export function problem(action, config) {
   if (action.type === 'alternate') { const first = problem(action.first, config), second = problem(action.second, config); return first ? `第一次：${first}` : second ? `第二次：${second}` : ''; }
@@ -322,7 +323,7 @@ export function problem(action, config) {
   if (action.type === 'hotkey') {
     if (!action.keys.length) return '還沒指定按鍵。可以按「直接按鍵盤」。';
     const bad = action.keys.find(key => !KEY_NAMES.test(key));
-    return bad ? `不認得「${bad}」這個鍵。可以用英文字母、數字、F1 到 F24、Ctrl、Alt、Shift、Win 和方向鍵。` : '';
+    return bad ? `不認得「${bad}」這個鍵。可以用英文字母、數字、F1 到 F24、Ctrl、Alt、Shift、Win、方向鍵和常用符號。` : '';
   }
   if (action.type === 'launch_app') return action.program.trim() ? '' : '請先選一個程式。';
   if (action.type === 'type_text') {
@@ -387,10 +388,15 @@ export function simulate(action, pc, config, at) {
 
 /* ---------- ready-made sets, made only of actions the engine can run ---------- */
 const K = (id, label) => ({ label: label || ACTIONS[id].short, action: ACTIONS[id].make() });
-const web = (label, url) => ({ label, action: { type: 'open_url', url } });
+const web = (label, url, icon) => ({ label, action: { type: 'open_url', url }, ...icon ? { style: { icon } } : {} });
+const H = (label, icon, ...keys) => ({ label, action: hotkey(...keys), style: { icon } });
 export const SETS = [
   { name: '日常', hint: '音樂、音量、截圖和常用網站', keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('copy'), K('paste'), K('undo'), web('YouTube', 'https://www.youtube.com'), web('Gmail', 'https://mail.google.com'), K('prev'), K('play'), K('next')] },
   { name: '直播', hint: '用 OBS 開播、錄影、存重播', keys: [K('obs-start_stream'), K('obs-stop_stream'), K('obs-start_record'), K('obs-stop_record'), K('obs-save_replay_buffer'), K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('prev'), K('play'), K('next')] },
-  { name: '開會', hint: '麥克風、音量、行事曆和信箱', keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), web('行事曆', 'https://calendar.google.com'), web('信箱', 'https://mail.google.com'), K('copy'), K('paste'), { label: '換視窗', action: hotkey('Alt', 'Tab') }] }
+  { name: '開會', hint: '麥克風、音量、行事曆和信箱', keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), web('行事曆', 'https://calendar.google.com'), web('信箱', 'https://mail.google.com'), K('copy'), K('paste'), { label: '換視窗', action: hotkey('Alt', 'Tab') }] },
+  { name: '剪輯影片', hint: 'Premiere 和達文西共用的快速鍵：播放、入出點、標記', keys: [H('倒著播', 'rewind', 'J'), H('停', 'pause', 'K'), H('快轉', 'fast-forward', 'L'), H('入點', 'log-in', 'I'), H('出點', 'log-out', 'O'), H('上一格', 'skip-back', 'Left'), H('播放', 'play', 'Space'), H('下一格', 'step-forward', 'Right'), H('標記', 'flag', 'M'), H('刪除', 'trash-2', 'Delete'), H('復原', 'undo-2', 'Ctrl', 'Z'), H('重做', 'redo-2', 'Ctrl', 'Shift', 'Z'), K('copy'), K('paste'), H('存檔', 'save', 'Ctrl', 'S')] },
+  { name: '寫程式', hint: 'VS Code 快速鍵，最後兩顆顯示 Claude 和 Codex 在做什麼', faces: [{ slot: 13, face: 'claude' }, { slot: 14, face: 'codex' }], keys: [H('找檔案', 'file-search', 'Ctrl', 'P'), H('全部指令', 'command', 'Ctrl', 'Shift', 'P'), H('全部搜尋', 'search', 'Ctrl', 'Shift', 'F'), H('終端機', 'square-terminal', 'Ctrl', '`'), H('存檔', 'save', 'Ctrl', 'S'), H('執行', 'bug', 'F5'), H('停止', 'square', 'Shift', 'F5'), H('下一步', 'step-forward', 'F10'), H('註解', 'hash', 'Ctrl', '/'), H('排整齊', 'align-left', 'Shift', 'Alt', 'F'), K('undo'), K('copy'), K('paste')] },
+  { name: '簡報', hint: 'PowerPoint 快速鍵：換頁、黑畫面、雷射筆和碼表', keys: [H('上一張', 'arrow-left', 'PageUp'), H('下一張', 'arrow-right', 'PageDown'), H('從頭播', 'presentation', 'F5'), H('從這張播', 'circle-play', 'Shift', 'F5'), H('結束', 'x', 'Esc'), H('黑畫面', 'moon', 'B'), H('白畫面', 'sun', 'W'), H('雷射筆', 'pointer', 'Ctrl', 'L'), H('畫筆', 'pen-line', 'Ctrl', 'P'), H('清掉筆跡', 'eraser', 'E'), K('stopwatch'), K('mic'), K('mute'), K('quieter'), K('louder')] },
+  { name: '看影片', hint: '播放、快轉、全螢幕、字幕和常用影音網站', keys: [H('倒退', 'rewind', 'Left'), K('play'), H('快轉', 'fast-forward', 'Right'), H('全螢幕', 'maximize', 'F'), H('離開全螢幕', 'minimize', 'Esc'), K('prev'), K('next'), H('字幕', 'captions', 'C'), K('dimmer'), K('brighter'), K('mute'), K('quieter'), K('louder'), web('YouTube', 'https://www.youtube.com', 'tv'), web('Netflix', 'https://www.netflix.com', 'film')] }
 ];
 export const setBindings = set => set.keys.map((key, control_index) => ({ model: 'M4315', control_index, ...structuredClone(key), awaiting_import_consent: false }));

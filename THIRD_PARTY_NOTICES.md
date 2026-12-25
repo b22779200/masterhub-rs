@@ -209,7 +209,7 @@ The console also contains the works below.
 | --- | --- | --- | --- |
 | 模組外殼圖（8 張）/ Module pictures | `app/device/` | HubDeck, https://github.com/Przemotar/hubdeck (`7a93edd`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
 | 底座接口位置與模組形狀 / Contact pads and module shapes | `app/mount.js` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
-| Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
+| Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0 與 1.96.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
 
 圖檔與圖示內容沒有修改；圖示由獨立 SVG 檔整理成一個 JavaScript 檔。沒有使用 HubDeck 的程式碼、通訊協定或驅動程式。
 The pictures and icon shapes are unchanged. No HubDeck code, protocol or driver is used.

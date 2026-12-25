@@ -18,6 +18,7 @@ export function definitions() {
   const stops = Object.entries(COLORS).map(([name, [light, main, dark, back]]) => `<linearGradient id="g-${name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${light}"/><stop offset=".45" stop-color="${main}"/><stop offset="1" stop-color="${dark}"/></linearGradient><linearGradient id="b-${name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${back}"/><stop offset="1" stop-color="#0f0e13"/></linearGradient>`).join('');
   return `<svg class="defs" width="0" height="0" aria-hidden="true"><defs>${stops}
 <linearGradient id="g-rainbow"><stop stop-color="#ff3030"/><stop offset=".2" stop-color="#ffb000"/><stop offset=".4" stop-color="#30e050"/><stop offset=".6" stop-color="#20c8ff"/><stop offset=".8" stop-color="#6040ff"/><stop offset="1" stop-color="#ff30b0"/></linearGradient>
+<linearGradient id="darker" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#000" stop-opacity="0"/><stop offset="1" stop-opacity=".55"/></linearGradient>
 <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-opacity=".6"/><stop offset="1" stop-opacity=".8"/></linearGradient>
 <linearGradient id="board" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2b2a32"/><stop offset="1" stop-color="#121116"/></linearGradient>
 <filter id="f-glow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="17"/></filter>
@@ -39,9 +40,29 @@ export function labelOnFace(label) {
   const units = [...label].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
   return { shown: units > 8 ? `${[...label].slice(0, 7).join('')}…` : label, size: Math.min(13, 62 / Math.max(1, Math.min(units, 8))).toFixed(1) };
 }
-const nameSvg = label => { const { shown, size } = labelOnFace(label); return label ? `<text x="36" y="62" text-anchor="middle" font-size="${size}" class="face-label">${esc(shown)}</text>` : ''; };
+/** Where the name of a key goes, on 72 × 72: its lines from top to bottom, and how big. `style`: what the user has chosen (`FaceStyle` in hub-flow). */
+export function nameLayout(label, style) {
+  const { size, place } = style || {}, width = text => [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
+  if (place === 'only') {
+    // As many lines as make it biggest.
+    const letters = [...label].slice(0, 16), most = { small: 13, large: 30 }[size] || 21, split = n => { const total = width(letters.join('')), lines = ['']; let used = 0; for (const c of letters) { if (used >= total * lines.length / n - .01 && lines.length < n) lines.push(''); lines[lines.length - 1] += c; used += width(c); } return lines.map(line => line.trim()).filter(Boolean); };
+    const best = [1, 2, 3].map(n => { const lines = split(n); return { lines, size: Math.min(most, 64 / Math.max(1, ...lines.map(width)), 62 / 1.18 / Math.max(1, lines.length)) }; }).reduce((a, b) => b.size > a.size + .5 ? b : a);
+    return { size: best.size.toFixed(1), lines: best.lines.map((text, i) => ({ text, y: +(36 + best.size * (.36 + (i - (best.lines.length - 1) / 2) * 1.18)).toFixed(1) })) };
+  }
+  const { shown, size: usual } = labelOnFace(label), fits = Math.min(8, Math.max(1, width(shown)));
+  const real = size === 'small' ? Math.min(9.5, usual) : size === 'large' ? Math.min(17, 68 / fits) : Number(usual);
+  return { size: real.toFixed(1), lines: [{ text: shown, y: place === 'top' ? +(9 + real * .72).toFixed(1) : 62 }] };
+}
+const nameSvg = (label, style) => { if (!label) return ''; const { size, lines } = nameLayout(label, style); return lines.map(({ text, y }) => `<text x="36" y="${y}" text-anchor="middle" font-size="${size}" class="face-label">${esc(text)}</text>`).join(''); };
+/** What is behind the icon when the user has chosen a colour: from it to a darker one. */
+export const backTones = back => [`#${back}`, `#${[0, 2, 4].map(i => Math.round(parseInt(back.slice(i, i + 2), 16) * .45).toString(16).padStart(2, '0')).join('')}`];
+/** Where the icon goes: [x, y, scale], or null for none. */
+export const iconPlace = (label, style) => !label ? [14, 14, 1.85] : style?.place === 'only' ? null : style?.place === 'top' ? [19, 26, 1.42] : [19, 10, 1.42];
+/** The shade under a name on a picture: [top, height, stops from top to bottom]. */
+export const shadeOf = style => style?.place === 'only' ? [0, 72, [[0, .5], [1, .5]]] : style?.place === 'top' ? [0, 30, [[0, .8], [.5, .6], [1, 0]]] : [42, 30, [[0, 0], [.5, .6], [1, .8]]];
 // The screen of the dial is round: what is drawn on it is smaller, so that the edge cuts nothing off.
 const within = (binding, html) => binding.model === 'M131E' ? `<g transform="translate(7.2 7.2) scale(.8)">${html}</g>` : html;
+const shadeSvg = style => style?.place === 'only' ? '<rect width="72" height="72" fill="#000" opacity=".5"/>' : style?.place === 'top' ? '<rect width="72" height="30" fill="url(#shade)" transform="rotate(180 36 15)"/>' : '<rect y="42" width="72" height="30" fill="url(#shade)"/>';
 /** 72 × 72. `shown`: the picture of a value that the key shows instead, as the engine draws it; 'dark' for none. `pc` is the simulated computer while trying. `picture`: the id of an uploaded picture. */
 export function face(binding, pc, picture, timer, shown) {
   if (shown && !timer) return `<rect width="72" height="72" fill="#111015"/>${shown === 'dark' ? '' : `<foreignObject width="72" height="72" data-picture="${esc(shown)}"></foreignObject>`}`;
@@ -55,9 +76,11 @@ export function face(binding, pc, picture, timer, shown) {
       : `<circle cx="36" cy="13.5" r="3.8" fill="${accent}"/>`;
     return `<rect width="72" height="72" fill="url(#b-${tone})"/><rect x="1.5" y="1.5" width="69" height="69" fill="none" stroke="${accent}" stroke-width="${timer.phase === 'flashing' ? 3 : 1.5}" opacity=".85"/>${within(binding, `${mark}<text x="36" y="42" text-anchor="middle" font-size="18" font-weight="700" fill="#f4f1ec">${esc(timer.display)}</text><text x="36" y="60" text-anchor="middle" font-size="11.5" class="face-label">${sub}</text>`)}`;
   }
-  if (picture) return `<rect width="72" height="72" fill="#000"/><foreignObject width="72" height="72" data-picture="${esc(picture)}"></foreignObject>${nameOn(binding) ? `<rect y="42" width="72" height="30" fill="url(#shade)"/>${within(binding, nameSvg(nameOn(binding)))}` : ''}`;
+  if (picture) return `<rect width="72" height="72" fill="#000"/><foreignObject width="72" height="72" data-picture="${esc(picture)}"></foreignObject>${nameOn(binding) ? `${shadeSvg(binding.style)}${within(binding, nameSvg(nameOn(binding), binding.style))}` : ''}`;
   const block = blockOf(binding.action), { action } = binding;
+  const { style } = binding;
   let { icon: name, color } = block, label = nameOn(binding), on = false;
+  if (ICONS[style?.icon]) name = style.icon; if (style?.back) color = 'white';
   if (pc) {
     if (block.id === 'play' && pc.playing) { name = 'pause'; on = true; }
     if (block.id === 'mute' && pc.muted['電腦']) { color = 'red'; on = true; }
@@ -65,7 +88,8 @@ export function face(binding, pc, picture, timer, shown) {
     if (/-(start|toggle)_stream$/.test(block.id) && pc.live || /-(start|toggle)_record$/.test(block.id) && pc.record) on = true;
     if (action.payload?.scene && action.payload.scene === pc.scene) on = true;
   }
-  return `<rect width="72" height="72" fill="url(#b-${color})"/>${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}${within(binding, `<g filter="url(#f-pop)"><g transform="translate(${label ? '19 10) scale(1.42' : '14 14) scale(1.85'})">${glyph(name, color)}</g></g>${nameSvg(label)}`)}`;
+  const own = style?.back && backTones(style.back)[0], at = iconPlace(label, style);
+  return `${own ? `<rect width="72" height="72" fill="${own}"/><rect width="72" height="72" fill="url(#darker)"/>` : `<rect width="72" height="72" fill="url(#b-${color})"/>`}${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}${within(binding, `${at ? `<g filter="url(#f-pop)"><g transform="translate(${at[0]} ${at[1]}) scale(${at[2]})">${glyph(name, color)}</g></g>` : ''}${nameSvg(label, style)}`)}`;
 }
 export const chip = (binding, size, pc, picture) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true">${face(binding, pc, picture)}</svg>`;
 export const blockChip = (block, size) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" fill="url(#b-${block.color})"/><g transform="translate(14 14) scale(1.85)">${glyph(block.icon, block.color)}</g></svg>`;

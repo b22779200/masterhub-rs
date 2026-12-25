@@ -1477,6 +1477,7 @@ fn export_uses_verified_clean_and_does_not_mutate_config() {
         active_picture: None,
         mode: 0,
         hide_name: false,
+        style: None,
         gesture: None,
         moved_picture: None,
     });
@@ -2744,9 +2745,57 @@ fn recorder_in_the_page_keeps_the_limits_and_key_names_of_the_engine() {
         .0;
     let names: Vec<_> = table.split('\'').skip(1).step_by(2).collect();
     assert_eq!(names.len(), 16);
-    for name in names.into_iter().chain(["Ctrl", "Shift", "Alt", "Win"]) {
+    let signs = "Num0 Num9 NumAdd NumSubtract NumMultiply NumDivide NumDecimal CapsLock ; = , - . / ` [ ] ' \\\\";
+    let signs = signs.replace("\\\\", "\\");
+    let names = names.into_iter().chain(signs.split(' '));
+    for name in names.chain(["Ctrl", "Shift", "Alt", "Win"]) {
         assert!(hub_win32::keys::key_name_to_vk(name).is_some(), "{name}");
     }
+}
+
+/// How a key looks, and going back to how everything was before.
+#[test]
+fn a_look_is_saved_and_an_earlier_state_comes_back() {
+    let mut f = Fixture::new(false);
+    let (_, first) = f.request("GET", "/api/config", Value::Null);
+    let look = |style: Value| {
+        json!([{"model":"M4315","control_index":3,"label":"播","style":style,
+            "action":{"type":"media","command":"PlayPause"}}])
+    };
+    for bad in [
+        json!({"icon":"A b"}),
+        json!({"icon":""}),
+        json!({"back":"fff"}),
+        json!({"back":"FFFFFF"}),
+        json!({"size":"huge"}),
+    ] {
+        let mut config = first.clone();
+        config["profiles"][0]["bindings"] = look(bad.clone());
+        assert_eq!(f.request("PUT", "/api/config", config).0, 400, "{bad}");
+    }
+    let style = json!({"icon":"save","back":"1e55b3","size":"large","place":"top"});
+    let mut config = first.clone();
+    config["profiles"][0]["bindings"] = look(style.clone());
+    let (status, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["profiles"][0]["bindings"][0]["style"], style);
+
+    let (_, kept) = f.request("GET", "/api/history", Value::Null);
+    let states = kept["states"].as_array().unwrap();
+    assert_eq!((states.len(), &states[0]["same"]), (1, &json!(false)));
+    let wrong = f.request("POST", "/api/history/restore", json!({"time": 1}));
+    assert_eq!(wrong.0, 404);
+    let body = json!({"time": states[0]["time"]});
+    let (status, back) = f.request("POST", "/api/history/restore", body);
+    assert_eq!(status, 200, "{back}");
+    assert_eq!(back["config"]["profiles"], first["profiles"]);
+    assert!(back["config"]["revision"].as_u64() > saved["revision"].as_u64());
+    // What was there until now can be brought back as well.
+    let (_, kept) = f.request("GET", "/api/history", Value::Null);
+    assert_eq!(kept["states"].as_array().unwrap().len(), 2);
+    let body = json!({"time": kept["states"][0]["time"]});
+    let (_, again) = f.request("POST", "/api/history/restore", body);
+    assert_eq!(again["config"]["profiles"], saved["profiles"]);
 }
 
 /// What the recorder saves for Ctrl+Shift+M, 200 ms, F13.

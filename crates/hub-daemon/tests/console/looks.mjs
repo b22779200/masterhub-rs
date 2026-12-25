@@ -10,6 +10,7 @@ const step = { type: 'media', command: 'PlayPause' }, actions = [
 ];
 const own = '0123456789abcdef0123456789abcdef', key = { model: 'M4315', control_index: 0, label: '歌', action: step };
 const bindings = [{ ...key, model: 'M131E' }, { ...key, model: 'M131E', picture: own }, { ...key, model: 'M131E', picture: own, hide_name: true }, { ...key, picture: own }, { ...key, hide_name: true }, { ...key, picture: own, hide_name: true }, { ...key, picture: own, label: '' },
+  ...[{ icon: 'save' }, { back: 'b3261e' }, { size: 'large' }, { size: 'small', place: 'top' }, { icon: 'bot', back: '000000', size: 'large', place: 'only' }, {}].flatMap(style => [{ ...key, style }, { ...key, model: 'M131E', picture: own, style }]),
   ...SETS.flatMap(setBindings), ...actions.map((action, i) => ({ model: 'M4315', control_index: 0, label: ['', '播放', 'a|b', '一二三四五六七八九十一二三四五六七八', '👍👍'][i % 5], action }))];
 /* Knobs: one binding for every movement of older versions becomes one for each, and the control keeps its name and picture. */
 {
@@ -45,7 +46,7 @@ const bindings = [{ ...key, model: 'M131E' }, { ...key, model: 'M131E', picture:
 const dial = (action, more) => ({ model: 'M131E', control_index: 0, label: '我的', action, awaiting_import_consent: false, ...more }), louder = ACTIONS.louder.make(), quieter = ACTIONS.quieter.make();
 const dialWays = ['increase', 'decrease', 'press', 'hold_increase', 'hold_decrease'];
 const pages = [[], [dial(louder)], [dial(quieter)], [dial(step)], [dial(louder), dial(step, { gesture: 'press' })], [dial(louder, { gesture: 'increase' }), dial(quieter, { gesture: 'decrease', label: '小' }), dial(step, { gesture: 'press', moved_picture: own })],
-  [dial(quieter, { gesture: 'decrease', hide_name: true, picture: own }), dial(step, { gesture: 'press', moved_picture: own, label: '按' })], [{ ...key, model: 'M003K' }]]
+  [dial(quieter, { gesture: 'decrease', hide_name: true, picture: own, style: { icon: 'save' } }), dial(step, { gesture: 'press', moved_picture: own, label: '按' })], [{ ...key, model: 'M003K' }]]
   .map(bindings => [bindings, dialWays.map(way => { const face = movedFace(bindings, way); return face ? lookOf(face) : null; })]);
 assert.deepEqual(pages[5][1], ['r1|louder|大聲', 'r1|quieter|小', `r1|${own}|我的`, null, null]);
 /* Numbers on the dial, faders and brightness. */

@@ -30,6 +30,23 @@ pub fn key_name_to_vk(name: &str) -> Option<u16> {
         "RIGHT" => Some(0x27),
         "DOWN" => Some(0x28),
         "PRINTSCREEN" | "PRTSC" => Some(0x2C),
+        "CAPSLOCK" => Some(0x14),
+        ";" => Some(0xBA),
+        "=" => Some(0xBB),
+        "," => Some(0xBC),
+        "-" => Some(0xBD),
+        "." => Some(0xBE),
+        "/" => Some(0xBF),
+        "`" => Some(0xC0),
+        "[" => Some(0xDB),
+        "\\" => Some(0xDC),
+        "]" => Some(0xDD),
+        "'" => Some(0xDE),
+        "NUMMULTIPLY" => Some(0x6A),
+        "NUMADD" => Some(0x6B),
+        "NUMSUBTRACT" => Some(0x6D),
+        "NUMDECIMAL" => Some(0x6E),
+        "NUMDIVIDE" => Some(0x6F),
         "MEDIA_PLAY_PAUSE" => Some(0xB3),
         "MEDIA_NEXT" => Some(0xB0),
         "MEDIA_PREV" => Some(0xB1),
@@ -43,6 +60,11 @@ pub fn key_name_to_vk(name: &str) -> Option<u16> {
                     if (1..=24).contains(&num) {
                         return Some(0x6F + num);
                     }
+                }
+            }
+            if let Some(digit) = norm.strip_prefix("NUM") {
+                if let [digit @ b'0'..=b'9'] = digit.as_bytes() {
+                    return Some(0x60 + u16::from(digit - b'0'));
                 }
             }
             if norm.len() == 1 {
@@ -325,6 +347,9 @@ mod tests {
         assert_eq!(key_name_to_vk("F1"), Some(0x70));
         assert_eq!(key_name_to_vk("F24"), Some(0x87));
         assert_eq!(key_name_to_vk("F25"), None);
+        assert_eq!(key_name_to_vk("Num7"), Some(0x67));
+        assert_eq!(key_name_to_vk("Num77"), None);
+        assert_eq!(key_name_to_vk("`"), Some(0xC0));
         assert_eq!(media_command_to_vk(&MediaCommand::PlayPause), 0xB3);
     }
 }

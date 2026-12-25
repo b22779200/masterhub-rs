@@ -26,6 +26,7 @@ fn configured(action: impl Into<BindingAction>) -> AppConfig {
         awaiting_import_consent: false,
         picture: None,
         hide_name: false,
+        style: None,
         gesture: None,
         moved_picture: None,
         active_picture: None,

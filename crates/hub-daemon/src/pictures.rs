@@ -19,8 +19,8 @@ use hub_display::{
     DisplayTarget, FitMode, LoopMode, RenderedFrame, SourceImage,
 };
 use hub_flow::{
-    AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, KeyFace, Light,
-    MarqueeSpeed, PictureTurn, Profile, Resting,
+    AppConfig, Binding, BindingAction, DialFace, FaceStyle, FlowDispatcher, Gesture, KeyFace,
+    Light, MarqueeSpeed, NamePlace, NameSize, PictureTurn, Profile, Resting,
 };
 use hub_hal::{display_size, DeviceCommand, HidTransport, ModuleModel};
 use hub_modules::ControlId;
@@ -191,7 +191,24 @@ pub fn look_of(binding: &Binding) -> String {
     } else {
         SQUARE
     };
-    format!("{kind}|{subject}|{label}")
+    let style = binding
+        .style
+        .as_ref()
+        .filter(|s| **s != FaceStyle::default());
+    let style = style.map_or_else(String::new, |style| {
+        let text = |own: &Option<String>| own.clone().unwrap_or_default();
+        let size = style.size.map_or("", |size| match size {
+            NameSize::Small => "small",
+            NameSize::Large => "large",
+        });
+        let place = style.place.map_or("", |place| match place {
+            NamePlace::Top => "top",
+            NamePlace::Only => "only",
+        });
+        let (icon, back) = (text(&style.icon), text(&style.back));
+        format!("~{icon}~{back}~{size}~{place}")
+    });
+    format!("{kind}{style}|{subject}|{label}")
 }
 
 const GESTURES: [Gesture; 5] = [
@@ -239,6 +256,7 @@ pub fn moved_face(page: &Profile, gesture: Gesture) -> Option<Binding> {
     }
     shown.picture = shown.moved_picture.take();
     shown.hide_name = face.hide_name;
+    shown.style = None;
     Some(shown)
 }
 
@@ -267,10 +285,16 @@ fn level_of(page: &Profile, gesture: Gesture) -> Option<Word> {
 
 fn is_look(text: &str) -> bool {
     let mut parts = text.splitn(3, '|');
-    matches!(parts.next(), Some(SQUARE | ROUND))
-        && parts
-            .next()
-            .is_some_and(|b| is_name(b) || BLOCKS.iter().any(|(id, _)| *id == b))
+    let plain = |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'~');
+    let kind = parts
+        .next()
+        .filter(|kind| kind.len() <= 64 && kind.bytes().all(plain));
+    matches!(
+        kind.and_then(|kind| kind.split('~').next()),
+        Some(SQUARE | ROUND)
+    ) && parts
+        .next()
+        .is_some_and(|b| is_name(b) || BLOCKS.iter().any(|(id, _)| *id == b))
         && parts
             .next()
             .is_some_and(|label| label.chars().count() <= 16)
@@ -356,6 +380,10 @@ impl PictureStore {
         let mut written = serde_json::to_string(config).unwrap_or_default();
         for path in [self.config.clone(), self.config.with_extension("prev.json")] {
             written += &fs::read_to_string(path).unwrap_or_default();
+        }
+        let earlier = fs::read_dir(crate::history::folder(&self.config));
+        for file in earlier.into_iter().flatten().flatten() {
+            written += &fs::read_to_string(file.path()).unwrap_or_default();
         }
         for (name, _) in files {
             let kept = fresh.contains_key(&name)
@@ -1976,6 +2004,7 @@ mod tests {
                 awaiting_import_consent: false,
                 picture: None,
                 hide_name: false,
+                style: None,
                 gesture: None,
                 moved_picture: None,
                 active_picture: None,
@@ -2070,6 +2099,7 @@ mod tests {
             active_picture: None,
             mode: 0,
             hide_name: false,
+            style: None,
             gesture: None,
             moved_picture: None,
         });
@@ -2693,6 +2723,12 @@ mod tests {
         }
         let strange = bench.folder.join("pictures").join("mine.png");
         fs::write(&strange, b"not ours").unwrap();
+        let earlier = crate::history::folder(&bench.folder.join("profiles.json"));
+        fs::create_dir_all(&earlier).unwrap();
+        fs::write(earlier.join("1.json"), &unused).unwrap();
+        bench.keeper.store.lock().unwrap().sweep(&bench.config);
+        assert!(bench.keeper.store.lock().unwrap().read(&unused).is_some());
+        fs::remove_dir_all(&earlier).unwrap();
         bench.bind(0, "x", play()).picture = Some(kept.clone());
         let mut store = PictureStore::open(&bench.folder.join("profiles.json"), &bench.config);
         assert!(store.read(&kept).is_some() && store.read(&unused).is_none());

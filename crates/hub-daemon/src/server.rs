@@ -6,6 +6,7 @@ use crate::backup;
 use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::gauges::Gauges;
+use crate::history::History;
 use crate::native_hid_loop::NativeHidLoop;
 use crate::now_playing::NowPlayingReader;
 use crate::obs_connection::{ObsConnection, ObsSender};
@@ -294,6 +295,7 @@ pub struct Server {
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
     weather: Arc<WeatherReader>,
+    history: History,
     _away: Option<hub_win32::away::AwayWatcher>,
     timers: SharedTimers,
     now_playing: Arc<NowPlayingReader>,
@@ -408,6 +410,7 @@ impl Server {
         let store_of_pictures = Arc::new(Mutex::new(PictureStore::open(&path, &config)));
         let wall = Arc::new(Wall::open(&path));
         let volume = Arc::new(services.volume);
+        let history = History::open(&path);
         let weather = Arc::new(WeatherReader::open(&path, !native, services.computer));
         let gauges = Gauges::new(
             !native,
@@ -482,6 +485,7 @@ impl Server {
             gauges,
             backlight,
             weather,
+            history,
             _away: away,
             timers,
             now_playing,
@@ -834,6 +838,8 @@ impl Server {
             ("GET", "/api/backup/export") => {
                 return backup::export_bundle(&self.config, &self.config_dir)
             }
+            ("GET", "/api/history") => return self.history.list(&self.config),
+            ("POST", "/api/history/restore") => return self.restore_state(&req.body),
             ("POST", "/api/backup/restore") => return self.restore_backup(&req.body),
             ("GET", "/api/audio/programs") => {
                 let programs = match (self.native, self.computer) {
@@ -935,6 +941,7 @@ impl Server {
                     .revision
                     .checked_add(1)
                     .ok_or((400, "revision overflow"))?;
+                self.history.before(&self.config, &config);
                 self.store
                     .save(&config)
                     .map_err(|_| (500, "configuration could not be saved"))?;
@@ -1214,8 +1221,28 @@ impl Server {
     }
 
     fn restore_backup(&mut self, raw: &[u8]) -> ApiResult {
-        let (mut config, summary) = backup::restore_bundle(raw, &self.config_dir, &self.store)?;
+        let (config, summary) = backup::restore_bundle(raw, &self.config_dir, &self.store)?;
+        self.replace_all(config)?;
+        Ok(json!({
+            "summary": summary,
+            "config": self.config,
+        }))
+    }
+
+    /// Back to a state that was kept. The present one is kept too, so this can be taken back.
+    fn restore_state(&mut self, raw: &[u8]) -> ApiResult {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "invalid JSON"))?;
+        let config = body["time"]
+            .as_u64()
+            .and_then(|time| self.history.read(time));
+        self.replace_all(config.ok_or((404, "找不到那一次的設定，請重新整理清單"))?)?;
+        Ok(json!({ "config": self.config }))
+    }
+
+    fn replace_all(&mut self, mut config: AppConfig) -> Result<(), (u16, &'static str)> {
         validate_config(&config)?;
+        self.history.forget_sitting();
+        self.history.before(&self.config, &config);
         config.revision = self.config.revision.saturating_add(1);
         self.store
             .save(&config)
@@ -1226,10 +1253,7 @@ impl Server {
             .unwrap_or_else(|e| e.into_inner())
             .replace_config(config, true);
         self.look_at_pictures();
-        Ok(json!({
-            "summary": summary,
-            "config": self.config,
-        }))
+        Ok(())
     }
 
     /// The panels that show pictures, and whether they got them.
@@ -1712,6 +1736,13 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         }
         let mut controls = std::collections::HashSet::new();
         for binding in &profile.bindings {
+            if !binding
+                .style
+                .as_ref()
+                .is_none_or(hub_flow::FaceStyle::is_possible)
+            {
+                return Err((400, "invalid look of a key"));
+            }
             match &binding.action {
                 hub_flow::BindingAction::Single(ActionKind::Alternate { first, second }) => {
                     validate_app_action(first)?;
@@ -2088,6 +2119,7 @@ mod tests {
                 awaiting_import_consent: false,
                 picture: None,
                 hide_name: false,
+                style: None,
                 gesture: None,
                 moved_picture: None,
                 active_picture: None,
@@ -2162,6 +2194,7 @@ mod tests {
             awaiting_import_consent: false,
             picture: None,
             hide_name: false,
+            style: None,
             gesture: None,
             moved_picture: None,
             active_picture: None,

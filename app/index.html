@@ -62,6 +62,7 @@
 <section data-view="share" aria-labelledby="share-title">
   <h2 id="share-title" tabindex="-1">分享與備份</h2>
   <div class="card"><h3>整套備份與還原（含圖片與拼圖牆）</h3><p>把全部按鍵設定、你放上去的圖片與動圖、以及所有拼圖牆打包成一個備份檔（附完整性檢查）。換電腦或重裝時可以一次完整還原。</p><div class="row-buttons"><button id="backup-export" class="main">下載整套備份</button></div><label class="field">選擇備份檔還原<input id="backup-restore-file" type="file" accept=".mhbackup,.json,application/json"></label><div class="row-buttons"><button id="backup-restore">從備份檔還原</button></div><p id="backup-status" role="status"></p></div>
+  <div class="card"><h3>回到之前的設定</h3><p>每次開始改設定之前，會自動留下當時的樣子，保留最近 10 次。只管按鍵設定和放上去的圖片，不含拼圖牆。</p><ul class="plain" id="states"><li>正在讀…</li></ul></div>
   <div class="card"><h3>把設定存成檔案（分享給別人）</h3><p>會先清掉密碼和個人路徑。你自己的圖片只留在這台電腦，不會包含；別人匯入後，按鍵會顯示預設圖示。分享前，請再自己看一次檔案內容。</p><div class="row-buttons"><button id="export-clean">匯出乾淨設定檔</button></div></div>
   <div class="card"><h3>打開別人的設定</h3><p>匯入前會先列出要小心的按鍵，由你決定要不要用。同名的組會另存一份。</p><div class="row-buttons"><button id="import-open">安全匯入設定檔</button></div></div>
   <p id="sharing-status" role="status"></p>

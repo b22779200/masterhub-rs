@@ -2,7 +2,7 @@
 // user's own pictures cut to size. Everything happens in this page; the engine keeps the result.
 import { ICONS } from './icons.js';
 import { blockOf, nameOn } from './model.js';
-import { COLORS, labelOnFace } from './deck.js';
+import { COLORS, nameLayout, backTones, iconPlace, shadeOf } from './deck.js';
 
 export const toBase64 = bytes => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
 const canvasOf = (width, height = width) => Object.assign(document.createElement('canvas'), { width, height });
@@ -30,36 +30,36 @@ const shrink = pen => { pen.translate(7.2, 7.2); pen.scale(.8, .8); };
 /** What a control without a picture of its own shows, in the size of its screen: 72 × 72 pixels, 240 × 240 on the dial. */
 export function drawFace(binding, label = nameOn(binding)) {
   const round = isRound(binding), side = round ? 240 : 72, k = side / 72;
-  const { icon, color } = blockOf(binding.action), [light, main, dark, back] = COLORS[color], canvas = canvasOf(side), pen = canvas.getContext('2d', { alpha: false }), glyph = canvasOf(side), ink = glyph.getContext('2d');
+  const block = blockOf(binding.action), { style } = binding, icon = ICONS[style?.icon] ? style.icon : block.icon, [light, main, dark, back] = COLORS[style?.back ? 'white' : block.color], [upper, lower] = style?.back ? backTones(style.back) : [back, '#0f0e13'], at = iconPlace(label, style), canvas = canvasOf(side), pen = canvas.getContext('2d', { alpha: false }), glyph = canvasOf(side), ink = glyph.getContext('2d');
   const run = (context, top, bottom, stops) => { const fill = context.createLinearGradient(0, top, 0, bottom); for (const [at, tone] of stops) fill.addColorStop(at, tone); return fill; };
   pen.scale(k, k); ink.scale(k, k); if (round) shrink(ink);
-  pen.fillStyle = run(pen, 0, 72, [[0, back], [1, '#0f0e13']]); pen.fillRect(0, 0, 72, 72);
-  if (label) { ink.translate(19, 10); ink.scale(1.42, 1.42); } else { ink.translate(14, 14); ink.scale(1.85, 1.85); }
+  pen.fillStyle = run(pen, 0, 72, [[0, upper], [1, lower]]); pen.fillRect(0, 0, 72, 72);
+  if (at) { ink.translate(at[0], at[1]); ink.scale(at[2], at[2]); }
   Object.assign(ink, { strokeStyle: light, lineWidth: 2, lineCap: 'round', lineJoin: 'round' });
-  for (const { path, top, bottom, filled } of partsOf(icon)) { if (filled) { ink.fillStyle = run(ink, top, bottom, [[0, light], [.45, main], [1, dark]]); ink.fill(path); } ink.stroke(path); }
+  if (at) for (const { path, top, bottom, filled } of partsOf(icon)) { if (filled) { ink.fillStyle = run(ink, top, bottom, [[0, light], [.45, main], [1, dark]]); ink.fill(path); } ink.stroke(path); }
   pen.save(); Object.assign(pen, { shadowColor: '#000000bf', shadowBlur: 3.2 * k, shadowOffsetY: 1.5 * k }); pen.drawImage(glyph, 0, 0, 72, 72); pen.restore();
-  writeName(pen, label, round);
+  writeName(pen, label, round, style);
   return canvas;
 }
-function writeName(pen, label, round) {
+function writeName(pen, label, round, style) {
   if (label) {
     pen.save(); if (round) shrink(pen);
-    const { shown, size } = labelOnFace(label);
+    const { size, lines } = nameLayout(label, style);
     Object.assign(pen, { font: `600 ${size}px "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif`, textAlign: 'center', lineJoin: 'round', lineWidth: 2.4, strokeStyle: '#0009', fillStyle: '#fff' });
-    pen.strokeText(shown, 36, 62); pen.fillText(shown, 36, 62); pen.restore();
+    for (const { text, y } of lines) { pen.strokeText(text, 36, y); pen.fillText(text, 36, y); } pen.restore();
   }
 }
 /** Writes the name over a picture of the user, on a shade so that it can be read on any colour. The same as `face` in deck.js. */
-export function nameOver(canvas, label, round) {
+export function nameOver(canvas, label, round, style) {
   if (!label) return canvas;
-  const pen = canvas.getContext('2d'), shade = pen.createLinearGradient(0, 42, 0, 72); shade.addColorStop(0, '#0000'); shade.addColorStop(.5, '#0009'); shade.addColorStop(1, '#000c');
-  pen.save(); pen.scale(canvas.width / 72, canvas.width / 72); pen.fillStyle = shade; pen.fillRect(0, 42, 72, 30); writeName(pen, label, round); pen.restore();
+  const pen = canvas.getContext('2d'), [top, height, stops] = shadeOf(style), shade = pen.createLinearGradient(0, top, 0, top + height); for (const [at, dark] of stops) shade.addColorStop(at, `rgba(0,0,0,${dark})`);
+  pen.save(); pen.scale(canvas.width / 72, canvas.width / 72); pen.fillStyle = shade; pen.fillRect(0, top, 72, height); writeName(pen, label, round, style); pen.restore();
   return canvas;
 }
 /** A kept picture with the name on it, in the size of the screen. The kept one stays as it is. */
 export function drawNamed(picture, binding) { const round = isRound(binding), side = round ? 240 : 72, canvas = canvasOf(side);
   // Without see-through parts even the busiest picture stays below what the engine takes.
-  canvas.getContext('2d', { alpha: false }).drawImage(picture, 0, 0, side, side); return nameOver(canvas, binding.label, round); }
+  canvas.getContext('2d', { alpha: false }).drawImage(picture, 0, 0, side, side); return nameOver(canvas, binding.label, round, binding.style); }
 
 /* ---------- the user's own picture ---------- */
 export const MAX_FILE_MB = 20;

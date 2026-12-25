@@ -38,6 +38,7 @@ fn binding(control_index: u8, action: ActionKind) -> Binding {
         active_picture: None,
         mode: 0,
         hide_name: false,
+        style: None,
         gesture: None,
         moved_picture: None,
     }

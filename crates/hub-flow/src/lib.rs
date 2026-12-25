@@ -44,6 +44,9 @@ pub struct Binding {
     /// Whether the picture on the key, usual or own, leaves out the name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_name: bool,
+    /// How the user wants the picture on the key to look, where it is not the usual way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<FaceStyle>,
     /// Which movement of a knob, dial or roller this is for. Without it, for every movement that has
     /// no binding of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +63,48 @@ pub struct Binding {
     #[serde(default, skip_serializing_if = "is_first")]
     pub mode: u8,
 }
+
+/// Everything that is left out stays as usual.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaceStyle {
+    /// The name of an icon of the console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// The colour behind it: six hexadecimal digits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<NameSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<NamePlace>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NameSize {
+    Small,
+    Large,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NamePlace {
+    Top,
+    /// In the middle, without an icon.
+    Only,
+}
+impl FaceStyle {
+    pub fn is_possible(&self) -> bool {
+        let icon = |name: &String| {
+            let plain = |b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-');
+            (1..=32).contains(&name.len()) && name.bytes().all(plain)
+        };
+        let back = |color: &String| {
+            let digit = |b| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+            color.len() == 6 && color.bytes().all(digit)
+        };
+        self.icon.as_ref().is_none_or(icon) && self.back.as_ref().is_none_or(back)
+    }
+}
+
 fn is_first(mode: &u8) -> bool {
     *mode == 0
 }
@@ -1088,6 +1133,7 @@ mod tests {
             awaiting_import_consent: false,
             picture: None,
             hide_name: false,
+            style: None,
             gesture,
             moved_picture: None,
             active_picture: None,
@@ -1159,6 +1205,7 @@ mod tests {
             awaiting_import_consent: false,
             picture: None,
             hide_name: false,
+            style: None,
             gesture: None,
             moved_picture: None,
             active_picture: None,

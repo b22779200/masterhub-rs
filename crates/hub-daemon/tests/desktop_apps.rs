@@ -139,12 +139,19 @@ impl Fixture {
     }
 
     fn files(&self) -> Vec<String> {
-        let Ok(folder) = std::fs::read_dir(self.path.parent().unwrap()) else {
-            return Vec::new();
-        };
-        folder
-            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
-            .collect()
+        let mut texts = Vec::new();
+        let mut folders = vec![self.path.parent().unwrap().to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for file in std::fs::read_dir(folder).into_iter().flatten() {
+                let path = file.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    texts.push(std::fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        texts
     }
 }
 

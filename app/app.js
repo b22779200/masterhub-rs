@@ -1,5 +1,6 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
-import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, hasStyle, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { esc, icon, face, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
+import { ICONS } from './icons.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
 import { SPEEDS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, delayOf, framesOf, makeWall, coverOf } from './wall.js';
@@ -174,6 +175,7 @@ function bind(id, action, label) {
     if (old?.picture) binding.picture = old.picture;
     if (old?.moved_picture) binding.moved_picture = old.moved_picture;
     if (old?.hide_name) binding.hide_name = true;
+    if (old?.style) binding.style = old.style;
     if (old) bindings[bindings.indexOf(old)] = binding; else bindings.push(binding);
   }));
 }
@@ -189,9 +191,9 @@ function bindWhole(id, what = 'volume') {
   const { model, index: control_index } = parseCid(id), mine = b => b.model === model && b.control_index === control_index, volume = what === 'volume';
   change(next => {
     const p = pageOf(next); editControl(p.bindings, id, next, () => {});
-    const { picture, hide_name } = bindingOf(p.bindings, id, next) || {}, ways = (volume ? volumeWays : brightnessWays)(model).filter(way => way.gesture !== 'press' || !several(id)).map(way => ({ model, control_index, ...way, awaiting_import_consent: false }));
-    const kept = p.bindings.filter(b => mine(b) && !ways.some(way => way.gesture === b.gesture)); for (const b of kept) { delete b.picture; delete b.hide_name; }
-    if (picture) ways[0].picture = picture; if (hide_name) ways[0].hide_name = true;
+    const { picture, hide_name, style } = bindingOf(p.bindings, id, next) || {}, ways = (volume ? volumeWays : brightnessWays)(model).filter(way => way.gesture !== 'press' || !several(id)).map(way => ({ model, control_index, ...way, awaiting_import_consent: false }));
+    const kept = p.bindings.filter(b => mine(b) && !ways.some(way => way.gesture === b.gesture)); for (const b of kept) { delete b.picture; delete b.hide_name; delete b.style; }
+    if (style) ways[0].style = style; if (picture) ways[0].picture = picture; if (hide_name) ways[0].hide_name = true;
     for (const b of ways) { const own = p.bindings.find(o => mine(o) && o.gesture === b.gesture)?.moved_picture; if (own) b.moved_picture = own; }
     p.bindings = [...p.bindings.filter(b => !mine(b)), ...ways, ...kept];
   });
@@ -292,7 +294,7 @@ function refresh() {
   $('modes').innerHTML = modeButton('edit', 'pen-line', '改設定') + modeButton('try', 'hand', '試按看看');
   for (const button of document.querySelectorAll('.lvl button')) button.setAttribute('aria-pressed', String(button.dataset.do === `level:${ui.adv ? 'adv' : 'easy'}`));
   $('undo').disabled = !undoStack.length || trying() || !connected;
-  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，放到亮點上。拖出底座就是拿下來' : ui.view === 'module' && ui.placing ? `點一個亮點，放下${MODULES[ui.placing].name}` : '點一顆就能改；拖著模組可以換位置';
+  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，放到亮點上。拖出底座就是拿下來' : ui.view === 'module' && ui.placing ? `點一個亮點，放下${MODULES[ui.placing].name}` : '點一顆就能改；拖按鍵到另一顆就互換，拖模組的邊框可以換位置';
   $('signal').classList.toggle('ok', connected);
   const count = Object.keys(MODULES).filter(m => connectedModels().has(m)).length;
   $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : native ? `${count} 個模組已接上` : `虛擬體驗，模擬 ${count} 個模組`;
@@ -480,7 +482,7 @@ const USES = [() => volumeWays('M003K').slice(0, 2), brightnessWays, () => ['nex
 function renderControl(box) {
   const id = ui.sel, { model } = parseCid(id), face = find(id), b = find(acting()), sequence = b && Array.isArray(b.action.steps), block = blockOf(b?.action);
   const ways = WAYS[model], way = ways && wayName(model, ui.way);
-  box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${face ? chip(face, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${way ? `${way}：` : ''}${b ? esc(describe(b.action, config, model)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次${way ? `「${way}」` : ''}</button>` : ''}</header>
+  box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${face ? chip(face, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${way ? `${way}：` : ''}${b ? esc(describe(b.action, config, model)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次${way ? `「${way}」` : ''}</button>` : ''}${b || clip?.model === model || !isEmpty(contentOf(page(), id)) ? `<div class="row-buttons">${isEmpty(contentOf(page(), id)) ? '' : `<button data-do="copykey">${icon('copy', 16)}複製這顆</button>`}${clip?.model === model ? `<button data-do="pastekey">${icon('clipboard-paste', 16)}貼上${clip.bindings[0] ? `「${esc(clip.bindings[0].label)}」` : ''}</button>` : ''}</div>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
   ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${model === 'M4315' ? keyChoice(id) : ''}${HAS_MODES.includes(model) ? useChoice(id) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const next = w === 'press' && several(id), own = !next && find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : next ? '換下一種用途' : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : several(id) ? '這種用途用來調音量（右大、左小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}${several(id) ? '這種用途' : '整顆'}用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
   if ($('key-face')) $('key-face').onchange = event => { change(next => { const p = pageOf(next), faces = withFace(p.key_faces, parseCid(id).index, event.target.value); if (faces.length) p.key_faces = faces; else delete p.key_faces; }); renderPanel(); refreshValues(); };
@@ -516,7 +518,7 @@ function touchHeader() {
   showCut();
 }
 /** The big picture while it is being cut, with the name as the key will show it. */
-function showCut() { if ($('cut') && cut) nameOver(drawCut($('cut'), cut), nameOn(faceFor(cut.id) || { label: '' }), parseCid(cut.id).model === 'M131E'); }
+function showCut() { if ($('cut') && cut) nameOver(drawCut($('cut'), cut), nameOn(faceFor(cut.id) || { label: '' }), parseCid(cut.id).model === 'M131E', faceFor(cut.id)?.style); }
 
 /* ---------- what an action needs to know ---------- */
 /** `get` returns the action as it is now; `set(next, redraw)` takes a changed copy. */
@@ -738,6 +740,7 @@ const recordLimits = { steps: 256, sequenceSteps: 512, delayMs: 60000, totalDela
 const totalDelay = steps => steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0);
 // Browser key codes and the names that hub-win32 can press.
 const keyNames = { Enter: 'Enter', NumpadEnter: 'Enter', Escape: 'Esc', Space: 'Space', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down' };
+const signNames = { Semicolon: ';', Equal: '=', Comma: ',', Minus: '-', Period: '.', Slash: '/', Backquote: '`', BracketLeft: '[', Backslash: '\\', BracketRight: ']', Quote: "'", CapsLock: 'CapsLock', NumpadAdd: 'NumAdd', NumpadSubtract: 'NumSubtract', NumpadMultiply: 'NumMultiply', NumpadDivide: 'NumDivide', NumpadDecimal: 'NumDecimal', ...Object.fromEntries([...'0123456789'].map(n => [`Numpad${n}`, `Num${n}`])) };
 const isModifier = ({ key, code }) => /^(Control|Shift|Alt|Meta|OS)(Left|Right)$/.test(code) || ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(key);
 const heldModifiers = event => [['ctrlKey', 'Ctrl'], ['altKey', 'Alt'], ['shiftKey', 'Shift'], ['metaKey', 'Win']].filter(([flag]) => event[flag]).map(([, name]) => name);
 function keyName({ key, code }) {
@@ -745,7 +748,7 @@ function keyName({ key, code }) {
   if (/^[a-z]$/i.test(key)) return key.toUpperCase();
   // Keys that a program sends, MasterHub's own included, can come without a position.
   const id = code || (key === ' ' ? 'Space' : /^[0-9]$/.test(key) ? `Digit${key}` : key);
-  return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id];
+  return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id] || signNames[id];
 }
 function recorderPanel(box, current) {
   const steps = current.action.steps, panel = make('section', { className: 'recorder' });
@@ -854,9 +857,47 @@ function renderPicture(box, b, id, movement) {
   <label class="field">放大<input id="zoom" data-field="zoom" type="range" min="100" max="500" value="${Math.round(cut.zoom * 100)}"></label><p class="soft">在圖上拖曳可以移動，滾輪可以縮放。用鍵盤也行：方向鍵移動，＋、－縮放。${cut.holes ? '透明的地方已補上底色。' : ''}</p>` : ''}
   <div class="row-buttons"><button data-do="picture">${b.picture || editing ? '換一張圖片' : '選自己的圖片'}</button>${editing ? '<button data-do="centre">擺回中間</button>' : ''}${b.picture || editing ? '<button data-do="usual">換回預設圖示</button>' : ''}</div>
   <p class="soft">${b.picture && !editing ? '想重新裁切，請再選一次原圖。' : `支援靜態圖片（最大 ${MAX_FILE_MB} MB）與單鍵動圖 GIF（最大 1.5 MB，會直接在按鍵上播放動畫）。`}圖片只存在這台電腦，匯出乾淨設定檔時不會包含（整套備份會包含）。</p><p id="sent" role="status"></p><div class="row-buttons"><button id="resend" data-do="resend" hidden>再送一次</button></div>`;
-  part.append(file); box.append(part);
+  part.append(file); box.append(part); if (!way) renderStyle(box, b, id);
   if (editing) { showCut(); wireCut($('cut'), () => cut, cutChanged); $('zoom').oninput = event => { zoomCut(cut, event.target.value / 100); cutChanged(); }; }
   showSent();
+}
+const BACKS = [['', '自動'], ['b3261e', '紅'], ['c2570c', '橘'], ['a37500', '黃'], ['2e7d32', '綠'], ['00798a', '青'], ['1e55b3', '藍'], ['6a35b8', '紫'], ['ad1f66', '粉紅'], ['4a4d57', '灰'], ['000000', '黑']];
+/** The icon, the colour behind it and how the name is written. */
+function renderStyle(box, b, id) {
+  const { icon: own, back = '', size = '', place = '' } = b.style || {}, part = make('details', { className: 'block', id: 'style', open: hasStyle(b.style) || renderStyle.open === id });
+  const row = (key, now, title, choices) => `<h3>${title}</h3><div class="seg" role="group" aria-label="${title}">${choices.map(([value, text]) => `<button data-do="style:${key}:${value}" aria-pressed="${now === value}">${text}</button>`).join('')}</div>`;
+  part.innerHTML = `<summary>圖示、底色和文字</summary>${b.picture ? '' : `<h3>底色</h3><div class="swatches" role="group" aria-label="底色">${BACKS.map(([color, text]) => `<button data-do="style:back:${color}" aria-pressed="${back === color}" aria-label="${text}" title="${text}"><svg width="30" height="30" aria-hidden="true"><circle cx="15" cy="15" r="13" fill="${color ? `#${color}` : 'url(#g-rainbow)'}" stroke="#fff5"/></svg></button>`).join('')}<label title="自己選">自己選<input id="style-back" type="color" value="#${back || '1e55b3'}"></label></div>`}
+    ${row('place', place, '名字放哪裡？', [['', '下面'], ['top', '上面'], ['only', b.picture ? '正中間' : '只有字']])}${row('size', size, '字多大？', [['small', '小'], ['', '適中'], ['large', '大']])}
+    ${nameOn(b) ? '' : '<p class="soft">現在沒有顯示名字；要顯示，請勾選上面的「在圖上顯示名字」。</p>'}${b.picture || place === 'only' ? '' : `<h3>圖示</h3><div class="icons" role="group" aria-label="圖示"><button data-do="style:icon:" aria-pressed="${!own}">自動</button>${Object.keys(ICONS).filter(name => !['music-stop'].includes(name)).map(name => `<button data-do="style:icon:${name}" aria-pressed="${own === name}" aria-label="${name}" title="${name}">${icon(name, 22)}</button>`).join('')}</div>`}
+    <div class="row-buttons">${hasStyle(b.style) ? '<button data-do="unstyle">全部回到自動</button>' : ''}${parseCid(id).model === 'M4315' ? '<button data-do="styleall">這一頁每顆都用這個底色和字</button>' : ''}</div>`;
+  part.ontoggle = () => { renderStyle.open = part.open ? id : null; }; box.append(part);
+  if ($('style-back')) $('style-back').onchange = event => setStyle('back', event.target.value.slice(1).toLowerCase());
+}
+function setStyle(key, value) {
+  renderStyle.open = ui.sel;
+  change(next => editBinding(next, ui.sel, b => { const style = { ...b.style, [key]: value }; for (const k of Object.keys(style)) if (!style[k]) delete style[k]; if (hasStyle(style)) b.style = style; else delete b.style; }));
+  renderPanel();
+}
+
+/* ---------- moving and copying keys ---------- */
+let clip = null;
+/** Everything that belongs to one control on the page that is shown: what it does with every movement, its picture, and the value it shows. */
+const contentOf = (p, id) => { const { model, index } = parseCid(id); return structuredClone({ model, bindings: p.bindings.filter(b => b.model === model && b.control_index === index), face: model === 'M4315' && p.key_faces?.find(f => f.slot === index)?.face || '' }); };
+const isEmpty = content => !content.bindings.length && !content.face;
+function putContent(p, id, content) {
+  const { model, index } = parseCid(id);
+  p.bindings = [...p.bindings.filter(b => b.model !== model || b.control_index !== index), ...content.bindings.map(b => ({ ...structuredClone(b), control_index: index }))];
+  if (model === 'M4315') { const faces = withFace(p.key_faces, index, content.face); if (faces.length) p.key_faces = faces; else delete p.key_faces; }
+}
+function moveKey(from, to, copies) {
+  change(next => { const p = pageOf(next), one = contentOf(p, from), other = contentOf(p, to); putContent(p, to, one); if (!copies) putContent(p, from, other); }, { raw: true });
+  if (ui.view === 'control') { ui.sel = to; renderPanel(); } refreshValues();
+  toast(`${controlName(from)}${copies ? '複製到' : '和'}${controlName(to)}${copies ? '了' : '互換了'}，按「復原」可以改回來`);
+}
+function copyControl(id) { const content = contentOf(page(), id); if (isEmpty(content)) return toast('這顆還沒有設定，沒有東西可以複製'); clip = content; toast(`複製了「${content.bindings[0]?.label || controlName(id)}」，點另一顆再按「貼上」；也可以換到別頁或別組再貼`); renderPanel(); }
+function pasteControl(id) {
+  if (!clip) return toast('還沒有複製任何一顆'); if (clip.model !== parseCid(id).model) return toast(`這是從${MODULES[clip.model].name}複製的，只能貼到同一種模組`);
+  change(next => putContent(pageOf(next), id, clip), { raw: true }); renderPanel(); refreshValues(); toast(`貼到${controlName(id)}了`);
 }
 let cutTimer = 0;
 const bytesToBase64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
@@ -1150,18 +1191,29 @@ let drag = null, dragBlock = null, swallowClick = false;
 const hitAt = event => event.target.closest?.('.hit')?.dataset.c;
 const deckScale = () => $('deck').getScreenCTM().a;
 const isTurnable = id => /^M003K|^M032LE|^M131E/.test(id);
+const mark = target => { document.querySelectorAll('.hit.drop').forEach(e => e.classList.remove('drop')); target?.classList?.add('drop'); };
 function wireStage() {
   const stage = $('stage');
   stage.addEventListener('pointerdown', event => {
     swallowClick = false; if (event.button || recording || drag) return;
     const id = hitAt(event), spare = event.target.closest?.('[data-spare]')?.dataset.spare, onBase = !trying() && !event.target.closest?.('.takeoff,.turner,#placer') && event.target.closest?.('.mod')?.dataset.model;
-    if (spare || onBase) startModule(spare || onBase, !!spare, event);
+    if (id?.startsWith('M4315') && !trying() && connected && !isEmpty(contentOf(page(), id))) drag = { key: id, x: event.clientX, y: event.clientY, to: null, started: false };
+    else if (spare || onBase) startModule(spare || onBase, !!spare, event);
     else if (id && trying()) { drag = { id, x: event.clientX, y: event.clientY, from: faders[id] ?? 50, ran: null, moved: false, up: upOf(layout.at[parseCid(id).model][2]) }; stage.querySelector(`[data-c="${id}"]`).classList.add('down'); }
     else if (event.target.id === 'placer') movePlace(event);
   });
   stage.addEventListener('pointermove', event => { if (event.target.id === 'placer' && !drag) movePlace(event); });
   addEventListener('pointermove', event => {
     if (!drag) return;
+    if (drag.key) {
+      if (!drag.started) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) return;
+        const { index } = parseCid(drag.key); drag.started = true; document.body.classList.add('dragging');
+        const own = shownOf(index); $('ghost').innerHTML = `<svg width="64" height="64" viewBox="0 0 72 72">${face(find(drag.key), null, pictureOf(drag.key), null, own)}</svg>`; fillPictures($('ghost')); $('ghost').hidden = false;
+      }
+      $('ghost').style.left = `${event.clientX}px`; $('ghost').style.top = `${event.clientY}px`;
+      const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest?.('.hit'), to = hit?.dataset.c; drag.to = to?.startsWith('M4315') && to !== drag.key ? to : null; mark(drag.to && hit); return;
+    }
     if (drag.model) return moveModule(event);
     // How far along the way that is up on the module: a module that is turned is pushed and rolled sideways.
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y, along = dx * drag.up[0] + dy * drag.up[1];
@@ -1174,8 +1226,14 @@ function wireStage() {
     }
   });
   const end = event => {
-    if (!drag) return; const { id, model, started, spare, moved, at } = drag; drag = null; document.body.classList.remove('dragging'); $('ghost').hidden = true;
+    if (!drag) return; const { id, model, started, spare, moved, at, key, to } = drag; drag = null; document.body.classList.remove('dragging'); $('ghost').hidden = true;
     document.querySelectorAll('.hit.down').forEach(e => e.classList.remove('down'));
+    if (key) {
+      mark(); if (!started) return;
+      swallowClick = true; setTimeout(() => { swallowClick = false; }, 0);
+      if (event.type === 'pointerup' && to) moveKey(key, to, event.ctrlKey);
+      return;
+    }
     if (model) {
       if (!started) return;
       // The click that follows belongs to the drag, not to the key under it.
@@ -1205,6 +1263,9 @@ function wireStage() {
     }
     if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (press) { event.preventDefault(); putDown(ui.placing, place); } if (rotate) { event.preventDefault(); DO.rotate(ui.placing); } return; }
     if (!id) return;
+    const letter = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !trying() && event.key.toLowerCase();
+    if (letter === 'c') { event.preventDefault(); return copyControl(id); }
+    if (letter === 'v') { event.preventDefault(); return pasteControl(id); }
     if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) press(id); } else DO.select(id); }
     else if (way && trying() && !id.startsWith('M4315')) {
       event.preventDefault();
@@ -1212,7 +1273,6 @@ function wireStage() {
       if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step, event.shiftKey); }
   });
   // A block can be dragged straight onto a control.
-  const mark = target => { document.querySelectorAll('.hit.drop').forEach(e => e.classList.remove('drop')); target?.classList.add('drop'); };
   stage.addEventListener('dragover', event => { const hit = event.target.closest?.('.hit'); mark(dragBlock && hit); if (dragBlock && hit) event.preventDefault(); });
   stage.addEventListener('drop', event => { const id = hitAt(event), block = dragBlock; mark(); dragBlock = null; if (!id || !block || trying()) return; event.preventDefault(); DO.select(id); const ways = WAYS[parseCid(id).model]; if (ways && ['louder', 'quieter'].includes(block)) return bindWhole(id); if (ways && ['brighter', 'dimmer', 'set_brightness'].includes(block)) return bindWhole(id, 'light'); if (ways?.includes('press')) ui.way = 'press'; choose(ACTIONS[block]); });
   addEventListener('dragstart', event => { const tile = event.target.closest?.('[data-drag]'); if (tile) { dragBlock = tile.dataset.drag; event.dataTransfer.setData('text/plain', tile.textContent); } });
@@ -1653,6 +1713,14 @@ $('diagnostics').onclick = async () => {
   catch { $('diagnostics-status').textContent = '無法產生報告，請按「重新連線」後再試。'; }
   finally { lock(false); }
 };
+/** The states of the settings that the engine has kept. */
+async function loadStates() {
+  const list = $('states');
+  try {
+    await settled(); const { states } = await api('history'), when = time => { const at = new Date(time), days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(time).setHours(0, 0, 0, 0)) / 86400000); return `${days === 0 ? '今天' : days === 1 ? '昨天' : `${at.getMonth() + 1}/${at.getDate()}`} ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
+    list.innerHTML = states.map(s => `<li><span><b>${when(s.time)} 改之前</b><small>${s.names.length} 組按鍵（${esc(s.names.slice(0, 3).map(name => pageName({ name })).join('、'))}${s.names.length > 3 ? '…' : ''}），設定了 ${s.bindings} 個動作</small></span><span class="gap"></span>${s.same ? '<small>和現在一樣</small>' : `<button class="line" data-do="goback:${s.time}">回到這時候</button>`}</li>`).join('') || '<li>還沒有。改過設定以後，這裡就會出現。</li>';
+  } catch { list.innerHTML = '<li>現在讀不到，請稍後再試。</li>'; }
+}
 async function loadNotice() {
   try { const response = await fetch(`${API_BASE}/notice.txt`); if (!response.ok) throw new Error(); $('notice-text').textContent = await response.text(); }
   catch { $('notice-text').textContent = '讀不到授權聲明。同樣的內容放在安裝資料夾的 THIRD_PARTY_NOTICES.md。'; }
@@ -1665,7 +1733,7 @@ function goTo(view) {
   if (trying()) setMode('edit');
   closeCut();
   Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '' });
-  refresh(); renderPanel(true); if (view === 'about') loadNotice(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
+  refresh(); renderPanel(true); if (view === 'about') loadNotice(); if (view === 'share') loadStates(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
 }
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
@@ -1699,6 +1767,14 @@ const DO = {
   picturn: (model, turns) => { change(next => { const others = (next.picture_turns || []).filter(t => t.model !== model); next.picture_turns = turns === 'auto' ? others : [...others, { model, turns: Number(turns) }]; if (!next.picture_turns.length) delete next.picture_turns; }); renderPanel(); toast(turns === 'auto' ? '圖片的方向改回自動了' : `裝置上的圖改成轉 ${turns * 90} 度了`); },
   weatherfind: async () => { const name = $('weather-name').value.trim(); if (!name) return; try { found = (await api('weather/search', 'POST', { name })).places; } catch (error) { toast(error.detail || error.message); } renderPanel(); if ($('weather-name')) $('weather-name').value = name; },
   weatherpick: i => { const { name, latitude, longitude } = found[i]; setWeather({ name, latitude, longitude }); },
+  style: (key, value) => setStyle(key, value), unstyle: () => { change(next => editBinding(next, ui.sel, b => { delete b.style; })); renderPanel(); },
+  styleall: () => { const { back, size, place } = find(ui.sel)?.style || {}; change(next => { for (const b of pageOf(next).bindings) if (b.model === 'M4315') { const style = { ...b.style?.icon ? { icon: b.style.icon } : {}, ...back ? { back } : {}, ...size ? { size } : {}, ...place ? { place } : {} }; if (hasStyle(style)) b.style = style; else delete b.style; } }); renderPanel(); toast('這一頁每顆都一樣了，按「復原」可以改回來'); },
+  copykey: () => copyControl(ui.sel), pastekey: () => pasteControl(ui.sel),
+  goback: async time => {
+    await settled(); const before = snapshot();
+    try { const { config: next } = await api('history/restore', 'POST', { time: Number(time) }); confirmed = next; config = structuredClone(next); saves += 1; undoStack.push(before); typingKey = null; await loadImages(); refresh(); quietly(sendFaces(config.profiles)); refreshValues(); toast('已經回到那時候的設定。想反悔，按「復原」就好'); } catch (error) { toast(error.detail || error.message); }
+    loadStates();
+  },
   restfill: () => { change(next => { pageOf(next).resting.faces = restFaces(); }); renderPanel(); refreshValues(); },
   restall: () => { const { resting: rest } = page(); change(next => { for (const p of next.profiles) p.resting = structuredClone(rest); }); toast('每一組按鍵都改成這樣了'); },
   dialall: () => { const { dial, marquee_speed } = page(); change(next => { for (const p of next.profiles) { if (dial) p.dial = dial; else delete p.dial; if (marquee_speed) p.marquee_speed = marquee_speed; else delete p.marquee_speed; } }); toast('每一組都這樣顯示了，按「復原」可以拿回來'); },
@@ -1725,7 +1801,7 @@ const DO = {
   move: (i, by) => { const from = Number(i), to = from + Number(by); ui.step = null; editSteps(steps => { [steps[from], steps[to]] = [steps[to], steps[from]]; }); },
   drop: i => { ui.step = null; editSteps(steps => steps.splice(Number(i), 1)); }, delay: () => editSteps(steps => steps.push({ delay_ms: 500 })),
   single: () => { const first = find(acting()).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(acting())); bind(acting(), first); if (keep) editBinding(config, acting(), b => { b.awaiting_import_consent = true; }); renderPanel(); },
-  set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; }); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
+  set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; if (set.faces) p.key_faces = structuredClone(set.faces); else delete p.key_faces; }); refreshValues(); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
   put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
   base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(`模組跟著底座一起轉了。${knowsPlaces() ? '' : '想全部擺正，按「回到預設」'}`); } },
   layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? '已回到調整前的樣子' : knowsPlaces() ? '已照實際的位置和方向擺好' : '已回到預設的位置'); }

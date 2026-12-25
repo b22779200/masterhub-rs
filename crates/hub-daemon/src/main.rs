@@ -25,6 +25,7 @@ fn run_virtual_self_test() -> Result<(), Box<dyn std::error::Error>> {
         active_picture: None,
         mode: 0,
         hide_name: false,
+        style: None,
         gesture: None,
         moved_picture: None,
     });
