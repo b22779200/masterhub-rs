@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to `masterhub-rs` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Modular 14-crate pure-Rust workspace**:
+  - `hub-hal`: dynamic HID capability abstraction, `config/quirks.toml` loader, and built-in 6-module `VirtualHubTransport`.
+  - `hub-modules`: 6-module `ModuleRegistry`, dynamic `ReportChunker` (64/320+ byte report slicing), LED target type mapping (`0=Base / 1=Fader / 2=Knob`), `MultiFaderPickupManager` soft-takeover filter, and `DisplaySyncPipeline` with frame cache.
+  - `hub-display`: integer center-crop/contain scaling, `RGB565`/`RGBA8` conversion, pure-Rust PNG/GIF decoding with decompression-bomb limits, animated frame scheduler, and 128-bit `FrameCache`.
+  - `hub-actions` & `hub-macros`: everyday desktop actions (hotkeys, media, audio, URLs, app launch, brightness, profile switch), flat multi-action sequences, recorded macros, mid-run cancellation, and automatic anti-stuck-key release.
+  - `hub-flow`: decoupled event router, atomic dual-backup profile persistence (`profiles.json` + `.prev.json`), revision conflict guard, and foreground-app auto-profile switching with manual fallback.
+  - `hub-profiles`: two-stage community profile import review (`ProfileImportInspector`) with plain-language risk reports, forged-consent protection, Win+Enter Run-box macro detection, and `export_verified_clean` deep sanitizer.
+  - `hub-integrations`: pure-Rust zero-async-runtime OBS WebSocket v5 client (RFC 6455 loopback runner), Discord Local RPC and Streamlabs Desktop named-pipe runners, Twitch Helix offline client, and `SecretStore` + Windows Credential Manager `OsSecretStore`.
+  - `hub-tray` & `hub-autostart`: zero-WebView bilingual tray menu controller, single-instance mutex (`Local\masterhub-rs-daemon`), zero-UAC `HKCU\...\Run` autostart manager, and allowlist-only de-identified diagnostic bundle.
+  - `hub-win32`: user-mode dynamic `HidP_GetCaps` HID discovery & I/O, salted opaque logical IDs, Windows Core Audio (system, foreground app, named app, named endpoint, default output switcher), `SendInput` hotkeys/media, basename-only foreground window monitor, gentle official-software coexistence probe, and native `Shell_NotifyIconW` tray icon.
+  - `hub-probe`: read-only de-identified hardware scan & JSONL report capture CLI.
+  - `hub-plugins`: Phase 2 third-party plugin manifest validator and JSON-RPC 2.0 protocol contracts (preview-only; does not load external code).
+  - `hub-daemon` + `hub-daemon-background` + `app/`: lightweight loopback HTTP/JSON IPC engine and browser-based 6-module visual block console (Traditional Chinese) with zero WebView overhead when closed.
+- **Portable Windows packaging & 3-job CI**:
+  - `scripts/package-windows.ps1` and `scripts/start-masterhub.ps1` (portable ZIP + SHA-256 checksums, windowless background launch, single-instance focus).
+  - `.github/workflows/ci.yml` (`public-safety`, `linux-check`, `rust-check`) and `.github/workflows/release.yml`.
+  - `scripts/check-public-safety.py` and `.githooks/pre-commit` clean-room and de-identification safety gate.
+
+### Fixed
+- Correctly identified physical `M4315` (`15xKey w/ IPS, 4x3`) instead of misclassifying it as `M131E` during real Windows HID enumeration.
+- Shared a single `Win32HidTransport` instance between the native HID polling loop and HTTP server so device disconnect events reliably invalidate display frame caches.
+- Fixed a panic in `hub-macros` path scrubbing when a full-width space (`U+3000`) preceded a home path.

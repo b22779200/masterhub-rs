@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability / 資安漏洞通報
+    url: https://github.com/b22779200/masterhub-rs/blob/main/SECURITY.md
+    about: Please read SECURITY.md before reporting security issues publicly.
+  - name: User Guide / 使用者快速上手指南
+    url: https://github.com/b22779200/masterhub-rs/blob/main/docs/USER_GUIDE.md
+    about: Setup, virtual playground, OBS/Discord/Streamlabs, and troubleshooting.

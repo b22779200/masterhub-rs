@@ -1,0 +1,57 @@
+name: Bug Report / 問題回報
+description: Report a bug in masterhub-rs (with privacy-scrubbed diagnostics).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感謝回報問題！請務必先確認未貼出任何個人路徑、密碼、Token、硬體序號或原始 USB HID 路徑。
+        Thank you for reporting! Never include personal paths, tokens, passwords, hardware serials, or raw USB HID instance paths.
+  - type: textarea
+    id: summary
+    attributes:
+      label: 問題描述 / What happened?
+      description: 請簡述遇到什麼問題，以及原本預期發生什麼行為。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟 / Steps to reproduce
+      placeholder: |
+        1. 啟動方式（例如 start-masterhub.ps1 -Mode virtual / native）
+        2. 操作步驟
+        3. 實際結果
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 執行模式 / Run mode
+      options:
+        - Virtual mode (--mode virtual)
+        - Native hardware mode (--mode native)
+        - Native hardware + Tray (--mode native --tray)
+        - hub-probe CLI
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 作業系統與版本 / OS & Version
+      placeholder: "Windows 11 24H2 x64 / masterhub-rs commit or release tag"
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 去敏診斷報告 / De-identified diagnostic report (optional)
+      description: 可由控制台點「下載去敏診斷報告」取得，或貼上去敏後的 JSON。
+      render: json
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: 隱私與淨室確認 / Safety checklist
+      options:
+        - label: 我已確認貼出的內容不含個人使用者名稱路徑、密碼、Token 或硬體序號 / No personal paths, secrets, or serials included.
+          required: true

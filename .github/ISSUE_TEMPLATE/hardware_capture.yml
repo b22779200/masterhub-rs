@@ -1,0 +1,39 @@
+name: Hardware Capture / 實體硬體封包與相容性回報
+description: Share de-identified hub-probe output to help verify physical MasterHUB modules.
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        歡迎提供 `hub-probe` 產出的去敏掃描或擷取結果，協助社群驗證實體 6 模組的韌體行為！
+        請參閱 [docs/HARDWARE_CAPTURE_GUIDE.md](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)。
+  - type: checkboxes
+    id: modules
+    attributes:
+      label: 測試模組 / Modules connected
+      options:
+        - label: M0064 (Base)
+        - label: M4315 (15-Key LCD)
+        - label: M003K (3-Knob Encoder)
+        - label: M032LE (Dual Roller)
+        - label: M131E (IPS Display Dial)
+        - label: M005S (5-Fader Slider)
+  - type: textarea
+    id: scan_output
+    attributes:
+      label: hub-probe --scan 去敏輸出 / De-identified scan JSON
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: listen_output
+    attributes:
+      label: hub-probe --listen 封包樣本與操作說明 / Captured JSONL & gestures (optional)
+      description: 請說明對應按了哪顆鍵或轉了哪個旋鈕，並再次確認無私密資訊。
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: 去識別化確認 / De-identification check
+      options:
+        - label: 我已檢視貼出的 JSON，確認不含個人路徑、原始 USB 實例路徑或硬體序號。
+          required: true

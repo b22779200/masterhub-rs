@@ -1,0 +1,30 @@
+name: Feature Request / 功能建議
+description: Suggest a new feature, action, or integration for masterhub-rs.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解決什麼情境 / Use case
+      description: 請描述您的日常使用情境或痛點。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建議方案 / Proposed solution
+      description: 您希望這個功能如何運作？
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相關領域 / Area
+      options:
+        - Hardware modules / HID (M0064, M4315, M003K, M032LE, M131E, M005S)
+        - Visual console UI (app/)
+        - Desktop actions (Audio, Hotkeys, Macros, Auto-Profile)
+        - Third-party integrations (OBS, Discord, Streamlabs, Twitch, Plugins)
+        - Packaging, Autostart, or Docs
+    validations:
+      required: true
