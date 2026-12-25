@@ -6,6 +6,7 @@
 //! - Gentle read-only official MasterHUB coexistence detection (`OfficialSoftwareProbe`)
 
 pub mod audio;
+pub mod audio_endpoints;
 pub mod coexistence;
 pub mod foreground;
 pub mod hid;

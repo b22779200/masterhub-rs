@@ -29,14 +29,21 @@ impl OpaqueIdHasher {
 
     /// Produces a stable-within-session, non-identifying ID like `hid-m4315-3a9f0c12`.
     pub fn logical_id(&self, model: &ModuleModel, raw_os_path: &str) -> String {
+        self.namespaced_id(
+            &format!("hid-{}", model.as_code().to_ascii_lowercase()),
+            raw_os_path,
+        )
+    }
+
+    /// Session-local ID for an OS resource; never returns the original path.
+    pub fn namespaced_id(&self, namespace: &str, raw_os_path: &str) -> String {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325 ^ self.salt;
         for byte in raw_os_path.as_bytes() {
             hash ^= u64::from(*byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
         }
         let short = (hash ^ (hash >> 32)) as u32;
-        let code = model.as_code().to_ascii_lowercase();
-        format!("hid-{code}-{short:08x}")
+        format!("{namespace}-{short:08x}")
     }
 }
 
