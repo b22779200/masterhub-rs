@@ -591,6 +591,7 @@ mod tests {
             columns: 2,
             rows: 2,
             rotation_degrees: 90,
+            standing: None,
         });
         let line = device_line(&devices);
         let place = &line["placements"]["M003K"];

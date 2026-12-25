@@ -1,10 +1,13 @@
 //! Bounded HID polling with interruptible idle waits and no raw device logging.
 use crate::activity::{self, Activity};
 use crate::display::SharedDisplay;
+use crate::timers::{lock_timers, SharedTimers, TimerKey};
 use hub_actions::ActionBackend;
-use hub_flow::{DispatchMode, FlowDispatcher, PlaybackControl};
+use hub_flow::{
+    DetectedPress, DispatchMode, FlowDispatcher, Gesture, GestureDetector, PlaybackControl,
+};
 use hub_hal::{DeviceDescriptor, HidTransport};
-use hub_modules::{ControlEvent, ControlId, ModuleRegistry, MultiFaderPickupManager};
+use hub_modules::{ControlEvent, ControlId, ModuleRegistry};
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -19,32 +22,21 @@ const MAX_BURST: usize = 64;
 const MAX_SILENT_HOLD: Duration = Duration::from_secs(60);
 
 trait EventTarget {
-    fn profile(&self) -> Option<String>;
     fn emit(&mut self, event: ControlEvent);
 }
 impl<B: ActionBackend> EventTarget for FlowDispatcher<B> {
-    fn profile(&self) -> Option<String> {
-        Some(self.active_profile_id().into())
-    }
     fn emit(&mut self, event: ControlEvent) {
         let _ = self.handle_event(&event);
     }
 }
-struct QueuedTarget<B: ActionBackend> {
-    dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
+struct QueuedTarget {
     sender: mpsc::SyncSender<(u64, ControlEvent)>,
     control: PlaybackControl,
     epoch: Arc<AtomicU64>,
     generation: u64,
     display: SharedDisplay,
 }
-impl<B: ActionBackend> EventTarget for QueuedTarget<B> {
-    fn profile(&self) -> Option<String> {
-        self.dispatcher
-            .try_lock()
-            .ok()
-            .map(|d| d.active_profile_id().into())
-    }
+impl EventTarget for QueuedTarget {
     fn emit(&mut self, event: ControlEvent) {
         if let ControlEvent::DeviceDisconnected { device_id } = &event {
             // Cancel sleeping sequences without waiting for the dispatcher mutex.
@@ -67,10 +59,8 @@ struct Poller<T> {
     transport: T,
     registry: ModuleRegistry,
     devices: Vec<DeviceDescriptor>,
-    faders: HashMap<String, MultiFaderPickupManager>,
     /// Pressed keys, with the time something was last heard about the keys of their module.
     held: HashMap<ControlId, (Instant, ControlEvent)>,
-    profile: String,
 }
 impl<T: HidTransport> Poller<T> {
     fn new(transport: T) -> Self {
@@ -78,16 +68,13 @@ impl<T: HidTransport> Poller<T> {
             transport,
             registry: ModuleRegistry::new(),
             devices: Vec::new(),
-            faders: HashMap::new(),
             held: HashMap::new(),
-            profile: String::new(),
         }
     }
     fn disconnect(&mut self, id: &str, dispatcher: &mut impl EventTarget) {
         dispatcher.emit(ControlEvent::DeviceDisconnected {
             device_id: id.into(),
         });
-        self.faders.remove(id);
         self.held.retain(|control, _| control.device_id != id);
     }
     fn note_held(&mut self, event: &ControlEvent, now: Instant) {
@@ -136,11 +123,6 @@ impl<T: HidTransport> Poller<T> {
     }
     /// Whether a module failed, which makes it worth looking for modules again.
     fn poll(&mut self, dispatcher: &mut impl EventTarget, enabled: bool) -> bool {
-        let profile = dispatcher.profile().unwrap_or_else(|| self.profile.clone());
-        if !enabled || self.profile != profile {
-            self.profile = profile;
-            self.faders.clear();
-        }
         let mut failed = Vec::new();
         let devices = std::mem::take(&mut self.devices);
         let turns = devices
@@ -169,7 +151,7 @@ impl<T: HidTransport> Poller<T> {
             let Ok(events) = codec.decode_input(&device.logical_id, &report) else {
                 continue;
             };
-            for mut event in events {
+            for event in events {
                 self.note_held(&event, Instant::now());
                 if !enabled
                     && !matches!(
@@ -178,18 +160,6 @@ impl<T: HidTransport> Poller<T> {
                     )
                 {
                     continue;
-                }
-                if let ControlEvent::FaderMove { control, percent } = &mut event {
-                    // Conservative 50% pickup until endpoint feedback is available. Never
-                    // infer a software volume from an arbitrary first physical position.
-                    let filter = self
-                        .faders
-                        .entry(control.device_id.clone())
-                        .or_insert_with(|| MultiFaderPickupManager::new([50; 5]));
-                    let Ok(Some(filtered)) = filter.update(control.index as usize, *percent) else {
-                        continue;
-                    };
-                    *percent = filtered;
                 }
                 // Dispatcher mode is serialized under the same mutex as pause/preview.
                 dispatcher.emit(event);
@@ -205,6 +175,44 @@ impl<T: HidTransport> Poller<T> {
     }
 }
 
+fn dispatch_detected<B: ActionBackend>(
+    dispatcher: &mut FlowDispatcher<B>,
+    detected: DetectedPress,
+    activity: &Activity,
+    timers: &SharedTimers,
+) {
+    match detected {
+        DetectedPress::Single(cid) => {
+            let evt = if matches!(cid.model, hub_hal::ModuleModel::M4315) {
+                ControlEvent::KeyPress(cid)
+            } else {
+                ControlEvent::EncoderPress(cid)
+            };
+            let _ = activity::handle(dispatcher, &evt, activity);
+        }
+        DetectedPress::Long(cid) => {
+            let has_explicit_long = dispatcher
+                .active_profile()
+                .is_some_and(|p| p.has_explicit_gesture(&cid.model, cid.index, Gesture::LongPress));
+            if !has_explicit_long
+                && lock_timers(timers)
+                    .active_display(&cid.model, cid.index)
+                    .is_some()
+            {
+                lock_timers(timers).reset(&TimerKey {
+                    model: cid.model,
+                    control_index: cid.index,
+                });
+                return;
+            }
+            let _ = dispatcher.handle_gesture(&cid, Gesture::LongPress);
+        }
+        DetectedPress::Double(cid) => {
+            let _ = dispatcher.handle_gesture(&cid, Gesture::DoublePress);
+        }
+    }
+}
+
 pub(crate) struct NativeHidLoop {
     stop: mpsc::Sender<()>,
     thread: Option<JoinHandle<()>>,
@@ -214,12 +222,34 @@ pub(crate) struct NativeHidLoop {
     epoch: Arc<AtomicU64>,
 }
 impl NativeHidLoop {
+    #[allow(dead_code)]
     pub(crate) fn start<T: HidTransport + 'static, B: ActionBackend + Send + 'static>(
         transport: T,
         dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
         enabled: Arc<AtomicBool>,
         display: SharedDisplay,
         activity: Activity,
+    ) -> io::Result<Self> {
+        Self::start_with_timers(
+            transport,
+            dispatcher,
+            enabled,
+            display,
+            activity,
+            SharedTimers::default(),
+        )
+    }
+
+    pub(crate) fn start_with_timers<
+        T: HidTransport + 'static,
+        B: ActionBackend + Send + 'static,
+    >(
+        transport: T,
+        dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
+        enabled: Arc<AtomicBool>,
+        display: SharedDisplay,
+        activity: Activity,
+        timers: SharedTimers,
     ) -> io::Result<Self> {
         let (stop, receiver) = mpsc::channel();
         let (sender, events) = mpsc::sync_channel::<(u64, ControlEvent)>(64);
@@ -229,7 +259,6 @@ impl NativeHidLoop {
             .unwrap_or_else(|e| e.into_inner())
             .playback_control();
         let mut target = QueuedTarget {
-            dispatcher: Arc::clone(&dispatcher),
             sender,
             control: control.clone(),
             epoch: Arc::clone(&epoch),
@@ -243,11 +272,42 @@ impl NativeHidLoop {
             .stack_size(256 * 1024)
             .spawn(move || {
                 let mut previous_epoch = 0;
-                while let Ok((event_epoch, event)) = events.recv() {
+                let mut waiting = None;
+                let mut gestures = GestureDetector::default();
+                loop {
+                    let next = match waiting.take() {
+                        Some(item) => Some(item),
+                        None => match events.recv_timeout(Duration::from_millis(25)) {
+                            Ok(item) => Some(item),
+                            Err(mpsc::RecvTimeoutError::Timeout) => None,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        },
+                    };
+                    let now = Instant::now();
+                    let ready_gestures = gestures.tick(now);
+                    if !ready_gestures.is_empty() && action_enabled.load(Ordering::Acquire) {
+                        let mut dispatcher =
+                            dispatcher.lock().unwrap_or_else(|e| e.into_inner());
+                        for detected in ready_gestures {
+                            dispatch_detected(&mut dispatcher, detected, &activity, &timers);
+                        }
+                    }
+                    let Some((event_epoch, event)) = next else {
+                        continue;
+                    };
+                    // A fader moves faster than a volume is set; only where it is now counts.
+                    if let ControlEvent::FaderMove { control, .. } = &event {
+                        waiting = events.try_recv().ok();
+                        let newer = |event: &ControlEvent| matches!(event, ControlEvent::FaderMove { control: c, .. } if c == control);
+                        if waiting.as_ref().is_some_and(|(_, next)| newer(next)) {
+                            continue;
+                        }
+                    }
                     let mut dispatcher = dispatcher.lock().unwrap_or_else(|e| e.into_inner());
                     let current = action_epoch.load(Ordering::Acquire);
                     if current != previous_epoch {
                         dispatcher.release_all_held();
+                        gestures.clear();
                         previous_epoch = current;
                     }
                     if event_epoch == current
@@ -259,7 +319,61 @@ impl NativeHidLoop {
                                     | ControlEvent::DeviceDisconnected { .. }
                             ))
                     {
-                        let _ = activity::handle(&mut dispatcher, &event, &activity);
+                        match &event {
+                            ControlEvent::DeviceDisconnected { device_id } => {
+                                gestures.on_device_disconnected(device_id);
+                                let _ = activity::handle(&mut dispatcher, &event, &activity);
+                            }
+                            ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => {
+                                let (has_explicit_long, has_double) = dispatcher
+                                    .active_profile()
+                                    .map(|p| {
+                                        (
+                                            p.has_explicit_gesture(
+                                                &cid.model,
+                                                cid.index,
+                                                Gesture::LongPress,
+                                            ),
+                                            p.has_explicit_gesture(
+                                                &cid.model,
+                                                cid.index,
+                                                Gesture::DoublePress,
+                                            ),
+                                        )
+                                    })
+                                    .unwrap_or((false, false));
+                                let timer_active = lock_timers(&timers)
+                                    .active_display(&cid.model, cid.index)
+                                    .is_some();
+                                let has_long = has_explicit_long || timer_active;
+                                if !has_long && !has_double {
+                                    let _ = activity::handle(&mut dispatcher, &event, &activity);
+                                } else if let Some(detected) =
+                                    gestures.on_press(cid.clone(), has_long, has_double, now)
+                                {
+                                    dispatch_detected(
+                                        &mut dispatcher,
+                                        detected,
+                                        &activity,
+                                        &timers,
+                                    );
+                                }
+                            }
+                            ControlEvent::KeyRelease(cid) | ControlEvent::EncoderRelease(cid) => {
+                                if let Some(detected) = gestures.on_release(cid, now) {
+                                    dispatch_detected(
+                                        &mut dispatcher,
+                                        detected,
+                                        &activity,
+                                        &timers,
+                                    );
+                                }
+                                let _ = activity::handle(&mut dispatcher, &event, &activity);
+                            }
+                            _ => {
+                                let _ = activity::handle(&mut dispatcher, &event, &activity);
+                            }
+                        }
                     }
                 }
                 dispatcher
@@ -274,16 +388,10 @@ impl NativeHidLoop {
             .spawn(move || {
                 let mut poller = Poller::new(transport);
                 let mut scan = Instant::now();
-                let mut previous_epoch = 0;
                 loop {
                     let idle;
                     {
-                        let epoch = target.epoch.load(Ordering::Acquire);
-                        target.generation = epoch;
-                        if epoch != previous_epoch {
-                            poller.faders.clear();
-                            previous_epoch = epoch;
-                        }
+                        target.generation = target.epoch.load(Ordering::Acquire);
                         if Instant::now() >= scan {
                             poller.scan(&mut target);
                             scan = Instant::now() + Duration::from_secs(2);
@@ -353,8 +461,8 @@ impl Drop for NativeHidLoop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hub_actions::{ActionKind, MediaCommand, RecordingBackend};
-    use hub_flow::{AppConfig, Binding, DispatchMode};
+    use hub_actions::{ActionKind, RecordingBackend};
+    use hub_flow::{AppConfig, Binding};
     use hub_hal::{DeviceCommand, HalError, ModuleModel, VirtualHubTransport};
     struct Mock {
         hub: VirtualHubTransport,
@@ -392,6 +500,10 @@ mod tests {
             action: action.into(),
             awaiting_import_consent: false,
             picture: None,
+            hide_name: false,
+            gesture: None,
+            moved_picture: None,
+            active_picture: None,
         });
         let mut poller = Poller::new(Mock {
             hub: VirtualHubTransport::full_six_module_kit(),
@@ -465,46 +577,25 @@ mod tests {
         assert!(poller.held.is_empty());
     }
     #[test]
-    fn fader_pickup_and_pause_gate_dispatch() {
-        let (mut poller, mut dispatcher) = fixture(
-            ModuleModel::M005S,
-            ActionKind::Media {
-                command: MediaCommand::PlayPause,
-            },
-        );
-        for (position, expected) in [(100, 0), (0, 0), (50, 1), (51, 2), (51, 2)] {
-            poller
-                .transport
-                .hub
-                .inject_input("sim-m005s-0", vec![5, 0, position])
+    fn a_volume_goes_where_the_fader_is() {
+        let volume = |percent| ActionKind::Audio {
+            target: hub_actions::AudioTarget::NamedApp("a.exe".into()),
+            op: hub_actions::AudioOp::SetPercent(percent),
+        };
+        let (mut poller, mut dispatcher) = fixture(ModuleModel::M005S, volume(50));
+        let mut slide = |dispatcher: &mut FlowDispatcher<RecordingBackend>, position, enabled| {
+            let hub = &mut poller.transport.hub;
+            hub.inject_input("sim-m005s-0", vec![5, 0, position])
                 .unwrap();
-            poller.poll(&mut dispatcher, true);
-            assert_eq!(dispatcher.backend().executed.len(), expected);
-        }
-        dispatcher.set_mode(DispatchMode::EditingPreview);
-        poller
-            .transport
-            .hub
-            .inject_input("sim-m005s-0", vec![5, 0, 52])
-            .unwrap();
-        poller.poll(&mut dispatcher, false);
-        assert_eq!(dispatcher.backend().executed.len(), 2);
-        dispatcher.set_mode(DispatchMode::Active);
-        // Resume requires pickup again; the paused physical position is discarded.
-        poller
-            .transport
-            .hub
-            .inject_input("sim-m005s-0", vec![5, 0, 100])
-            .unwrap();
-        poller.poll(&mut dispatcher, true);
-        assert_eq!(dispatcher.backend().executed.len(), 2);
-        poller
-            .transport
-            .hub
-            .inject_input("sim-m005s-0", vec![5, 0, 50])
-            .unwrap();
-        poller.poll(&mut dispatcher, true);
-        assert_eq!(dispatcher.backend().executed.len(), 3);
+            poller.poll(dispatcher, enabled);
+        };
+        slide(&mut dispatcher, 100, true);
+        slide(&mut dispatcher, 0, true);
+        // Paused, nothing follows it. Afterwards the next movement counts again.
+        slide(&mut dispatcher, 70, false);
+        slide(&mut dispatcher, 71, true);
+        let wanted = [volume(100), volume(0), volume(71)];
+        assert_eq!(dispatcher.backend().executed, wanted);
     }
     #[test]
     fn background_disconnect_cancels_sleeping_sequence_without_dispatcher_lock() {
@@ -532,6 +623,10 @@ mod tests {
             label: "cancel test".into(),
             awaiting_import_consent: false,
             picture: None,
+            hide_name: false,
+            gesture: None,
+            moved_picture: None,
+            active_picture: None,
             action: serde_json::from_value(serde_json::json!({"name":"long delay", "steps":[
                 {"action":action}, {"delay_ms":60000}, {"action":action} ]}))
             .unwrap(),

@@ -133,15 +133,22 @@ pub fn send_hotkey_chord(keys: &[String]) -> Result<(), ActionError> {
 #[cfg(windows)]
 pub fn send_single_vk(vk: u16) -> Result<(), ActionError> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     };
 
+    let base_flags = if (0xAD..=0xB3).contains(&vk) {
+        KEYEVENTF_EXTENDEDKEY
+    } else {
+        KEYBD_EVENT_FLAGS(0)
+    };
     let inputs = [
         INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
                     wVk: VIRTUAL_KEY(vk),
+                    dwFlags: base_flags,
                     ..Default::default()
                 },
             },
@@ -151,7 +158,7 @@ pub fn send_single_vk(vk: u16) -> Result<(), ActionError> {
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
                     wVk: VIRTUAL_KEY(vk),
-                    dwFlags: KEYEVENTF_KEYUP,
+                    dwFlags: base_flags | KEYEVENTF_KEYUP,
                     ..Default::default()
                 },
             },
@@ -202,6 +209,108 @@ pub fn release_vks(keys: &[String]) {
 
 #[cfg(not(windows))]
 pub fn release_vks(_keys: &[String]) {}
+
+/// Maximum UTF-16 code units typed in a single `TypeText` action to prevent runaway input.
+pub const MAX_TEXT_CHARS: usize = 500;
+
+/// Types arbitrary Unicode text (including Traditional Chinese & punctuation) without touching the
+/// clipboard, converting `\n` into Enter key presses.
+#[cfg(windows)]
+pub fn send_unicode_text(text: &str) -> Result<(), ActionError> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        VIRTUAL_KEY,
+    };
+
+    if text.is_empty() {
+        return Err(ActionError::ExecutionFailed(
+            "empty text snippet".to_string(),
+        ));
+    }
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return Err(ActionError::ExecutionFailed(format!(
+            "text exceeds {MAX_TEXT_CHARS} character limit"
+        )));
+    }
+
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut inputs = Vec::with_capacity(normalized.len() * 2);
+    for ch in normalized.chars() {
+        if ch == '\n' {
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x0D),
+                        ..Default::default()
+                    },
+                },
+            });
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0x0D),
+                        dwFlags: KEYEVENTF_KEYUP,
+                        ..Default::default()
+                    },
+                },
+            });
+        } else {
+            let mut buf = [0u16; 2];
+            for unit in ch.encode_utf16(&mut buf).iter().copied() {
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wScan: unit,
+                            dwFlags: KEYEVENTF_UNICODE,
+                            ..Default::default()
+                        },
+                    },
+                });
+                inputs.push(INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wScan: unit,
+                            dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
+                            ..Default::default()
+                        },
+                    },
+                });
+            }
+        }
+    }
+
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: `inputs` is a valid contiguous slice of Win32 `INPUT` structs.
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        return Err(ActionError::ExecutionFailed(format!(
+            "SendInput dispatched {sent}/{} events",
+            inputs.len()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn send_unicode_text(text: &str) -> Result<(), ActionError> {
+    if text.is_empty() {
+        return Err(ActionError::ExecutionFailed(
+            "empty text snippet".to_string(),
+        ));
+    }
+    if text.chars().count() > MAX_TEXT_CHARS {
+        return Err(ActionError::ExecutionFailed(format!(
+            "text exceeds {MAX_TEXT_CHARS} character limit"
+        )));
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

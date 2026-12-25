@@ -8,10 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Rebuilt the browser console around a picture of one base with its modules, in an easy and an advanced view: block picker, page thumbnails, ready-made sets, undo, and a queue that reports a change as saved only after the engine confirmed it. All former settings moved to the advanced view ([old-to-new map](docs/ui-redesign/feature-map.md)).
-- The keys of the M4315 show the icon and name of what they do, or a picture of the user, without the browser being open. The engine keeps the pictures beside the configuration, sends only what changed, and draws everything again after a replug, a restart or a pause. It never sends pictures to the dial (M131E) until their direction is confirmed on hardware.
+- The keys of the M4315 and the dial (M131E) show the icon and name of what they do, or a picture of the user, without the browser being open. The engine keeps the pictures beside the configuration, sends only what changed, and draws everything again after a replug, a restart or a pause. Pictures are turned to be upright however the module is mounted.
+- The name is also written on the user's own pictures. A box per key leaves it out, on the usual icon too.
+- The console puts the modules where the engine finds them on a real base, turned as they are, and follows when one is moved or the base is stood up. `placement` has a new field `standing`.
+- Turning right, turning left and pressing a knob or the dial, and rolling up and down, can each do something else (`gesture` in a binding). A volume step that is set for the whole control now follows the direction, also in existing files.
 - Pictures of any usual size (PNG, JPG, WebP, GIF, BMP, up to 20 MB) are cropped and scaled in the browser.
 - Changing the volume of the computer shows the volume bar of Windows and ends at the exact value.
-- **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tried on hardware on 2026-12-25: keys, pictures and backlight of the M4315, rotation, presses and lights of the M003K, rolling of the M032LE, lights of the M0064, faders and lights of the M005S, and rotation, presses, plain colour pictures and backlight of the M131E. Not confirmed yet: the direction of pictures on the M131E, the corrected places of the three knobs, and the places on the base.
+- **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tried on hardware on 2026-12-25: keys, pictures and backlight of the M4315, rotation, presses and lights of the M003K, rolling of the M032LE, lights of the M0064, faders and lights of the M005S, and rotation, presses, plain colour pictures and backlight of the M131E. The places of the three knobs, the places on the base lying down and upright pictures on the M131E were confirmed on 2026-12-26. Not confirmed yet: a base that stands.
 - The key panel and the dial are switched to software control in native mode, also after a replug, and back at a normal end, including Ctrl+C, closing the console, signing out and shutting down, with or without a console window. Nothing is touched while the official software runs.
 - `HidTransport` takes a closed list of commands (`DeviceCommand`) instead of raw reports. Firmware updates, permanent memory and factory data cannot be reached.
 - `hub-probe --listen` lists what it will send and needs a code typed in its window before it opens a real module.
@@ -19,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Building needs Rust 1.88.
 
 ### Fixed
+- **Films on the keys ran at about half their speed and kept one core busy.** The engine listed all programs before every picture, to see whether the official software runs. For pictures it now uses an answer of the last half second; every other command still asks each time.
 - `taskkill` without `/F`, and any other program that asks politely, now ends the engine: it saves, releases held keys and gives the modules back. Before, it either found no window to ask or closed only the hidden window that waits for the end of the session.
 - **Lost key presses on the M4315.** Listing the devices asked every module for its USB strings, many times a second, and the key panel drops or spoils key reports while it answers. The model now comes from the product ID, and the SDK lists the modules when Windows announces a change instead of every second. Found in the first recording on hardware; the keys have passed the test there since.
 - `hub-probe` calls a spoiled report `damaged` instead of `redacted`, and does not list devices during a recording. `--ended-file` keeps the result of giving the modules back when the window is closed.
@@ -27,6 +31,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
 
 ### Added
+- A wall across the fifteen keys: one picture or up to 30 seconds of film at 10 pictures a second, cropped in the browser and played by the engine until a key is pressed. That press only brings the icons back. Films that the browser cannot play are converted by Windows (`Windows.Media.Transcoding`), without extra programs.
+- The dial shows for 1.5 seconds what a turn or press did, with the usual icon or a picture of the user (`moved_picture` in a binding).
+- Colours for the lights of the knobs and faders, for each page of keys (`lights` in a profile). Lights without a colour are left alone. A light can also breathe, change slowly or show a rainbow (`effect`).
+- The dial can show the time, the volume, temperatures of the processor and graphics card, load or memory by itself (`dial` in a profile). While a volume or brightness changes it shows the number. The processor is read from the thermal zone of Windows, the graphics card through NVML (NVIDIA only); neither needs administrator rights.
+- Up to eight walls that take turns, or belong to one page of keys. The routes under `/api/wall` changed for it.
+- Brightness of the M4315 and the M131E, and a lower one after a time without use.
+- `launch_app` opens a program of the Start menu, a file or a folder. `set_brightness` and the new `step_brightness` change the screens of the computer (DDC/CI, and WMI for a built-in one).
+- A fader with a volume (`SetPercent`) or `set_brightness` sets the level where it stands. Any other action happens once for a movement.
 - Modules are detected while the page is open and shown as connected, preview only, or unknown. They can be arranged on the base by dragging, clicking or keyboard, exchanged when there is no room, and previewed while not connected. Places are remembered in the browser only.
 - Modules can be turned, by button or with R, and sit only where their contacts meet the base (pad data from cmh-sdk 0.1.1), lying down or standing. Pictures, lights, click areas and gestures turn along while control numbers stay the same. Arrangements saved earlier are moved to the nearest place that fits.
 - Trying controls inside the page, simulated from the saved settings without sending the engine anything to run.

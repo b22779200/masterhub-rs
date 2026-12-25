@@ -1,7 +1,7 @@
 // Pictures for the keys that have a screen: the usual picture of an action drawn into pixels, and the
 // user's own pictures cut to size. Everything happens in this page; the engine keeps the result.
 import { ICONS } from './icons.js';
-import { blockOf } from './model.js';
+import { blockOf, nameOn } from './model.js';
 import { COLORS, labelOnFace } from './deck.js';
 
 export const toBase64 = bytes => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
@@ -24,22 +24,42 @@ function partsOf(name) {
   }).sort((a, b) => b.first - a.first);
   box.remove(); shapes.set(name, parts); return parts;
 }
-/** 72 × 72 pixels of what a key without a picture of its own shows. */
-export function drawFace(binding, label = binding.label) {
-  const { icon, color } = blockOf(binding.action), [light, main, dark, back] = COLORS[color], canvas = canvasOf(72), pen = canvas.getContext('2d'), glyph = canvasOf(72), ink = glyph.getContext('2d');
+// The screen of the dial is round: what is drawn on it is smaller, so that the edge cuts nothing off.
+const isRound = binding => binding.model === 'M131E';
+const shrink = pen => { pen.translate(7.2, 7.2); pen.scale(.8, .8); };
+/** What a control without a picture of its own shows, in the size of its screen: 72 × 72 pixels, 240 × 240 on the dial. */
+export function drawFace(binding, label = nameOn(binding)) {
+  const round = isRound(binding), side = round ? 240 : 72, k = side / 72;
+  const { icon, color } = blockOf(binding.action), [light, main, dark, back] = COLORS[color], canvas = canvasOf(side), pen = canvas.getContext('2d', { alpha: false }), glyph = canvasOf(side), ink = glyph.getContext('2d');
   const run = (context, top, bottom, stops) => { const fill = context.createLinearGradient(0, top, 0, bottom); for (const [at, tone] of stops) fill.addColorStop(at, tone); return fill; };
+  pen.scale(k, k); ink.scale(k, k); if (round) shrink(ink);
   pen.fillStyle = run(pen, 0, 72, [[0, back], [1, '#0f0e13']]); pen.fillRect(0, 0, 72, 72);
   if (label) { ink.translate(19, 10); ink.scale(1.42, 1.42); } else { ink.translate(14, 14); ink.scale(1.85, 1.85); }
   Object.assign(ink, { strokeStyle: light, lineWidth: 2, lineCap: 'round', lineJoin: 'round' });
   for (const { path, top, bottom, filled } of partsOf(icon)) { if (filled) { ink.fillStyle = run(ink, top, bottom, [[0, light], [.45, main], [1, dark]]); ink.fill(path); } ink.stroke(path); }
-  pen.save(); Object.assign(pen, { shadowColor: '#000000bf', shadowBlur: 3.2, shadowOffsetY: 1.5 }); pen.drawImage(glyph, 0, 0); pen.restore();
-  if (label) {
-    const { shown, size } = labelOnFace(label);
-    Object.assign(pen, { font: `600 ${size}px "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif`, textAlign: 'center', lineJoin: 'round', lineWidth: 2.4, strokeStyle: '#0009', fillStyle: '#fff' });
-    pen.strokeText(shown, 36, 62); pen.fillText(shown, 36, 62);
-  }
+  pen.save(); Object.assign(pen, { shadowColor: '#000000bf', shadowBlur: 3.2 * k, shadowOffsetY: 1.5 * k }); pen.drawImage(glyph, 0, 0, 72, 72); pen.restore();
+  writeName(pen, label, round);
   return canvas;
 }
+function writeName(pen, label, round) {
+  if (label) {
+    pen.save(); if (round) shrink(pen);
+    const { shown, size } = labelOnFace(label);
+    Object.assign(pen, { font: `600 ${size}px "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif`, textAlign: 'center', lineJoin: 'round', lineWidth: 2.4, strokeStyle: '#0009', fillStyle: '#fff' });
+    pen.strokeText(shown, 36, 62); pen.fillText(shown, 36, 62); pen.restore();
+  }
+}
+/** Writes the name over a picture of the user, on a shade so that it can be read on any colour. The same as `face` in deck.js. */
+export function nameOver(canvas, label, round) {
+  if (!label) return canvas;
+  const pen = canvas.getContext('2d'), shade = pen.createLinearGradient(0, 42, 0, 72); shade.addColorStop(0, '#0000'); shade.addColorStop(.5, '#0009'); shade.addColorStop(1, '#000c');
+  pen.save(); pen.scale(canvas.width / 72, canvas.width / 72); pen.fillStyle = shade; pen.fillRect(0, 42, 72, 30); writeName(pen, label, round); pen.restore();
+  return canvas;
+}
+/** A kept picture with the name on it, in the size of the screen. The kept one stays as it is. */
+export function drawNamed(picture, binding) { const round = isRound(binding), side = round ? 240 : 72, canvas = canvasOf(side);
+  // Without see-through parts even the busiest picture stays below what the engine takes.
+  canvas.getContext('2d', { alpha: false }).drawImage(picture, 0, 0, side, side); return nameOver(canvas, binding.label, round); }
 
 /* ---------- the user's own picture ---------- */
 export const MAX_FILE_MB = 20;
@@ -69,21 +89,22 @@ export async function openPicture(file) {
   for (let i = 0; i < data.length; i += 4) { if (data[i + 3] < 250) holes = true; light += (data[i] * .3 + data[i + 1] * .59 + data[i + 2] * .11) * data[i + 3]; seen += data[i + 3]; }
   return { image, kind: kind.name, moves: !!kind.moves, holes, back: holes && seen && light / seen < 110 ? LIGHT : DARK, whole: false, zoom: 1, x: 0, y: 0 };
 }
-const fitted = (cut, side) => { const { width, height } = cut.image, scale = (cut.whole ? Math.min : Math.max)(side / width, side / height) * cut.zoom; return [width * scale, height * scale]; };
-/** Moves by parts of the square, and never so far that an edge comes in without need. */
+// `wide`: how much wider than high the place for the picture is, 1 for the screen of a key.
+const fitted = (cut, side) => { const { width, height } = cut.image, scale = (cut.whole ? Math.min : Math.max)(side / width, side / (cut.wide || 1) / height) * cut.zoom; return [width * scale, height * scale]; };
+/** Moves by parts of the place, and never so far that an edge comes in without need. */
 export function moveCut(cut, dx, dy) {
-  const [w, h] = fitted(cut, 1), limit = size => Math.abs(size - 1) / 2;
+  const [w, high] = fitted(cut, 1), h = high * (cut.wide || 1), limit = size => Math.abs(size - 1) / 2;
   cut.x = Math.max(-limit(w), Math.min(limit(w), cut.x + dx)); cut.y = Math.max(-limit(h), Math.min(limit(h), cut.y + dy));
 }
 export function zoomCut(cut, zoom) { const next = Math.max(1, Math.min(5, zoom)), by = next / cut.zoom; cut.zoom = next; cut.x *= by; cut.y *= by; moveCut(cut, 0, 0); }
-/** Draws the cut picture over the whole of a square canvas. */
+/** Draws the cut picture over the whole of a canvas. */
 export function drawCut(canvas, cut) {
-  const side = canvas.width, pen = canvas.getContext('2d', { alpha: false }), [w, h] = fitted(cut, side);
-  pen.fillStyle = cut.back; pen.fillRect(0, 0, side, side);
+  const side = canvas.width, tall = canvas.height, pen = canvas.getContext('2d', { alpha: false }), [w, h] = fitted(cut, side);
+  pen.fillStyle = cut.back; pen.fillRect(0, 0, side, tall);
   // Halved until it is close, because one big step leaves out pixels.
   let from = cut.image;
   while (from.width > 2 * w && from.height > 2 * h) { const half = canvasOf(Math.ceil(from.width / 2), Math.ceil(from.height / 2)), ink = half.getContext('2d'); ink.imageSmoothingQuality = 'high'; ink.drawImage(from, 0, 0, half.width, half.height); from = half; }
-  pen.imageSmoothingQuality = 'high'; pen.drawImage(from, (side - w) / 2 + cut.x * side, (side - h) / 2 + cut.y * side, w, h);
+  pen.imageSmoothingQuality = 'high'; pen.drawImage(from, (side - w) / 2 + cut.x * side, (tall - h) / 2 + cut.y * tall, w, h);
   return canvas;
 }
 export const cutTo = (cut, side) => drawCut(canvasOf(side), cut);

@@ -192,7 +192,7 @@ impl Session<'_> {
             while let Ok(request) = worker.requests.try_recv() {
                 let result = if request.deadline <= Instant::now() {
                     Err(not_ready("the command came too late"))
-                } else if worker.gate.closed(Duration::ZERO) {
+                } else if worker.gate.closed(answer_age(&request.work)) {
                     Err(not_ready("the official software is running"))
                 } else {
                     self.carry_out(&request)
@@ -286,6 +286,9 @@ impl Session<'_> {
                                 continue;
                             }
                         }
+                    }
+                    if let InputEvent::OrientationChanged { upright } = event {
+                        state.posture.report(upright, Instant::now());
                     }
                     let Some(frame) = frame(kind, event) else {
                         continue;
@@ -398,6 +401,15 @@ impl Drop for Session<'_> {
 }
 
 /// The only place where something is sent to a module on request.
+/// How old the answer whether the official software runs may be for this. A film sends
+/// pictures many times a second, and looking each time takes longer than sending them.
+fn answer_age(work: &Work) -> Duration {
+    match work {
+        Work::Command(DeviceCommand::ShowImage { .. }) => GATE_AGE,
+        _ => Duration::ZERO,
+    }
+}
+
 fn send(module: &Module, command: &DeviceCommand) -> Result<(), HalError> {
     match command {
         DeviceCommand::ShowImage { slot, jpeg } => module.set_image(*slot, jpeg),
@@ -456,6 +468,7 @@ fn place(info: &ModuleInfo) -> Option<ModulePlacement> {
         columns: p.columns,
         rows: p.rows,
         rotation_degrees: p.rotation.degrees(),
+        standing: None,
     })
 }
 

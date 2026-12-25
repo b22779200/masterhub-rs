@@ -64,8 +64,32 @@ pub(crate) struct Slot {
     pub frames: VecDeque<[u8; 3]>,
 }
 
+/// How long the base has to stay the way it is. It flickers while somebody handles it.
+const STEADY: Duration = Duration::from_millis(1500);
+
+/// Whether the base stands or lies.
+#[derive(Default)]
+pub(crate) struct Posture {
+    settled: Option<bool>,
+    latest: Option<(bool, Instant)>,
+}
+impl Posture {
+    pub fn report(&mut self, standing: bool, now: Instant) {
+        self.settled = Some(self.standing(now).unwrap_or(standing));
+        if self.latest.map(|(latest, _)| latest) != Some(standing) {
+            self.latest = Some((standing, now));
+        }
+    }
+    pub fn standing(&self, now: Instant) -> Option<bool> {
+        let steady = |(_, since): &(bool, Instant)| now.duration_since(*since) >= STEADY;
+        let latest = self.latest.filter(steady).map(|(standing, _)| standing);
+        latest.or(self.settled)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
+    pub posture: Posture,
     pub slots: HashMap<String, Slot>,
     pub raw: VecDeque<RawReport>,
     pub waker: Option<DeckWaker>,
@@ -281,6 +305,7 @@ impl HidTransport for CmhTransport {
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
         let mut listed = (self.0.list)()?;
         let state = self.0.shared.lock();
+        let standing = state.posture.standing(Instant::now());
         let open = |id: &str| state.slots.get(id).filter(|slot| slot.open);
         let missing: Vec<_> = state
             .slots
@@ -301,7 +326,8 @@ impl HidTransport for CmhTransport {
         });
         listed.extend(missing);
         for device in &mut listed {
-            device.placement = open(&device.logical_id).and_then(|slot| slot.placement);
+            let placement = open(&device.logical_id).and_then(|slot| slot.placement);
+            device.placement = placement.map(|p| ModulePlacement { standing, ..p });
         }
         listed.sort_by(|a, b| a.logical_id.cmp(&b.logical_id));
         Ok(listed)
@@ -331,5 +357,29 @@ impl HidTransport for CmhTransport {
 
     fn release(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_base_that_is_only_handled_does_not_stand_up() {
+        let (mut posture, start) = (Posture::default(), Instant::now());
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(posture.standing(at(0)), None);
+        posture.report(false, at(0));
+        assert_eq!(posture.standing(at(0)), Some(false));
+        // Flickers.
+        posture.report(true, at(5000));
+        posture.report(false, at(5300));
+        posture.report(true, at(5600));
+        assert_eq!(posture.standing(at(6900)), Some(false));
+        // Stays, also when it is only looked at much later.
+        assert_eq!(posture.standing(at(7200)), Some(true));
+        posture.report(false, at(9000));
+        assert_eq!(posture.standing(at(9100)), Some(true));
+        assert_eq!(posture.standing(at(10600)), Some(false));
     }
 }

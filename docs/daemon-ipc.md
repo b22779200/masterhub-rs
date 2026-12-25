@@ -24,7 +24,11 @@ hub-daemon --serve --mode native --config work/profiles.json
 - 虛擬模式提供 M0064、M4315、M003K、M032LE、M131E、M005S 六模組；經由虛擬 transport 注入報告，再經 `StandardModuleCodec` 與 `FlowDispatcher` 處理。
 - 原生模式經由 `hub-cmh` 讀取按鍵與傳送圖片，會把 15 鍵面板與螢幕旋鈕切到軟體控制，正常結束時切回內建模式；原廠軟體執行時不接觸任何模組。介面停用模擬測試。設定環境變數 `MASTERHUB_NO_HARDWARE=1` 時完全不接觸實機，供測試使用。
 - 旋鈕預設測試按壓，滾輪預設測試正向轉動，推桿預設測試移至 50%。旋鈕與滾輪也可由 API 傳入正負轉動量。
-- 動作沿用現有 `ActionKind`。音量動作使用設定中的固定百分比／步進量；現有 dispatcher 尚未依轉動方向或推桿位置改寫動作參數。
+- 動作沿用現有 `ActionKind`。綁定可有選填的 `gesture`：`increase`（右轉、往上滾）、`decrease`（左轉、往下滾）、`press`（按下）；M003K 與 M131E 三種都有，M032LE 只有前兩種，其他機型不可使用。同一個控制項每種最多一筆。沒有 `gesture` 的綁定負責所有沒有另外設定的動作，其中音量步進在轉動時依方向決定正負。名稱與圖片取自沒有 `gesture` 的那筆，沒有時依 `increase`、`decrease`、`press` 的順序。推桿位置尚未影響動作參數。
+- 每一組可有選填的 `lights`：`[{"model":"M003K","zone":0,"color":[255,0,0]}]`。只有 M003K（0–2）與 M005S（0–4），編號和控制項相同，每顆最多一筆；全 0 是關燈，沒有列出的燈不會去動。M131E 帶 `gesture` 的綁定可有選填的 `moved_picture`，是該動作後顯示 1.5 秒的圖片名稱；和 `picture` 一樣保存，匯出與匯入時拿掉。
+- 每盞燈可有選填的 `effect`：`steady`（預設，不寫出）、`breathing`、`cycling`、`rainbow`。後兩種由模組自己配色，但 `color` 仍要填。
+- 每一組可有選填的 `dial`，決定螢幕旋鈕平常顯示什麼：`clock`、`volume`、`temperatures`、`cpu_temperature`、`gpu_temperature`、`cpu_load`、`gpu_load`、`memory`。沒有就顯示圖示或圖片。
+- 推桿上的 `SetPercent` 與 `set_brightness` 以推桿位置為準，存的數值不用；其他動作一次推動只執行一次。`step_brightness`（`{"step":10}`）調整電腦螢幕亮度。
 - 在「目前設定頁」選單選擇「新增設定頁」即可建立空白頁；「切換設定頁」動作可指定已存在的頁面。此初版尚不提供重新命名或刪除設定頁。
 
 ## HTTP / JSON
@@ -54,7 +58,13 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/pictures` | 已保存的預設圖示清單與每片面板的送出狀態；詳見下方「按鍵圖示的保存與自動送出」 |
 | `PUT /api/pictures` | 保存網頁畫好的預設圖示或使用者裁好的圖片 |
 | `GET /api/pictures/<名稱>` | 取回一張保存的圖片：`{"png":"<base64>"}` |
-| `POST /api/pictures/resend` | 每顆鍵都重新送一次 |
+| `POST /api/pictures/resend` | 每顆鍵都重新送一次，指定過的燈光也是 |
+| `/api/wall…` | 十五屏拼圖牆；詳見下方同名段落 |
+| `GET /api/brightness` | `modules`（`keys`、`dial`、`dim_after_seconds`、`dim_to`，沒設定過是 `null`）與 `computer`（每個調得動的電腦螢幕的亮度） |
+| `PUT /api/brightness/modules` | 欄位同上；亮度 1 到 100，`dim_after_seconds` 為 `null` 或 10 到 86,400。存在設定檔旁的 `backlight.json` |
+| `POST /api/brightness/computer` | `{"level":60}`，所有螢幕一起調，最低 5；沒有螢幕可調回傳 422 |
+| `GET /api/apps` | 開始功能表的程式：`{"apps":[{"name","program"}]}`，`program` 可直接用在 `launch_app` |
+| `GET /api/audio/programs` | 正在使用聲音的程式檔名 |
 | `GET /api/activity` | 最近收到的操作、目前的電腦音量與面板送出狀態；詳見下方「剛才收到的操作」 |
 | `POST /api/plugins/inspect` | 唯讀檢查外掛清單；詳見下方「外掛清單檢查」 |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
@@ -88,7 +98,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 `GET /api/devices` 每次都回傳當下的狀態，模組接上或拔下後再讀一次即可。少了任何模組都是正常狀態，不是錯誤。
 
 - `modules`：固定六筆，依序為每種積木的 `{"model":"M4315","connected":true,"count":1}`，介面用它分辨哪些已接上。
-- `devices`：實際接上的裝置。欄位與先前相同，另加 `placement`：`{"column","row","columns","rows","rotation_degrees"}` 或 `null`。這是由 USB 連接埠推算的底座位置，**未經我們的實機核對**，見 [cmh-sdk 審查](cmh-sdk-review.md)。
+- `devices`：實際接上的裝置。欄位與先前相同，另加 `placement`：`{"column","row","columns","rows","rotation_degrees","standing"}` 或 `null`。欄列由 USB 連接埠推算，從 1 起算、以底座平放為準；`standing` 是底座是否直放，還不知道時為 `null`。控制台依此自動排列，見 [cmh-sdk 審查](cmh-sdk-review.md)。
 
 ## 套用圖示到螢幕
 
@@ -104,7 +114,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 {"status":"synced","frames":1,"chunks_sent":7,"cache_key_hex":"<32 字元>"}
 ```
 
-原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。這段文字對兩種螢幕都一樣；M4315 的圖片其實已於 2026-12-25 通過實機測試，M131E 的顏色圖也通過，但圖片方向還沒確認。
+原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。這段文字對兩種螢幕都一樣；M4315 的圖片其實已於 2026-12-25 通過實機測試，M131E 的圖片於 2026-12-26 通過。
 
 `frames` 與 `chunks_sent` 是這一次實際送出的幀數與封包數。同一位置的畫面相同時，`status` 為 `skipped_unchanged`，兩者皆為 0。GIF 目前只送第一幀，daemon 不播放動畫，也只保留這一幀。
 
@@ -116,15 +126,15 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `422` | 這個裝置介面不能接收這張圖片 |
 | `503` | 列不出裝置，或圖片沒有送出（例如原廠軟體正在執行）；下次會完整重送 |
 
-虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `hub-cmh` 傳送。裝置拔除或讀取失敗時會清除該裝置的畫面快取，重新接上後會自動完整重畫 M4315。這個 API 送的圖不會保存，下次自動更新該顆鍵時會被設定的圖示取代。圖片以 baseline JPEG 傳送，`chunks_sent` 是它需要的報告數，`synced` 只代表 Windows 已接受，見[螢幕同步文件](display-sync.md)。
+虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `hub-cmh` 傳送。裝置拔除或讀取失敗時會清除該裝置的畫面快取，重新接上後會自動完整重畫 M4315 與 M131E。這個 API 送的圖不會保存，下次自動更新該顆鍵時會被設定的圖示取代。圖片以 baseline JPEG 傳送，`chunks_sent` 是它需要的報告數，`synced` 只代表 Windows 已接受，見[螢幕同步文件](display-sync.md)。
 
 ## 按鍵圖示的保存與自動送出
 
-引擎的 `panel-pictures` 執行緒讓每片 M4315 顯示目前設定頁的圖。它只重送有變的鍵，不需要開著網頁。M131E 的圖片方向還沒確認，所以不自動送。
+引擎的 `panel-pictures` 執行緒讓每片 M4315 與 M131E 顯示目前設定頁的圖。它只重送有變的圖，不需要開著網頁，並依模組裝的方向把圖轉正。M131E 是圓螢幕，圖示與名字會縮小一點以免被切掉；它的 `look` 以 `r1` 開頭，與按鍵的 `1` 分開，圖片為 240 × 240。
 
 圖的來源依序為：
 
-1. 綁定的 `picture`：使用者自己的圖。
+1. 綁定的 `picture`：使用者自己的圖。要顯示名字時，用網頁寫好名字的那一張（`look` 是 `1|<picture 名稱>|<名字>`）；還沒有就先用原圖。
 2. 網頁用同一個動作與名字畫好的圖。
 3. 引擎內建、預先畫好的圖示。從沒開過網頁時就用這個，和常用名稱相同時含名字，否則只有圖示。
 4. 沒有設定的鍵是單色底。
@@ -137,7 +147,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 回傳 `{"images":["<32 字元名稱>"]}`，把名稱寫進綁定的 `picture` 即可。只收正方形、每邊 72 或 240 的 PNG，每張最多 180,000 bytes；所有圖片合計最多 512 張、16 MB，滿了先清掉沒有用到的，還是放不下就回傳 `507`。請求仍受 256 KiB 上限限制。
 
-圖片存在設定檔旁的 `pictures/`，先寫暫存檔再改名。設定檔與上一版備份提到的圖不會被清掉。`picture` 是選填欄位，舊設定檔可直接使用；第一次存入圖片之前，會把原本的設定留一份 `profiles.before-pictures.json`。匯出與匯入都會拿掉 `picture`。
+圖片存在設定檔旁的 `pictures/`，先寫暫存檔再改名。設定檔與上一版備份提到的圖不會被清掉。`picture` 與 `hide_name`（`true` 表示圖上不寫名字，預設圖示也適用）是選填欄位，舊設定檔可直接使用；第一次存入圖片之前，會把原本的設定留一份 `profiles.before-pictures.json`。匯出與匯入都會拿掉 `picture`。
 
 `GET /api/pictures` 的 `panels` 每片一筆，`state` 與每顆鍵的 `keys` 為：
 
@@ -147,10 +157,33 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `sending` | 還在送，或剛改過設定 |
 | `failed` | 失敗後隔 1、2、5、10、20 秒各再試一次，仍然不行。重新接上、改設定或 `resend` 會再開始 |
 | `official_software` | 原廠軟體正在執行，等它結束後自動送 |
+| `wall` | 按鍵上現在是拼圖牆，不是圖示 |
+
+每筆另有 `turns`：圖片要順時針轉幾個 90 度才是正的。
+
+## 十五屏拼圖牆
+
+| 端點 | 作用 |
+| --- | --- |
+| `GET /api/wall` | `walls`（每面有 `id`、`page`、`name`、`frames`、`delay_ms`、`turns`）、`on`、`showing`（播放中的 `id` 或 `null`）、`idle_seconds`、`change_seconds`（`null` 表示不自動）、`limits` |
+| `GET /api/wall/cover/<id>` | 第一張畫面的 15 格：`{"turns":0,"tiles":["<base64>"]}` |
+| `POST /api/wall/begin` | `{"name","frames","delay_ms","turns"}`，回傳 `{"upload":1}` |
+| `POST /api/wall/tiles` | `{"upload":1,"tiles":["<base64>"]}`，依畫面、再依按鍵編號的順序，可分很多次 |
+| `POST /api/wall/finish` | 全部收齊才會加進去，並立刻播放；最多 8 面 |
+| `POST /api/wall/show`、`remove` | `{"id":1}`，播放、刪除 |
+| `POST /api/wall/icons` | 回到圖示 |
+| `POST /api/wall/page` | `{"id":1,"page":"default"}`，只在這一組播；`null` 是每一組 |
+| `POST /api/wall/settings` | `{"on":true,"idle_seconds":30,"change_seconds":60}`，5 到 3,600 秒或 `null` |
+
+每格必須是 72 × 72、彩色的 baseline JPEG，最多 16 KiB；最多 300 張畫面、每張至少 100 毫秒、合計 16 MB。內容存在設定檔旁的 `wall/`。播放時只送和上一張不同的格子，來不及就跳過畫面。M4315 的按鍵按下時若正在播放，只會叫回圖示，不執行動作。
+
+瀏覽器播不了的影片：`POST /api/wall/source`（`{"name","size"}`，最大 1 GB）取得編號，再以 `PUT /api/wall/source/<編號>/<位移>` 依序送出內容，類型必須是 `application/octet-stream`，每段最多 2 MiB。收齊後引擎用 Windows 的 `MediaTranscoder` 轉成 MP4（無聲、長邊最多 640、前 5 分鐘）。`GET /api/wall/source/<編號>` 回傳 `state`：`receiving`、`converting`、`ready`、`failed`；完成後 `GET …/film` 取回檔案，`POST /api/wall/source/done` 刪掉暫存檔。一次只轉一個。
 
 ## 剛才收到的操作
 
 `GET /api/activity` 回傳 `events`（新的在前）、`volume`（`{"percent","muted"}` 或 `null`）與 `panels`。每筆 `events` 有 `number`、`model`、`control_index`、`kind`（`press`、`turn`、`slide`）、`value`、`label`、`text`、`ok`、`ago_ms`。只留在記憶體，不寫入檔案，也不進診斷報告。
+
+`readings` 是螢幕旋鈕正在用的電腦數值（`cpu_temperature`、`gpu_temperature`、`cpu_load`、`gpu_load`、`memory`，讀不到是 `null`）；這一組沒有設定 `dial` 時整個是 `null`。
 
 ## 外掛清單檢查
 
@@ -164,13 +197,13 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 ## 獨立前端與輕量設計
 
-`app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`icons.js`，以及 `device/` 的外殼圖。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
+`app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`pictures.js`（按鍵圖片）、`wall.js`（拼圖牆）、`icons.js`，以及 `device/` 的外殼圖。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
 
 「試按看看」只在頁面內模擬，期間只會讀取 `GET /api/devices`。頁面每 5 秒讀一次裝置清單，分頁在背景時停止；所有裝置欄位只在 `app.js` 的 `readDevices()` 解讀，缺少的欄位會用預設值。接上哪些模組以 `modules` 為準；沒有這個欄位時改由 `devices` 推測並標「無法確認」，讀取失敗時保留上次的結果，也標「無法確認」。`placement` 目前不採用。模組位置存在瀏覽器的 `localStorage`，不屬於設定檔。
 
 前端與 HTTP 之間僅透過 `app.js` 的 `api()` adapter 連接。未來 Tauri v2 可將視窗指向這個 loopback 頁面，或以打包資源搭配獨立 transport adapter；本次不帶入 Tauri 相依套件或安裝流程。若需獨立開發前端，可用任何本機靜態伺服器提供 `app/` 並將 `API_BASE` 指向 daemon 的 loopback URL。直接雙擊 `file://` 不受支援，因為不允許 `null` 來源。
 
-HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，使用 `Connection: close`。慢速或閒置連線可能短暫延遲其他連線，此初版適用單機低流量設定介面。
+HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB、待轉換影片每段 2 MiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，使用 `Connection: close`。慢速或閒置連線可能短暫延遲其他連線，此初版適用單機低流量設定介面。
 
 只接受實際 loopback Host，CORS 只回覆明確的 `http(s)://localhost[:port]` 或 `http(s)://127.0.0.1[:port]` 來源；拒絕 `null`、任意網域及 localhost 偽裝後綴。寫入需要 `application/json`。不帶 Origin 的本機 CLI 可呼叫，沒有遠端驗證或權限管理；本機可信程式可管理設定。頁面附 CSP，禁止外部腳本及被第三方頁面嵌入。
 

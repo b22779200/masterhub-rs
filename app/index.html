@@ -59,7 +59,8 @@
 
 <section data-view="share" aria-labelledby="share-title">
   <h2 id="share-title" tabindex="-1">分享與備份</h2>
-  <div class="card"><h3>把設定存成檔案</h3><p>會先清掉密碼和個人路徑。你自己的圖片只留在這台電腦，不會包含；別人匯入後，按鍵會顯示預設圖示。分享前，請再自己看一次檔案內容。</p><div class="row-buttons"><button id="export-clean">匯出乾淨設定檔</button></div></div>
+  <div class="card"><h3>整套備份與還原（含圖片與拼圖牆）</h3><p>把全部按鍵設定、你放上去的圖片與動圖、以及所有拼圖牆打包成一個備份檔（附完整性檢查）。換電腦或重裝時可以一次完整還原。</p><div class="row-buttons"><button id="backup-export" class="main">下載整套備份</button></div><label class="field">選擇備份檔還原<input id="backup-restore-file" type="file" accept=".mhbackup,.json,application/json"></label><div class="row-buttons"><button id="backup-restore">從備份檔還原</button></div><p id="backup-status" role="status"></p></div>
+  <div class="card"><h3>把設定存成檔案（分享給別人）</h3><p>會先清掉密碼和個人路徑。你自己的圖片只留在這台電腦，不會包含；別人匯入後，按鍵會顯示預設圖示。分享前，請再自己看一次檔案內容。</p><div class="row-buttons"><button id="export-clean">匯出乾淨設定檔</button></div></div>
   <div class="card"><h3>打開別人的設定</h3><p>匯入前會先列出要小心的按鍵，由你決定要不要用。同名的組會另存一份。</p><div class="row-buttons"><button id="import-open">安全匯入設定檔</button></div></div>
   <p id="sharing-status" role="status"></p>
 </section>
@@ -80,9 +81,9 @@
 
 <section data-view="later" aria-labelledby="later-title">
   <h2 id="later-title" tabindex="-1">還不能用的功能</h2><p>有些是背景引擎還做不到，有些是引擎會了、但這個畫面還不能設定。</p>
-  <ul class="bullets"><li>把圖送到螢幕旋鈕、讓它顯示時鐘或目前音量</li><li>會動的圖片，現在只用第一張畫面</li><li>設定底座、旋鈕、推桿的燈光顏色，或 15 鍵螢幕、螢幕旋鈕的亮度。裝置本身做得到，但這裡還沒有地方可以設</li><li>左轉和右轉做不同的事，轉動和按下分開設定</li><li>依推桿推到哪裡來決定音量</li><li>打開電腦裡的程式、調整電腦螢幕的亮度</li><li>自動知道模組在底座的哪裡、朝哪個方向</li><li>讓模組伸出底座邊緣：接口接得上，但畫面只開放完全在底座裡面的位置</li></ul>
+  <ul class="bullets"><li>在螢幕旋鈕上看 AMD 或 Intel 顯示卡的溫度，現在只讀得到 NVIDIA 的</li><li>讓模組伸出底座邊緣：接口接得上，但畫面只開放完全在底座裡面的位置</li></ul>
   <h3>還沒在真的裝置上試過</h3><p>這裡看得到，也能先設定，但實際反應可能不同。</p>
-  <ul class="bullets"><li>螢幕旋鈕的圖片方向（旋轉、按壓、顏色圖、亮度已通過）</li><li>三旋鈕的位置（已依實機結果更正，請再試一次確認）</li><li>底座的接口位置</li></ul>
+  <ul class="bullets"><li>底座直放時，畫面和圖片往哪一邊轉（平放時的位置和方向已確認）</li><li>燈光的七彩、慢慢變色和呼吸，以及 15 鍵螢幕、螢幕旋鈕的亮度</li><li>推桿推到哪裡就是多少</li><li>筆電內建螢幕的亮度</li><li>十五屏拼圖牆連續播很多小時</li></ul>
 </section>
 
 <section data-view="about" aria-labelledby="about-title">

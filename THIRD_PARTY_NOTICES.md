@@ -22,6 +22,7 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 | `byteorder-lite` | 0.1.0 | Unlicense OR MIT | <https://github.com/image-rs/byteorder-lite> |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | `cmh-sdk` | 0.1.1 | MIT OR Apache-2.0 | <https://github.com/infinitygp/cmh-sdk> |
+| `const-oid` | 0.10.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | `crc32fast` | 1.5.6 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
@@ -84,6 +85,7 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 - `byteorder-lite` 0.1.0, `memchr` 2.8.4: Copyright (c) 2015 Andrew Gallant
 - `cfg-if` 1.0.5: Copyright (c) 2014 Alex Crichton
 - `cmh-sdk` 0.1.1: Copyright (c) 2026 infinitygp
+- `const-oid` 0.10.3: Copyright (c) 2020-2026 The RustCrypto Project Developers
 - `cpufeatures` 0.3.2: Copyright (c) 2020-2026 The RustCrypto Project Developers
 - `crc32fast` 1.5.6: Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - `crypto-common` 0.2.2: Copyright (c) 2021-2026 RustCrypto Developers

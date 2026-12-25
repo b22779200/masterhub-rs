@@ -22,6 +22,10 @@ fn run_virtual_self_test() -> Result<(), Box<dyn std::error::Error>> {
         .into(),
         awaiting_import_consent: false,
         picture: None,
+        active_picture: None,
+        hide_name: false,
+        gesture: None,
+        moved_picture: None,
     });
 
     hub.inject_input("sim-m4315-0", vec![0x01, 0x00, 0x01])?;

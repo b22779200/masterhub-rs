@@ -1,6 +1,6 @@
 //! What the keys and knobs did last, so that the page can show it. Kept in memory only.
 use hub_actions::{ActionBackend, ActionError, ActionOutcome};
-use hub_flow::{FlowDispatcher, FlowError};
+use hub_flow::{FlowDispatcher, FlowError, Gesture};
 use hub_modules::{ControlEvent, ControlId};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -15,7 +15,13 @@ const SAME_GESTURE: Duration = Duration::from_millis(1500);
 pub(crate) struct Log {
     number: u64,
     entries: VecDeque<Entry>,
+    /// Hears of every movement first. Returns whether that is all that comes of it.
+    pub(crate) first: Option<First>,
+    /// Hears what came of it: the level in percent, if it changed one.
+    pub(crate) after: Option<After>,
 }
+pub(crate) type After = Box<dyn Fn(&ControlId, Option<u8>) + Send>;
+pub(crate) type First = Box<dyn Fn(&ControlId, Option<Gesture>) -> bool + Send>;
 struct Entry {
     number: u64,
     at: Instant,
@@ -41,15 +47,21 @@ pub(crate) fn handle<B: ActionBackend>(
         ControlEvent::FaderMove { control, percent } => (control, "slide", i16::from(*percent)),
         _ => return dispatcher.handle_event(event),
     };
+    let taken = {
+        let log = activity.lock().unwrap_or_else(PoisonError::into_inner);
+        (log.first.as_ref()).is_some_and(|first| first(control, Gesture::of(event)))
+    };
     // Before it runs, because it can change to another page of keys.
-    let bindings = dispatcher.active_profile().map(|p| &p.bindings);
-    let binding = bindings
-        .into_iter()
-        .flatten()
-        .find(|b| b.model == control.model && b.control_index == control.index);
+    let page = dispatcher.active_profile();
+    let binding = page.and_then(|p| p.binding_for(control, Gesture::of(event)));
     let label = binding.map(|b| b.label.clone());
-    let result = dispatcher.handle_event(event);
+    let result = if taken {
+        Ok(None)
+    } else {
+        dispatcher.handle_event(event)
+    };
     let (text, ok) = match &result {
+        _ if taken => ("回到按鍵圖示了，再按一次才會執行".into(), true),
         Ok(Some(outcome)) => (outcome.summary.clone(), outcome.executed),
         Ok(None) if label.is_none() => ("這顆還沒設定".into(), true),
         Ok(None) => ("目前不執行動作".into(), false),
@@ -63,6 +75,9 @@ pub(crate) fn handle<B: ActionBackend>(
         Err(_) => ("沒有成功".into(), false),
     };
     let mut log = activity.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(after) = &log.after {
+        after(control, level_in(&text));
+    }
     log.number += 1;
     let entry = Entry {
         number: log.number,
@@ -88,6 +103,12 @@ pub(crate) fn handle<B: ActionBackend>(
     result
 }
 
+/// What an action tells about a volume or brightness ends with the level it has now.
+fn level_in(text: &str) -> Option<u8> {
+    let number = text.strip_suffix('%')?.rsplit(' ').next()?;
+    number.parse().ok().filter(|level| *level <= 100)
+}
+
 /// The newest first.
 pub(crate) fn describe(activity: &Activity) -> Value {
     let log = activity.lock().unwrap_or_else(PoisonError::into_inner);
@@ -100,4 +121,16 @@ pub(crate) fn describe(activity: &Activity) -> Value {
                 "ago_ms": e.at.elapsed().as_millis() as u64})
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_level_is_the_number_at_the_end() {
+        let level = super::level_in;
+        assert_eq!(level("電腦音量 45%"), Some(45));
+        assert_eq!(level("「100% 喇叭」音量 7%"), Some(7));
+        assert_eq!(level("電腦靜音了"), None);
+        assert_eq!(level("音量 400%"), None);
+    }
 }

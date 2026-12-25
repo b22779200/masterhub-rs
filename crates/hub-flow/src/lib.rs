@@ -2,9 +2,11 @@
 //!
 //! Strictly decoupled from USB HID details: routes semantic `ControlEvent`s to `ActionKind`s.
 
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
 use hub_macros::{RunStatus, SequenceRunner, SequenceStep};
+mod gestures;
 mod playback;
+pub use gestures::{DetectedPress, GestureDetector, DOUBLE_PRESS_WINDOW, LONG_PRESS_DURATION};
 use hub_hal::ModuleModel;
 use hub_modules::{ControlEvent, ControlId};
 pub use playback::{BindingAction, PlaybackControl, StepReport};
@@ -12,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -37,7 +40,105 @@ pub struct Binding {
     /// Without one the screen shows the usual picture of the action. Never shared.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
+    /// Whether the picture on the key, usual or own, leaves out the name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_name: bool,
+    /// Which movement of a knob, dial or roller this is for. Without it, for every movement that has
+    /// no binding of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesture: Option<Gesture>,
+    /// The user's own picture that a screen dial shows for a moment after this movement. Without one
+    /// it shows the usual picture of the action. Kept like `picture`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_picture: Option<String>,
+    /// Optional alternate picture shown when this key's live state is active (for example, muted).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_picture: Option<String>,
 }
+
+/// The movements that can do different things on one control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gesture {
+    /// A knob to the right, a roller up.
+    Increase,
+    /// A knob to the left, a roller down.
+    Decrease,
+    Press,
+    /// Holding a key or knob press down past the long-press threshold.
+    LongPress,
+    /// Two quick presses within the double-press window.
+    DoublePress,
+}
+impl Gesture {
+    pub fn exists_on(self, model: &ModuleModel) -> bool {
+        match model {
+            ModuleModel::M4315 => matches!(self, Self::LongPress | Self::DoublePress),
+            ModuleModel::M003K | ModuleModel::M131E => true,
+            ModuleModel::M032LE => matches!(self, Self::Increase | Self::Decrease),
+            _ => false,
+        }
+    }
+
+    pub fn of(event: &ControlEvent) -> Option<Self> {
+        match event {
+            ControlEvent::EncoderPress(_) => Some(Self::Press),
+            ControlEvent::EncoderRotate { delta, .. } | ControlEvent::RollerMove { delta, .. } => {
+                Some(if *delta < 0 {
+                    Self::Decrease
+                } else {
+                    Self::Increase
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// What an action for every movement does on this one: a volume step follows the direction.
+    /// The same as `turnedAction` in `app/model.js`.
+    pub fn turned(self, action: ActionKind) -> ActionKind {
+        match (self, action) {
+            (
+                Self::Increase | Self::Decrease,
+                ActionKind::Audio {
+                    target,
+                    op: AudioOp::StepPercent(step),
+                },
+            ) => {
+                let up = step.saturating_abs();
+                let step = if self == Self::Increase { up } else { -up };
+                ActionKind::Audio {
+                    target,
+                    op: AudioOp::StepPercent(step),
+                }
+            }
+            (Self::Increase | Self::Decrease, ActionKind::StepBrightness { step }) => {
+                let up = step.saturating_abs();
+                let step = if self == Self::Increase { up } else { -up };
+                ActionKind::StepBrightness { step }
+            }
+            (_, action) => action,
+        }
+    }
+}
+
+/// What an action does on a fader that stands at `percent`: a volume or brightness goes where the
+/// fader is. `None` for an action that has nothing to do with the place.
+pub fn slid(action: &ActionKind, percent: u8) -> Option<ActionKind> {
+    match action {
+        ActionKind::Audio {
+            target,
+            op: AudioOp::SetPercent(_),
+        } => Some(ActionKind::Audio {
+            target: target.clone(),
+            op: AudioOp::SetPercent(percent),
+        }),
+        ActionKind::SetBrightness { .. } => Some(ActionKind::SetBrightness { level: percent }),
+        _ => None,
+    }
+}
+/// Any other action happens once for a movement of a fader, not for every percent of it.
+const SAME_SLIDE: Duration = Duration::from_millis(700);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -46,6 +147,122 @@ pub struct Profile {
     #[serde(default)]
     pub match_process: Option<String>,
     pub bindings: Vec<Binding>,
+    /// The lights that have a colour of the user's. The others are left alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lights: Vec<Light>,
+    /// What the screen dial shows while nobody turns it. Without it, its picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial: Option<DialFace>,
+    /// Scroll speed for long titles on the Now Playing dial face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marquee_speed: Option<MarqueeSpeed>,
+}
+
+/// Scroll speed for long song/video titles on the screen dial.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarqueeSpeed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+    Off,
+}
+
+/// What the screen dial can show by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DialFace {
+    Clock,
+    Volume,
+    /// Processor and graphics card together.
+    Temperatures,
+    CpuTemperature,
+    GpuTemperature,
+    CpuLoad,
+    GpuLoad,
+    Memory,
+    /// Currently playing song title and album cover from Windows media session.
+    NowPlaying,
+}
+
+/// How a light shines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glow {
+    #[default]
+    Steady,
+    Breathing,
+    /// Slowly from colour to colour. This and the next one have colours of their own.
+    Cycling,
+    Rainbow,
+    /// Shifts colour smoothly according to CPU/GPU temperature.
+    ByTemperature,
+    /// Shifts colour smoothly according to system volume and mute state.
+    ByVolume,
+}
+impl Glow {
+    fn is_steady(&self) -> bool {
+        *self == Self::Steady
+    }
+}
+
+/// The colour of one light of a module while a page of keys is active.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Light {
+    pub model: ModuleModel,
+    /// Counted like the controls of the module.
+    pub zone: u8,
+    /// Red, green and blue; all zero is off.
+    pub color: [u8; 3],
+    #[serde(default, skip_serializing_if = "Glow::is_steady")]
+    pub effect: Glow,
+}
+impl Light {
+    /// Whether every one of them is a light on a module that has lights, and none is there twice.
+    pub fn all_exist(lights: &[Self]) -> bool {
+        lights.iter().enumerate().all(|(at, light)| {
+            matches!(
+                light.model,
+                ModuleModel::M0064 | ModuleModel::M003K | ModuleModel::M005S
+            ) && light.zone < hub_hal::light_zones(&light.model)
+                && !(lights[..at].iter()).any(|l| (&l.model, l.zone) == (&light.model, light.zone))
+        })
+    }
+}
+impl Profile {
+    fn first(&self, model: &ModuleModel, index: u8, order: &[Option<Gesture>]) -> Option<&Binding> {
+        order.iter().find_map(|gesture| {
+            (self.bindings.iter())
+                .find(|b| b.model == *model && b.control_index == index && b.gesture == *gesture)
+        })
+    }
+
+    /// What this movement of a control does.
+    pub fn binding_for(&self, control: &ControlId, gesture: Option<Gesture>) -> Option<&Binding> {
+        self.first(&control.model, control.index, &[gesture, None])
+    }
+
+    /// The binding with the name and the picture of a control. The same as `faceOf` in `app/model.js`.
+    pub fn face(&self, model: &ModuleModel, index: u8) -> Option<&Binding> {
+        let order = [
+            None,
+            Some(Gesture::Increase),
+            Some(Gesture::Decrease),
+            Some(Gesture::Press),
+            Some(Gesture::LongPress),
+            Some(Gesture::DoublePress),
+        ];
+        self.first(model, index, &order)
+    }
+
+    /// Whether this control has an explicit binding for `gesture` (used to avoid press delay when
+    /// long-press or double-press is not configured).
+    pub fn has_explicit_gesture(&self, model: &ModuleModel, index: u8, gesture: Gesture) -> bool {
+        self.bindings
+            .iter()
+            .any(|b| b.model == *model && b.control_index == index && b.gesture == Some(gesture))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -67,6 +284,9 @@ impl AppConfig {
                 name: "Default".to_string(),
                 match_process: None,
                 bindings: Vec::new(),
+                lights: Vec::new(),
+                dial: None,
+                marquee_speed: None,
             }],
         }
     }
@@ -103,7 +323,7 @@ impl AppConfig {
 
     fn has_pictures(&self) -> bool {
         let mut bindings = self.profiles.iter().flat_map(|p| &p.bindings);
-        bindings.any(|b| b.picture.is_some())
+        bindings.any(|b| b.picture.is_some() || b.moved_picture.is_some())
     }
 
     pub fn mark_imported(&mut self) {
@@ -111,6 +331,7 @@ impl AppConfig {
             for binding in &mut profile.bindings {
                 // The file with the picture stays on the computer it belongs to.
                 binding.picture = None;
+                binding.moved_picture = None;
                 binding.awaiting_import_consent |=
                     binding.action.requires_consent() || binding.action.awaiting_import_consent();
                 if let BindingAction::Sequence(sequence) = &mut binding.action {
@@ -219,6 +440,8 @@ pub struct FlowDispatcher<B: ActionBackend> {
     last_steps: Vec<StepReport>,
     backend: B,
     held_hotkeys: HashMap<ControlId, Vec<String>>,
+    /// When a fader that does something once was last moved, and what came of it.
+    slides: HashMap<ControlId, (Instant, ActionOutcome)>,
 }
 
 impl<B: ActionBackend> FlowDispatcher<B> {
@@ -232,6 +455,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             last_steps: Vec::new(),
             backend,
             held_hotkeys: HashMap::new(),
+            slides: HashMap::new(),
         }
     }
 
@@ -268,6 +492,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             self.automatic = false;
         }
         self.config = config;
+        self.slides.clear();
     }
 
     /// A handle for input/UI watchers; usable while a sequence blocks this thread.
@@ -331,11 +556,27 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         Some(target)
     }
 
+    /// Dispatches an explicit gesture (such as `LongPress` or `DoublePress`) on a control.
+    pub fn handle_gesture(
+        &mut self,
+        control: &ControlId,
+        gesture: Gesture,
+    ) -> Result<Option<ActionOutcome>, FlowError> {
+        self.last_steps.clear();
+        let Some(cancel) = self.control.begin(&control.device_id) else {
+            return Ok(None);
+        };
+        let result = self.execute_binding(control, Some(gesture), None, false, &cancel);
+        self.control.finish();
+        result
+    }
+
     pub fn handle_event(
         &mut self,
         event: &ControlEvent,
     ) -> Result<Option<ActionOutcome>, FlowError> {
         self.last_steps.clear();
+        let mut slide = None;
         let (control, hold) = match event {
             ControlEvent::DeviceDisconnected { device_id } => {
                 self.control.on_device_disconnected(device_id);
@@ -350,13 +591,16 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             }
             ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => (cid, true),
             ControlEvent::EncoderRotate { control, .. }
-            | ControlEvent::RollerMove { control, .. }
-            | ControlEvent::FaderMove { control, .. } => (control, false),
+            | ControlEvent::RollerMove { control, .. } => (control, false),
+            ControlEvent::FaderMove { control, percent } => {
+                slide = Some(*percent);
+                (control, false)
+            }
         };
         let Some(cancel) = self.control.begin(&control.device_id) else {
             return Ok(None);
         };
-        let result = self.execute_binding(control, hold, &cancel);
+        let result = self.execute_binding(control, Gesture::of(event), slide, hold, &cancel);
         self.control.finish();
         result
     }
@@ -364,16 +608,59 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     fn execute_binding(
         &mut self,
         control: &ControlId,
+        gesture: Option<Gesture>,
+        slide: Option<u8>,
         hold: bool,
         cancel: &hub_macros::CancelToken,
     ) -> Result<Option<ActionOutcome>, FlowError> {
-        let Some(binding) = self.find_binding(&control.model, control.index).cloned() else {
+        self.backend
+            .set_active_control(control.model.as_code(), control.index);
+        let page = self.active_profile();
+        let Some(mut binding) = page.and_then(|p| p.binding_for(control, gesture)).cloned() else {
             return Ok(None);
         };
+        if let (None, Some(gesture), BindingAction::Single(action)) =
+            (binding.gesture, gesture, &binding.action)
+        {
+            binding.action = gesture.turned(action.clone()).into();
+        }
         if binding.awaiting_import_consent || binding.action.awaiting_import_consent() {
             return Err(ActionError::ConsentRequired(binding.label).into());
         }
-        match binding.action {
+        let mut once = false;
+        if let Some(percent) = slide {
+            let goes = match &binding.action {
+                BindingAction::Single(action) => slid(action, percent),
+                BindingAction::Sequence(_) => None,
+            };
+            if let Some(action) = goes {
+                binding.action = action.into();
+            } else {
+                once = true;
+                if let Some((last, outcome)) = self.slides.get_mut(control) {
+                    if last.elapsed() < SAME_SLIDE {
+                        *last = Instant::now();
+                        return Ok(Some(outcome.clone()));
+                    }
+                }
+            }
+        }
+        let outcome = self.execute_action(control, binding.action, hold, cancel)?;
+        if let (true, Some(outcome)) = (once, &outcome) {
+            let done = (Instant::now(), outcome.clone());
+            self.slides.insert(control.clone(), done);
+        }
+        Ok(outcome)
+    }
+
+    fn execute_action(
+        &mut self,
+        control: &ControlId,
+        action: BindingAction,
+        hold: bool,
+        cancel: &hub_macros::CancelToken,
+    ) -> Result<Option<ActionOutcome>, FlowError> {
+        match action {
             BindingAction::Single(action) => {
                 if matches!(action, ActionKind::SwitchProfile { .. }) {
                     self.release_all_held();
@@ -470,13 +757,6 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             }
         }
     }
-
-    fn find_binding(&self, model: &ModuleModel, index: u8) -> Option<&Binding> {
-        self.active_profile()?
-            .bindings
-            .iter()
-            .find(|b| b.model == *model && b.control_index == index)
-    }
 }
 
 #[cfg(test)]
@@ -486,6 +766,76 @@ mod flow_tests;
 mod tests {
     use super::*;
     use hub_actions::RecordingBackend;
+
+    #[test]
+    fn every_movement_of_a_knob_can_do_something_else() {
+        let step = |n| ActionKind::Audio {
+            target: hub_actions::AudioTarget::DefaultOutput,
+            op: AudioOp::StepPercent(n),
+        };
+        let binding = |gesture, action: ActionKind| Binding {
+            model: ModuleModel::M003K,
+            control_index: 1,
+            label: String::new(),
+            action: action.into(),
+            awaiting_import_consent: false,
+            picture: None,
+            hide_name: false,
+            gesture,
+            moved_picture: None,
+            active_picture: None,
+        };
+        let play = ActionKind::Media {
+            command: hub_actions::MediaCommand::PlayPause,
+        };
+        let id = || ControlId {
+            device_id: "sim-m003k-0".into(),
+            model: ModuleModel::M003K,
+            index: 1,
+        };
+        let turn = |delta| ControlEvent::EncoderRotate {
+            control: id(),
+            delta,
+        };
+        let run = |bindings: Vec<Binding>| {
+            let mut config = AppConfig::default_starter();
+            config.profiles[0].bindings = bindings;
+            // It survives being saved.
+            let text = serde_json::to_string(&config).unwrap();
+            assert_eq!(serde_json::from_str::<AppConfig>(&text).unwrap(), config);
+            let mut dispatcher = FlowDispatcher::new(config, RecordingBackend::default());
+            for event in [turn(1), turn(-1), ControlEvent::EncoderPress(id())] {
+                dispatcher.handle_event(&event).unwrap();
+            }
+            dispatcher.backend().executed.clone()
+        };
+        // Older files: a volume step follows the direction, whichever way it was set.
+        assert_eq!(
+            run(vec![binding(None, step(5))]),
+            [step(5), step(-5), step(5)]
+        );
+        assert_eq!(
+            run(vec![binding(None, step(-5))]),
+            [step(5), step(-5), step(-5)]
+        );
+        // One for each. What is set for one direction is done as it is set.
+        assert_eq!(
+            run(vec![
+                binding(Some(Gesture::Press), play.clone()),
+                binding(Some(Gesture::Increase), step(-2)),
+                binding(Some(Gesture::Decrease), step(3)),
+            ]),
+            [step(-2), step(3), play.clone()]
+        );
+        // The rest goes to the one for everything, or nothing happens.
+        let press = binding(Some(Gesture::Press), play.clone());
+        let alone = run(vec![press.clone()]);
+        assert!(alone == vec![play.clone()], "{alone:?}");
+        assert_eq!(
+            run(vec![binding(None, step(5)), press]),
+            [step(5), step(-5), play]
+        );
+    }
 
     #[test]
     fn disconnect_releases_held_hotkeys_automatically() {
@@ -500,6 +850,10 @@ mod tests {
             .into(),
             awaiting_import_consent: false,
             picture: None,
+            hide_name: false,
+            gesture: None,
+            moved_picture: None,
+            active_picture: None,
         });
 
         let mut dispatcher = FlowDispatcher::new(cfg, RecordingBackend::default());

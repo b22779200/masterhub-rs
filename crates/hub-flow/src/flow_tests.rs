@@ -1,5 +1,5 @@
 use super::*;
-use hub_actions::{MediaCommand, RecordingBackend};
+use hub_actions::{AudioTarget, MediaCommand, RecordingBackend};
 use hub_macros::{ActionSequence, CancelReason};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -25,6 +25,10 @@ fn configured(action: impl Into<BindingAction>) -> AppConfig {
         action: action.into(),
         awaiting_import_consent: false,
         picture: None,
+        hide_name: false,
+        gesture: None,
+        moved_picture: None,
+        active_picture: None,
     });
     cfg
 }
@@ -34,6 +38,9 @@ fn page(id: &str, process: Option<&str>) -> Profile {
         name: id.into(),
         match_process: process.map(str::to_string),
         bindings: vec![],
+        lights: vec![],
+        dial: None,
+        marquee_speed: None,
     }
 }
 
@@ -302,4 +309,41 @@ fn sequence_limits_are_enforced_at_json_boundary() {
     value["profiles"][0]["bindings"][0]["action"] =
         serde_json::json!({"name":"invalid","steps":[{"delay_ms":60001}]});
     assert!(serde_json::from_value::<AppConfig>(value).is_err());
+}
+
+#[test]
+fn a_fader_sets_the_level_where_it_stands_and_does_anything_else_once() {
+    let fader = |percent| ControlEvent::FaderMove {
+        control: ControlId {
+            device_id: "virtual".into(),
+            model: ModuleModel::M005S,
+            index: 0,
+        },
+        percent,
+    };
+    let done = |action: ActionKind| {
+        let mut cfg = configured(action);
+        cfg.profiles[0].bindings.last_mut().unwrap().model = ModuleModel::M005S;
+        let mut flow = FlowDispatcher::new(cfg, RecordingBackend::default());
+        for percent in [10, 45, 46] {
+            assert!(flow.handle_event(&fader(percent)).unwrap().is_some());
+        }
+        flow.backend().executed.clone()
+    };
+    let volume = |percent| ActionKind::Audio {
+        target: AudioTarget::NamedApp("game.exe".into()),
+        op: AudioOp::SetPercent(percent),
+    };
+    assert_eq!(done(volume(50)), [volume(10), volume(45), volume(46)]);
+    let light = |level| ActionKind::SetBrightness { level };
+    assert_eq!(done(light(50)), [light(10), light(45), light(46)]);
+    assert_eq!(done(chord()).len(), 1);
+}
+
+#[test]
+fn one_step_for_a_whole_knob_makes_the_screens_brighter_and_darker() {
+    let step = |step| ActionKind::StepBrightness { step };
+    assert_eq!(Gesture::Increase.turned(step(-10)), step(10));
+    assert_eq!(Gesture::Decrease.turned(step(-10)), step(-10));
+    assert_eq!(Gesture::Press.turned(step(-10)), step(-10));
 }

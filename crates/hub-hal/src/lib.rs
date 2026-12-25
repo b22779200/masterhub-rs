@@ -90,6 +90,18 @@ pub struct ModulePlacement {
     pub rows: u8,
     /// Clockwise.
     pub rotation_degrees: u16,
+    /// Whether the base stands on its short side, once the base has said so.
+    #[serde(default)]
+    pub standing: Option<bool>,
+}
+impl ModulePlacement {
+    /// Quarter turns clockwise that make a picture on this module upright for the user. A base that
+    /// stands is taken to be turned a quarter counterclockwise, like in the console.
+    pub fn turns_to_upright(&self) -> u8 {
+        let base = if self.standing == Some(true) { 3 } else { 0 };
+        let turned = (self.rotation_degrees / 90) % 4 + base;
+        ((8 - turned) % 4) as u8
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -315,6 +327,30 @@ impl HidTransport for VirtualHubTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_is_turned_against_the_way_its_module_is_mounted() {
+        let turns = |rotation_degrees, standing| {
+            let place = ModulePlacement {
+                column: 1,
+                row: 1,
+                columns: 2,
+                rows: 2,
+                rotation_degrees,
+                standing,
+            };
+            place.turns_to_upright()
+        };
+        assert_eq!([0, 90, 180, 270].map(|d| turns(d, None)), [0, 3, 2, 1]);
+        assert_eq!(
+            [0, 90, 180, 270].map(|d| turns(d, Some(false))),
+            [0, 3, 2, 1]
+        );
+        assert_eq!(
+            [0, 90, 180, 270].map(|d| turns(d, Some(true))),
+            [1, 0, 3, 2]
+        );
+    }
 
     #[test]
     fn virtual_hub_exposes_all_six_modules_and_enforces_dynamic_caps() {

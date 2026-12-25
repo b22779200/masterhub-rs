@@ -3,16 +3,26 @@
 //!
 //! The files are kept beside the configuration, so everything is there again after a restart. A
 //! thread puts them on the panel and sends only what changed.
+use crate::activity::{After, First};
+use crate::backlight::Backlight;
 use crate::display::SharedDisplay;
+use crate::gauges::{Gauges, Pen, Reading, Word};
+use crate::lights::{Lamps, LightContext};
+use crate::now_playing::NowPlayingReader;
 use crate::preview::{decode_base64, encode_base64};
 use crate::server::ApiResult;
+use crate::timers::{lock_timers, SharedTimers};
+use crate::wall::{Film, Wall};
 use hub_actions::{ActionBackend, ActionKind, AudioOp, AudioTarget, MediaCommand};
 use hub_display::{
-    decode_png, render, AnimatedIcon, AnimationFrame, ByteOrder, ColorFormat, DisplayTarget,
-    FitMode, LoopMode, RenderedFrame, SourceImage,
+    decode_png, render, render_icon, AnimatedIcon, AnimationFrame, ByteOrder, ColorFormat,
+    DisplayTarget, FitMode, LoopMode, RenderedFrame, SourceImage,
 };
-use hub_flow::{AppConfig, Binding, BindingAction, FlowDispatcher};
-use hub_hal::{display_size, HidTransport, ModuleModel};
+use hub_flow::{
+    AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, Light, Profile,
+};
+use hub_hal::{display_size, DeviceCommand, HidTransport, ModuleModel};
+use hub_modules::ControlId;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,7 +34,7 @@ use std::{fs, io};
 
 /// The blocks of `app/model.js` in the order of the built-in pictures, with their short names.
 /// `tests/console.rs` compares both lists.
-pub const BLOCKS: [(&str, &str); 35] = [
+pub const BLOCKS: [(&str, &str); 39] = [
     ("play", "播放"),
     ("next", "下一首"),
     ("prev", "上一首"),
@@ -58,19 +68,27 @@ pub const BLOCKS: [(&str, &str); 35] = [
     ("streamlabs-toggle_record", "錄影"),
     ("streamlabs-toggle_source_mute", "來源靜音"),
     ("launch_app", "打開程式"),
-    ("set_brightness", "調整亮度"),
+    ("set_brightness", "螢幕亮度"),
+    ("brighter", "亮一點"),
+    ("dimmer", "暗一點"),
+    ("type_text", "常用文字"),
+    ("timer", "計時器"),
     ("other", "其他動作"),
 ];
 /// Made by `scripts/draw-default-faces.mjs`: for every block one picture without its name and one with it.
 static BUILT_IN: &[u8] = include_bytes!("../assets/default-faces.png");
 const BUILT_IN_COLUMNS: u32 = 10;
 
-const KEYS: usize = 15;
+/// The modules that show pictures.
+const SCREENS: [ModuleModel; 2] = [ModuleModel::M4315, ModuleModel::M131E];
+/// The built-in pictures are as large as a key.
 const KEY_SIDE: u32 = 72;
 /// Of a key that does nothing.
 const BLANK: [u8; 3] = [0x11, 0x10, 0x15];
 
 const MAX_FILE: usize = 180_000;
+/// Single-key animated GIFs can be larger than static PNGs while staying safely bounded.
+const MAX_GIF_FILE: usize = 1_500_000;
 const MAX_FILES: usize = 512;
 const MAX_TOTAL: u64 = 16 * 1024 * 1024;
 const MAX_PER_REQUEST: usize = 64;
@@ -110,6 +128,10 @@ pub fn block_of(action: &BindingAction) -> &'static str {
             ActionKind::SwitchProfile { .. } => "page",
             ActionKind::LaunchApp { .. } => "launch_app",
             ActionKind::SetBrightness { .. } => "set_brightness",
+            ActionKind::StepBrightness { step: 0.. } => "brighter",
+            ActionKind::StepBrightness { .. } => "dimmer",
+            ActionKind::TypeText { .. } => "type_text",
+            ActionKind::Timer { .. } => "timer",
             ActionKind::ExternalPlugin {
                 plugin_id, action, ..
             } => {
@@ -123,19 +145,98 @@ pub fn block_of(action: &BindingAction) -> &'static str {
     id
 }
 
-/// Everything that the usual picture of a key depends on, like `lookOf` in `app/model.js`. The
-/// number changes with the way pictures are drawn, so that old ones are not used any more.
+/// The name as the key shows it, like `nameOn` in `app/model.js`.
+fn name_on(binding: &Binding) -> &str {
+    if binding.hide_name {
+        ""
+    } else {
+        &binding.label
+    }
+}
+
+const SQUARE: &str = "1";
+const ROUND: &str = "r1";
+
+/// Everything that the drawn picture of a key depends on, like `lookOf` in `app/model.js`. The
+/// number changes with the way pictures are drawn, so that old ones are not used any more. The
+/// user's own picture counts in place of the block if the name is written on it.
 pub fn look_of(binding: &Binding) -> String {
-    let label: String = binding.label.chars().take(16).collect();
-    format!("1|{}|{label}", block_of(&binding.action))
+    let label: String = name_on(binding).chars().take(16).collect();
+    let own = binding.picture.as_deref().filter(|_| !label.is_empty());
+    let subject = own.unwrap_or_else(|| block_of(&binding.action));
+    // The screen of the dial is round and larger, so it has pictures of its own.
+    let kind = if binding.model == ModuleModel::M131E {
+        ROUND
+    } else {
+        SQUARE
+    };
+    format!("{kind}|{subject}|{label}")
+}
+
+const GESTURES: [Gesture; 3] = [Gesture::Increase, Gesture::Decrease, Gesture::Press];
+
+/// What the dial shows for a moment after this movement, as if it were a control of its own; `None`
+/// if there is nothing to tell. The same as `movedFace` in `app/model.js`.
+pub fn moved_face(page: &Profile, gesture: Gesture) -> Option<Binding> {
+    let own = |gesture| {
+        let mut bindings = page.bindings.iter();
+        bindings.find(|b| b.model == ModuleModel::M131E && b.gesture == gesture)
+    };
+    let face = page.face(&ModuleModel::M131E, 0)?;
+    let (mut shown, named) = match own(Some(gesture)) {
+        Some(binding) => (binding.clone(), !std::ptr::eq(binding, face)),
+        None => {
+            let mut all = own(None)?.clone();
+            if let BindingAction::Single(action) = all.action.clone() {
+                all.action = gesture.turned(action).into();
+            }
+            // Every movement does the same, which the usual picture already says.
+            if block_of(&all.action) == block_of(&own(None)?.action) {
+                return None;
+            }
+            (all, false)
+        }
+    };
+    // The name of the whole dial says nothing about one movement.
+    if !named {
+        let id = block_of(&shown.action);
+        let name = BLOCKS.iter().find(|(block, _)| *block == id)?.1;
+        shown.label = name.into();
+    }
+    shown.picture = shown.moved_picture.take();
+    shown.hide_name = face.hide_name;
+    Some(shown)
+}
+
+/// What the dial shows as a number while this movement changes it. A picture that the user chose for
+/// the movement comes first.
+fn level_of(page: &Profile, gesture: Gesture) -> Option<Word> {
+    let dial = ControlId {
+        device_id: String::new(),
+        model: ModuleModel::M131E,
+        index: 0,
+    };
+    let binding = page.binding_for(&dial, Some(gesture))?;
+    let own = binding.gesture.is_some() && binding.moved_picture.is_some();
+    match &binding.action {
+        _ if own => None,
+        BindingAction::Single(ActionKind::Audio {
+            op: AudioOp::SetPercent(_) | AudioOp::StepPercent(_),
+            ..
+        }) => Some(Word::Volume),
+        BindingAction::Single(
+            ActionKind::SetBrightness { .. } | ActionKind::StepBrightness { .. },
+        ) => Some(Word::Brightness),
+        _ => None,
+    }
 }
 
 fn is_look(text: &str) -> bool {
     let mut parts = text.splitn(3, '|');
-    parts.next() == Some("1")
+    matches!(parts.next(), Some(SQUARE | ROUND))
         && parts
             .next()
-            .is_some_and(|b| BLOCKS.iter().any(|(id, _)| *id == b))
+            .is_some_and(|b| is_name(b) || BLOCKS.iter().any(|(id, _)| *id == b))
         && parts
             .next()
             .is_some_and(|label| label.chars().count() <= 16)
@@ -208,7 +309,10 @@ impl PictureStore {
             return;
         }
         let bindings = || config.profiles.iter().flat_map(|p| &p.bindings);
-        let used: std::collections::HashSet<_> = bindings().map(look_of).collect();
+        let moved = (config.profiles.iter())
+            .flat_map(|page| GESTURES.into_iter().filter_map(|g| moved_face(page, g)));
+        let mut used: std::collections::HashSet<_> = bindings().map(look_of).collect();
+        used.extend(moved.map(|face| look_of(&face)));
         self.fresh.retain(|_, since| since.elapsed() < FRESH);
         let fresh = &self.fresh;
         self.looks
@@ -304,51 +408,95 @@ impl PictureStore {
         Ok(json!({"png": encode_base64(&file)}))
     }
 
-    fn source(&self, wanted: &Wanted) -> Source {
+    fn source(
+        &self,
+        wanted: &Wanted,
+        system_muted: bool,
+        timer_alert: impl Fn(u8) -> bool,
+    ) -> Source {
         let Wanted::Key {
             look,
             block,
             named,
             own,
+            active_own,
+            state_kind,
         } = wanted
         else {
             return Source::Blank;
         };
+        let is_active = match state_kind {
+            StateKind::None => false,
+            StateKind::SystemMute => system_muted,
+            StateKind::Timer(slot) => timer_alert(*slot),
+        };
+        if is_active {
+            if let Some(alt) = active_own.as_ref().filter(|name| self.path(name).is_file()) {
+                return Source::File {
+                    name: alt.clone(),
+                    block: *block,
+                    named: *named,
+                    alert: false,
+                };
+            }
+        }
         let own = own.as_ref().filter(|name| self.path(name).is_file());
-        match own.or_else(|| self.looks.get(look)) {
+        // With the name on it, once the page has drawn that. Until then the picture alone.
+        let with_name = |own: &&String| look.split('|').nth(1) == Some(own.as_str());
+        let drawn = || self.looks.get(look);
+        let own = own.map(|own| drawn().filter(|_| with_name(&own)).unwrap_or(own));
+        match own.or_else(drawn) {
             Some(name) => Source::File {
                 name: name.clone(),
                 block: *block,
                 named: *named,
+                alert: is_active,
             },
             None => Source::BuiltIn {
                 block: *block,
                 named: *named,
+                alert: is_active,
             },
         }
     }
 }
 
-/// The engine does not trust what the page made of a picture. Returns the name for it.
-fn check(png: &[u8]) -> Result<String, (u16, &'static str)> {
+/// How many pictures a module shows, and the side of one.
+fn screen(model: &ModuleModel) -> (usize, u32) {
+    display_size(model).map_or((0, 0), |(slots, side)| (usize::from(slots), side))
+}
+
+/// The engine does not trust what the page made of a picture. Accepts static PNGs or animated GIFs.
+fn check(bytes: &[u8]) -> Result<String, (u16, &'static str)> {
     const WRONG: (u16, &str) = (400, "圖片要先在網頁裁好，才能存起來");
-    if png.len() > MAX_FILE {
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        if bytes.len() > MAX_GIF_FILE {
+            return Err((413, "動圖太大，請選 1.5 MB 以內的 GIF"));
+        }
+        let target =
+            DisplayTarget::new(KEY_SIDE, KEY_SIDE, ColorFormat::Rgba8, ByteOrder::BigEndian)
+                .map_err(|_| WRONG)?;
+        let anim = render_icon(bytes, &target, FitMode::CenterCrop, BLANK).map_err(|_| WRONG)?;
+        let key = anim.frames().first().map(|f| f.frame.key()).ok_or(WRONG)?;
+        return Ok(format!("{:032x}", key.as_u128()));
+    }
+    if bytes.len() > MAX_FILE {
         return Err((413, "圖片太大"));
     }
     // The size is in the header, so nothing big is decoded.
-    let side = png
+    let side = bytes
         .get(..24)
         .filter(|head| head.starts_with(b"\x89PNG\r\n\x1a\n"))
         .map(|head| {
             let number = |at: usize| u32::from_be_bytes(head[at..at + 4].try_into().unwrap());
             (number(16), number(20))
         });
-    let sides = [ModuleModel::M4315, ModuleModel::M131E].map(|m| display_size(&m).unwrap().1);
+    let sides = SCREENS.map(|model| screen(&model).1);
     let side = match side {
         Some((w, h)) if w == h && sides.contains(&w) => w,
         _ => return Err(WRONG),
     };
-    let image = decode_png(png).map_err(|_| WRONG)?;
+    let image = decode_png(bytes).map_err(|_| WRONG)?;
     let key = fit(&image, side).ok_or(WRONG)?.key();
     Ok(format!("{:032x}", key.as_u128()))
 }
@@ -362,82 +510,497 @@ enum Wanted {
         block: usize,
         named: bool,
         own: Option<String>,
+        active_own: Option<String>,
+        state_kind: StateKind,
     },
 }
 
-fn wanted<B: ActionBackend>(dispatcher: &FlowDispatcher<B>) -> Vec<Wanted> {
-    let mut keys = vec![Wanted::Blank; KEYS];
-    let bindings = dispatcher.active_profile().map(|p| &p.bindings);
-    for binding in bindings.into_iter().flatten() {
-        let index = usize::from(binding.control_index);
-        if binding.model != ModuleModel::M4315 || index >= KEYS {
-            continue;
-        }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum StateKind {
+    None,
+    SystemMute,
+    Timer(u8),
+}
+
+impl Wanted {
+    fn of(binding: &Binding) -> Self {
         let id = block_of(&binding.action);
         let block = BLOCKS.iter().position(|(b, _)| *b == id);
         let block = block.unwrap_or(BLOCKS.len() - 1);
-        keys[index] = Wanted::Key {
+        let state_kind = match id {
+            "mute" => StateKind::SystemMute,
+            "timer" => StateKind::Timer(binding.control_index),
+            _ => StateKind::None,
+        };
+        Self::Key {
             look: look_of(binding),
             block,
-            named: binding.label == BLOCKS[block].1,
+            named: name_on(binding) == BLOCKS[block].1,
             own: binding.picture.clone(),
-        };
+            active_own: binding.active_picture.clone(),
+            state_kind,
+        }
     }
-    keys
 }
+
+/// Everything that the active page of keys wants to be seen on the modules.
+#[derive(Default)]
+struct Wishes {
+    /// The active page of keys.
+    page: String,
+    dial: Option<DialFace>,
+    marquee_speed: hub_flow::MarqueeSpeed,
+    /// For each of [`GESTURES`], what the dial shows as a number.
+    levels: [Option<Word>; 3],
+    /// For each of [`SCREENS`].
+    screens: Vec<Vec<Wanted>>,
+    /// What the dial shows for a moment, for each of [`GESTURES`]. Known beforehand, because the
+    /// dispatcher is busy with the very movement that needs it.
+    moved: [Option<Wanted>; 3],
+    lights: Vec<Light>,
+}
+impl Wishes {
+    fn of<B: ActionBackend>(dispatcher: &FlowDispatcher<B>) -> Self {
+        let page = dispatcher.active_profile();
+        let on = |model: &ModuleModel| {
+            let slots = 0..screen(model).0 as u8;
+            let face = |slot| page.and_then(|p| p.face(model, slot));
+            slots
+                .map(|slot| face(slot).map_or(Wanted::Blank, Wanted::of))
+                .collect()
+        };
+        let moved = |gesture| page.and_then(|p| moved_face(p, gesture));
+        Self {
+            page: dispatcher.active_profile_id().into(),
+            dial: page.and_then(|p| p.dial),
+            marquee_speed: page.and_then(|p| p.marquee_speed).unwrap_or_default(),
+            levels: GESTURES.map(|gesture| page.and_then(|p| level_of(p, gesture))),
+            screens: SCREENS.iter().map(on).collect(),
+            moved: GESTURES.map(|gesture| moved(gesture).as_ref().map(Wanted::of)),
+            lights: page.map(|p| p.lights.clone()).unwrap_or_default(),
+        }
+    }
+}
+/// How long the dial shows what a movement did.
+const MOVED: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, PartialEq, Debug)]
 enum Source {
     Blank,
+    Reading(Reading),
+    TimerFace {
+        label: String,
+        phase: &'static str,
+        alerting: bool,
+    },
+    NowPlaying {
+        title: String,
+        artist: String,
+        playing: bool,
+        cover: Option<Vec<u8>>,
+        marquee_speed: hub_flow::MarqueeSpeed,
+    },
     BuiltIn {
         block: usize,
         named: bool,
+        alert: bool,
     },
     /// With what to show should the file turn out to be damaged.
     File {
         name: String,
         block: usize,
         named: bool,
+        alert: bool,
     },
 }
 
 /// Decodes the built-in pictures at most once per round, and does not keep them.
 #[derive(Default)]
-struct Artist(Option<SourceImage>);
+struct Artist(Option<SourceImage>, Option<Pen>);
 impl Artist {
-    fn icon(&mut self, source: &Source, store: &PictureStore) -> Option<AnimatedIcon> {
-        let frame = match source {
-            Source::Blank => fit(&SourceImage::from_rgb888(1, 1, &BLANK).ok()?, KEY_SIDE)?,
-            Source::BuiltIn { block, named } => self.built_in(*block, *named)?,
-            Source::File { name, block, named } => {
-                let file = store.read(name).and_then(|file| decode_png(&file).ok());
-                match file.and_then(|image| fit(&image, KEY_SIDE)) {
-                    Some(frame) => frame,
-                    None => self.built_in(*block, *named)?,
+    fn icon(&mut self, source: &Source, store: &PictureStore, side: u32) -> Option<AnimatedIcon> {
+        let target =
+            DisplayTarget::new(side, side, ColorFormat::Rgba8, ByteOrder::BigEndian).ok()?;
+        match source {
+            Source::File {
+                name,
+                block,
+                named,
+                alert,
+            } => {
+                if let Some(raw) = store.read(name) {
+                    if raw.starts_with(b"GIF87a") || raw.starts_with(b"GIF89a") {
+                        if let Ok(anim) = render_icon(&raw, &target, FitMode::CenterCrop, BLANK) {
+                            let frames: Vec<AnimationFrame> = anim
+                                .frames()
+                                .iter()
+                                .map(|f| AnimationFrame {
+                                    frame: if *alert {
+                                        tint_red_border(&f.frame, side)
+                                    } else {
+                                        f.frame.clone()
+                                    },
+                                    delay_ms: f.delay_ms.max(100),
+                                })
+                                .collect();
+                            if let Ok(out) = AnimatedIcon::new(frames, LoopMode::Forever) {
+                                return Some(out);
+                            }
+                        }
+                    } else if let Ok(image) = decode_png(&raw) {
+                        if let Some(frame) = fit(&image, side) {
+                            let frame = if *alert {
+                                tint_red_border(&frame, side)
+                            } else {
+                                frame
+                            };
+                            return AnimatedIcon::new(
+                                vec![AnimationFrame {
+                                    frame,
+                                    delay_ms: 100,
+                                }],
+                                LoopMode::Forever,
+                            )
+                            .ok();
+                        }
+                    }
                 }
+                let frame = self.built_in(*block, *named, side)?;
+                let frame = if *alert {
+                    tint_red_border(&frame, side)
+                } else {
+                    frame
+                };
+                AnimatedIcon::new(
+                    vec![AnimationFrame {
+                        frame,
+                        delay_ms: 100,
+                    }],
+                    LoopMode::Forever,
+                )
+                .ok()
             }
-        };
-        let frame = AnimationFrame {
-            frame,
-            delay_ms: 100,
-        };
-        AnimatedIcon::new(vec![frame], LoopMode::Forever).ok()
+            Source::TimerFace {
+                label,
+                phase,
+                alerting,
+            } => {
+                if self.1.is_none() {
+                    self.1 = Pen::new();
+                }
+                let frame = fit(
+                    &self.1.as_ref()?.draw_timer_tile(label, phase, *alerting)?,
+                    side,
+                )?;
+                AnimatedIcon::new(
+                    vec![AnimationFrame {
+                        frame,
+                        delay_ms: 100,
+                    }],
+                    LoopMode::Forever,
+                )
+                .ok()
+            }
+            Source::NowPlaying {
+                title,
+                artist,
+                playing,
+                cover,
+                marquee_speed,
+            } => {
+                let inner_side = (side * 52 / 100).max(16);
+                let inner_target = DisplayTarget::new(
+                    inner_side,
+                    inner_side,
+                    ColorFormat::Rgba8,
+                    ByteOrder::LittleEndian,
+                )
+                .ok()?;
+                let inner = cover
+                    .as_deref()
+                    .and_then(|bytes| {
+                        render_icon(bytes, &inner_target, FitMode::Contain, [17, 16, 21]).ok()
+                    })
+                    .and_then(|anim| anim.frames().first().map(|f| f.frame.clone()));
+                compose_dial_cover_animation(
+                    inner.as_ref(),
+                    side,
+                    inner_side,
+                    title,
+                    artist,
+                    *playing,
+                    *marquee_speed,
+                )
+            }
+            Source::Blank => {
+                let frame = fit(&SourceImage::from_rgb888(1, 1, &BLANK).ok()?, side)?;
+                AnimatedIcon::new(
+                    vec![AnimationFrame {
+                        frame,
+                        delay_ms: 100,
+                    }],
+                    LoopMode::Forever,
+                )
+                .ok()
+            }
+            Source::Reading(reading) => {
+                if self.1.is_none() {
+                    self.1 = Pen::new();
+                }
+                let frame = fit(&self.1.as_ref()?.draw(reading)?, side)?;
+                AnimatedIcon::new(
+                    vec![AnimationFrame {
+                        frame,
+                        delay_ms: 100,
+                    }],
+                    LoopMode::Forever,
+                )
+                .ok()
+            }
+            Source::BuiltIn {
+                block,
+                named,
+                alert,
+            } => {
+                let frame = self.built_in(*block, *named, side)?;
+                let frame = if *alert {
+                    tint_red_border(&frame, side)
+                } else {
+                    frame
+                };
+                AnimatedIcon::new(
+                    vec![AnimationFrame {
+                        frame,
+                        delay_ms: 100,
+                    }],
+                    LoopMode::Forever,
+                )
+                .ok()
+            }
+        }
     }
 
-    fn built_in(&mut self, block: usize, named: bool) -> Option<RenderedFrame> {
+    fn built_in(&mut self, block: usize, named: bool, side: u32) -> Option<RenderedFrame> {
         if self.0.is_none() {
             self.0 = decode_png(BUILT_IN).ok();
         }
         let at = block as u32 * 2 + u32::from(named);
         let all = self.0.as_ref()?;
         let one = all.tile(KEY_SIDE, at % BUILT_IN_COLUMNS, at / BUILT_IN_COLUMNS)?;
-        fit(&one, KEY_SIDE)
+        if side == KEY_SIDE {
+            return fit(&one, side);
+        }
+        // Smaller on the dial, so that the round edge cuts nothing off. The border goes on outwards.
+        let small = side * 4 / 5;
+        let (inner, edge) = (fit(&one, small)?, (side - small) / 2);
+        let near = |at: u32| at.saturating_sub(edge).min(small - 1);
+        let mut pixels = Vec::with_capacity((side * side * 3) as usize);
+        for y in 0..side {
+            for x in 0..side {
+                let at = ((near(y) * small + near(x)) * 4) as usize;
+                pixels.extend_from_slice(&inner.bytes()[at..at + 3]);
+            }
+        }
+        fit(&SourceImage::from_rgb888(side, side, &pixels).ok()?, side)
     }
+}
+
+/// Draws a vivid red status frame + subtle red tint over an RGBA8 frame (for muted / alerting keys).
+fn tint_red_border(frame: &RenderedFrame, side: u32) -> RenderedFrame {
+    let mut bytes = frame.bytes().to_vec();
+    let border = (side / 16).clamp(3, 8);
+    for y in 0..side {
+        for x in 0..side {
+            let at = ((y * side + x) * 4) as usize;
+            if at + 3 >= bytes.len() {
+                continue;
+            }
+            let on_edge = x < border || y < border || x + border >= side || y + border >= side;
+            if on_edge {
+                bytes[at] = 238;
+                bytes[at + 1] = 44;
+                bytes[at + 2] = 44;
+                bytes[at + 3] = 255;
+            } else {
+                bytes[at] = bytes[at].saturating_add(48);
+                bytes[at + 1] = (u16::from(bytes[at + 1]) * 3 / 4) as u8;
+                bytes[at + 2] = (u16::from(bytes[at + 2]) * 3 / 4) as u8;
+            }
+        }
+    }
+    let src = SourceImage::from_rgba8(side, side, bytes).ok();
+    src.and_then(|s| fit(&s, side))
+        .unwrap_or_else(|| frame.clone())
+}
+
+/// Centers the album cover in the upper circle, stamps crisp title/artist below, and paints a status ring.
+/// Automatically builds a smooth multi-frame marquee animation when the title exceeds the circular width.
+fn compose_dial_cover_animation(
+    cover: Option<&RenderedFrame>,
+    side: u32,
+    inner_side: u32,
+    title: &str,
+    artist: &str,
+    playing: bool,
+    marquee_speed: hub_flow::MarqueeSpeed,
+) -> Option<AnimatedIcon> {
+    let mut base = vec![0u8; (side * side * 4) as usize];
+    for px in base.as_chunks_mut::<4>().0 {
+        px[0] = 17;
+        px[1] = 16;
+        px[2] = 21;
+        px[3] = 255;
+    }
+    let offset_x = (side.saturating_sub(inner_side)) / 2;
+    let offset_y = (side / 10).min(side.saturating_sub(inner_side));
+    if let Some(cover) = cover {
+        let src = cover.bytes();
+        for y in 0..inner_side {
+            for x in 0..inner_side {
+                let s_at = ((y * inner_side + x) * 4) as usize;
+                let d_at = (((y + offset_y) * side + (x + offset_x)) * 4) as usize;
+                if s_at + 3 < src.len() && d_at + 3 < base.len() {
+                    base[d_at..d_at + 4].copy_from_slice(&src[s_at..s_at + 4]);
+                }
+            }
+        }
+    }
+    // Dark scrim across the lower area so song title & artist stay crisp.
+    let scrim_top = (side * 58 / 100).min(side);
+    for y in scrim_top..side {
+        let alpha = ((y - scrim_top) as f32 / (side - scrim_top).max(1) as f32).min(1.0) * 0.85;
+        let inv = 1.0 - alpha;
+        for x in 0..side {
+            let at = ((y * side + x) * 4) as usize;
+            base[at] = (base[at] as f32 * inv + 17.0 * alpha).round() as u8;
+            base[at + 1] = (base[at + 1] as f32 * inv + 16.0 * alpha).round() as u8;
+            base[at + 2] = (base[at + 2] as f32 * inv + 21.0 * alpha).round() as u8;
+            base[at + 3] = 255;
+        }
+    }
+    if !artist.trim().is_empty() {
+        hub_win32::text::draw_text_rgba(
+            &mut base,
+            side,
+            side,
+            artist.trim(),
+            (side as i32 * 16 / 240).max(10),
+            false,
+            [180, 176, 189],
+            (
+                (side as i32) * 34 / 240,
+                (side as i32) * 182 / 240,
+                (side as i32) * 206 / 240,
+                (side as i32) * 206 / 240,
+            ),
+            true,
+        );
+    }
+    let center = side as f32 / 2.0;
+    let outer_r = center - 4.0;
+    let inner_r = outer_r - (side as f32 / 28.0).max(5.0);
+    let accent = if playing {
+        [63u8, 206, 120]
+    } else {
+        [255u8, 169, 46]
+    };
+    for y in 0..side {
+        for x in 0..side {
+            let dx = x as f32 + 0.5 - center;
+            let dy = y as f32 + 0.5 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let at = ((y * side + x) * 4) as usize;
+            if dist > outer_r {
+                base[at] = 17;
+                base[at + 1] = 16;
+                base[at + 2] = 21;
+                base[at + 3] = 255;
+            } else if dist >= inner_r {
+                base[at] = accent[0];
+                base[at + 1] = accent[1];
+                base[at + 2] = accent[2];
+                base[at + 3] = 255;
+            }
+        }
+    }
+
+    let display_title = if title.trim().is_empty() {
+        "目前沒有播歌"
+    } else {
+        title.trim()
+    };
+    let font_px = (side as i32 * 22 / 240).max(12);
+    let title_rect = (
+        (side as i32) * 26 / 240,
+        (side as i32) * 152 / 240,
+        (side as i32) * 214 / 240,
+        (side as i32) * 182 / 240,
+    );
+    let avail_w = title_rect.2 - title_rect.0;
+    let title_w = hub_win32::text::measure_text_width(display_title, font_px, true);
+
+    if marquee_speed == hub_flow::MarqueeSpeed::Off || title_w <= avail_w || title_w == 0 {
+        hub_win32::text::draw_text_rgba(
+            &mut base,
+            side,
+            side,
+            display_title,
+            font_px,
+            true,
+            [244, 241, 236],
+            title_rect,
+            true,
+        );
+        let frame = fit(&SourceImage::from_rgba8(side, side, base).ok()?, side)?;
+        return AnimatedIcon::new(
+            vec![AnimationFrame {
+                frame,
+                delay_ms: 100,
+            }],
+            LoopMode::Forever,
+        )
+        .ok();
+    }
+
+    let (step_px, delay_ms) = match marquee_speed {
+        hub_flow::MarqueeSpeed::Slow => (5, 420u32),
+        hub_flow::MarqueeSpeed::Normal => (7, 320u32),
+        hub_flow::MarqueeSpeed::Fast => (10, 200u32),
+        hub_flow::MarqueeSpeed::Off => unreachable!(),
+    };
+    let spaced = format!("{display_title}      ");
+    let cycle_w = hub_win32::text::measure_text_width(&spaced, font_px, true).max(title_w + 48);
+    let doubled = format!("{spaced}{display_title}");
+    let frame_count = (cycle_w / step_px).clamp(16, 60) as usize;
+    let mut frames = Vec::with_capacity(frame_count);
+    for i in 0..frame_count {
+        let mut bytes = base.clone();
+        let offset = (i as i32 * cycle_w) / (frame_count as i32);
+        hub_win32::text::draw_text_rgba_scrolled(
+            &mut bytes,
+            side,
+            side,
+            &doubled,
+            font_px,
+            true,
+            [244, 241, 236],
+            title_rect,
+            false,
+            Some(offset),
+        );
+        if let Some(frame) = SourceImage::from_rgba8(side, side, bytes)
+            .ok()
+            .and_then(|s| fit(&s, side))
+        {
+            frames.push(AnimationFrame { frame, delay_ms });
+        }
+    }
+    AnimatedIcon::new(frames, LoopMode::Forever).ok()
 }
 
 /// How long to wait after each failed try. After the last one it needs a change, a reconnect or the
 /// user to try again.
-const WAITS: [Duration; 5] = [
+pub(crate) const WAITS: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(5),
@@ -448,7 +1011,10 @@ const SCAN: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(250);
 
 struct Panel {
+    model: ModuleModel,
     simulated: bool,
+    /// How its pictures are turned to be upright.
+    turns: u8,
     /// What is bound to each key, `None` before the first round.
     bound: Vec<Option<Source>>,
     sent: Vec<bool>,
@@ -457,18 +1023,46 @@ struct Panel {
     resets: u64,
     /// The official software has the panel now.
     lent: bool,
+    /// The film that is on the keys instead of their pictures, and the tile on each of them.
+    film: Option<(Arc<Film>, Vec<Option<usize>>)>,
+    /// The brightness that was sent.
+    light: Option<u8>,
 }
 impl Panel {
-    fn new(now: Instant, simulated: bool) -> Self {
+    fn new(now: Instant, model: ModuleModel, simulated: bool) -> Self {
+        let slots = screen(&model).0;
         Self {
+            model,
             simulated,
-            bound: vec![None; KEYS],
-            sent: vec![false; KEYS],
+            turns: 0,
+            bound: vec![None; slots],
+            sent: vec![false; slots],
             failures: 0,
             next: now,
             resets: 0,
             lent: false,
+            film: None,
+            light: None,
         }
+    }
+    /// The others would fail as well. Waiting for the official software to end is no failure: that
+    /// can take as long as it wants.
+    fn failed(&mut self, now: Instant, official: bool) {
+        self.lent = official;
+        if official {
+            self.failures = 0;
+            self.next = now + SCAN;
+        } else {
+            self.next = now + WAITS.get(self.failures).copied().unwrap_or_default();
+            self.failures += 1;
+        }
+    }
+    fn worked(&mut self) {
+        self.failures = 0;
+        self.lent = false;
+    }
+    fn waits(&self, now: Instant) -> bool {
+        self.failures > WAITS.len() || now < self.next
     }
     fn begin_again(&mut self, now: Instant) {
         self.failures = 0;
@@ -479,24 +1073,25 @@ impl Panel {
             () if sent => "sent",
             () if self.lent => "official_software",
             () if self.failures > WAITS.len() => "failed",
+            () if self.film.is_some() => "wall",
             () => "sending",
         }
     }
     fn describe(&self, id: &str) -> Value {
-        json!({"logical_id": id, "model": "M4315", "simulated": self.simulated,
-            "state": self.state(self.sent.iter().all(|sent| *sent)),
+        json!({"logical_id": id, "model": self.model.as_code(), "simulated": self.simulated,
+            "state": self.state(self.sent.iter().all(|sent| *sent)), "turns": self.turns,
             "keys": self.sent.iter().map(|sent| self.state(*sent)).collect::<Vec<_>>()})
     }
 }
 
 type Status = Arc<Mutex<Vec<Value>>>;
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Keeps every connected M4315 showing what the configuration says. The M131E gets nothing by
-/// itself, because the direction of its pictures is not known yet.
+/// Keeps every connected screen showing what the configuration says, upright however the module is
+/// mounted.
 struct Keeper<T> {
     transport: T,
     display: SharedDisplay,
@@ -505,6 +1100,13 @@ struct Keeper<T> {
     stop: Arc<AtomicBool>,
     status: Status,
     panels: HashMap<String, Panel>,
+    lamps: Lamps,
+    wall: Arc<Wall>,
+    gauges: Arc<Gauges>,
+    backlight: Arc<Backlight>,
+    timers: SharedTimers,
+    now_playing: Arc<NowPlayingReader>,
+    started_at: Instant,
     scan: Option<Instant>,
 }
 
@@ -518,9 +1120,10 @@ impl<T: HidTransport> Keeper<T> {
         let Ok(devices) = self.transport.discover() else {
             return;
         };
+        self.lamps.look(&devices, &self.display, now);
         let there: Vec<_> = devices
             .iter()
-            .filter(|d| d.model == ModuleModel::M4315)
+            .filter(|d| SCREENS.contains(&d.model))
             .take(8)
             .collect();
         let display = &self.display;
@@ -532,87 +1135,249 @@ impl<T: HidTransport> Keeper<T> {
             keep
         });
         for device in there {
-            self.panels
-                .entry(device.logical_id.clone())
-                .or_insert_with(|| Panel::new(now, device.simulated));
+            let id = &device.logical_id;
+            let new = || Panel::new(now, device.model.clone(), device.simulated);
+            let panel = self.panels.entry(id.clone()).or_insert_with(new);
+            // While the place is not known, the last one counts.
+            let turns = device.placement.map(|p| p.turns_to_upright());
+            if let Some(turns) = turns.filter(|turns| *turns != panel.turns) {
+                panel.turns = turns;
+                lock(display).turn_pictures(id, turns);
+                panel.sent.fill(false);
+                panel.begin_again(now);
+            }
         }
     }
 
-    fn round(&mut self, now: Instant, wanted: &[Wanted]) {
+    /// `moved`: what was just done with the dial, and the level that came of it. Returns when the
+    /// next frame of a film is due.
+    fn round(
+        &mut self,
+        now: Instant,
+        wishes: &Wishes,
+        moved: Option<(Gesture, Option<u8>)>,
+    ) -> Option<Duration> {
         self.look_for_panels(now);
-        let sources: Vec<_> = {
-            let store = lock(&self.store);
-            wanted.iter().map(|w| store.source(w)).collect()
+        let (volume_percent, muted) = self.gauges.volume_state();
+        let needs_temp = wishes
+            .lights
+            .iter()
+            .any(|l| l.effect == hub_flow::Glow::ByTemperature);
+        let temperature_c = if needs_temp {
+            self.gauges.temperature_peak()
+        } else {
+            None
         };
+        let alert_flash = {
+            let mut timers = lock_timers(&self.timers);
+            timers.tick(now);
+            timers.flash_color(now)
+        };
+        let light_ctx = LightContext {
+            temperature_c,
+            volume_percent,
+            muted,
+            alert_flash,
+        };
+        (self.lamps).round(
+            &mut self.transport,
+            &self.display,
+            &wishes.lights,
+            light_ctx,
+            now,
+        );
+        let mut wanted = wishes.screens.clone();
+        let level = moved.and_then(|(_, level)| level);
+        let moved = GESTURES
+            .iter()
+            .position(|g| moved.is_some_and(|(m, _)| m == *g));
+        let word = moved.and_then(|at| wishes.levels[at]);
+        // The number comes a moment after the movement. No other picture is worth sending for that.
+        let soon = word.is_some() && level.is_none() && !self.gauges.simulated();
+        let moved = moved.and_then(|at| wishes.moved[at].clone());
+        let show_now_playing = moved.is_none() && wishes.dial == Some(DialFace::NowPlaying);
+        let reading = match (word, level) {
+            (Some(word), Some(_)) => Some(Reading::Percent(word, level)),
+            _ if moved.is_some() && !soon => None,
+            _ if show_now_playing => None,
+            _ => wishes.dial.map(|face| self.gauges.read(face)),
+        };
+        if let Some(face) = moved.filter(|_| !soon) {
+            for (model, keys) in SCREENS.iter().zip(&mut wanted) {
+                if *model == ModuleModel::M131E {
+                    keys.fill(face.clone());
+                }
+            }
+        }
+        let film = self.wall.playing(now, &wishes.page);
+        let any_timer_active;
+        let mut sources: HashMap<ModuleModel, Vec<Source>> = {
+            let store = lock(&self.store);
+            let timers = lock_timers(&self.timers);
+            any_timer_active = timers.has_active();
+            let of = |model: &ModuleModel, keys: &Vec<Wanted>| {
+                keys.iter()
+                    .enumerate()
+                    .map(|(slot, w)| {
+                        if let Some((label, phase, alerting)) =
+                            timers.active_display(model, slot as u8)
+                        {
+                            Source::TimerFace {
+                                label,
+                                phase,
+                                alerting,
+                            }
+                        } else {
+                            store.source(w, muted, |s| {
+                                timers
+                                    .badge_for(model, s)
+                                    .is_some_and(|(_, alerting)| alerting)
+                            })
+                        }
+                    })
+                    .collect()
+            };
+            SCREENS
+                .iter()
+                .zip(wanted.iter())
+                .map(|(m, keys)| (m.clone(), of(m, keys)))
+                .collect()
+        };
+        if show_now_playing {
+            if let Some(track) = self.now_playing.current() {
+                sources.insert(
+                    ModuleModel::M131E,
+                    vec![Source::NowPlaying {
+                        title: track.title,
+                        artist: track.artist,
+                        playing: track.playing,
+                        cover: track.thumbnail,
+                        marquee_speed: wishes.marquee_speed,
+                    }],
+                );
+            }
+        } else if let Some(reading) = reading {
+            sources.insert(ModuleModel::M131E, vec![Source::Reading(reading)]);
+        }
+        let mut any_animated = false;
         let mut artist = Artist::default();
         for (id, panel) in &mut self.panels {
             let resets = lock(&self.display).resets(id);
             if resets != panel.resets {
                 panel.resets = resets;
                 panel.sent.fill(false);
+                panel.light = None;
+                if let Some((_, tiles)) = &mut panel.film {
+                    tiles.fill(None);
+                }
                 panel.begin_again(now);
             }
-            for (slot, source) in sources.iter().enumerate() {
+            let (model, side) = (panel.model.clone(), screen(&panel.model).1);
+            let light = self.backlight.wanted(&model, now);
+            if let Some(percent) = light.filter(|_| light != panel.light && !panel.waits(now)) {
+                let command = DeviceCommand::SetBacklight { percent };
+                match self.transport.send_command(id, &command) {
+                    Ok(()) => {
+                        panel.light = light;
+                        panel.worked();
+                    }
+                    Err(_) => panel.failed(now, (self.official)()),
+                }
+            }
+            for (slot, source) in sources.get(&model).into_iter().flatten().enumerate() {
                 if panel.bound[slot].as_ref() == Some(source) {
                     continue;
                 }
-                let Some(icon) = artist.icon(source, &lock(&self.store)) else {
+                let Some(icon) = artist.icon(source, &lock(&self.store), side) else {
                     continue;
                 };
                 let mut display = lock(&self.display);
                 // Two different sources can be the same picture.
                 if display.bound_icon(id, slot as u8) != Some(&icon)
-                    && display
-                        .bind_icon(id, &ModuleModel::M4315, slot as u8, icon)
-                        .is_err()
+                    && display.bind_icon(id, &model, slot as u8, icon).is_err()
                 {
                     continue;
                 }
                 panel.bound[slot] = Some(source.clone());
                 panel.sent[slot] = false;
-                panel.begin_again(now);
+                // A film goes on, whatever would be under it.
+                if panel.film.is_none() {
+                    panel.begin_again(now);
+                }
             }
-            if panel.failures > WAITS.len() || now < panel.next {
+            if model == ModuleModel::M4315 {
+                if let Some((film, elapsed)) = &film {
+                    let same = |(old, _): &(Arc<Film>, _)| Arc::ptr_eq(old, film);
+                    if !panel.film.as_ref().is_some_and(same) {
+                        // The pictures are gone from the screens, so all of them are sent afterwards.
+                        let mut display = lock(&self.display);
+                        display.on_device_disconnected(id);
+                        panel.resets = display.resets(id);
+                        panel.sent.fill(false);
+                        panel.film = Some((Arc::clone(film), vec![None; panel.sent.len()]));
+                        panel.begin_again(now);
+                    }
+                    if !panel.waits(now) {
+                        let frame = film.frame_at(*elapsed).0;
+                        let busy = || self.wall.is_showing() && !self.stop.load(Ordering::Acquire);
+                        match show_frame(&mut self.transport, id, panel, frame, busy) {
+                            Ok(()) => panel.worked(),
+                            Err(_) => panel.failed(now, (self.official)()),
+                        }
+                    }
+                    continue;
+                }
+                if panel.film.take().is_some() {
+                    panel.begin_again(now);
+                }
+            }
+            if panel.waits(now) {
                 continue;
             }
-            for slot in 0..KEYS {
-                if panel.sent[slot] || panel.bound[slot].is_none() {
+            let elapsed_ms = now.saturating_duration_since(self.started_at).as_millis() as u64;
+            for slot in 0..panel.sent.len() {
+                let is_animated = lock(&self.display)
+                    .bound_icon(id, slot as u8)
+                    .is_some_and(|icon| icon.frames().len() > 1);
+                any_animated |= is_animated;
+                if (!is_animated && panel.sent[slot]) || panel.bound[slot].is_none() {
                     continue;
                 }
                 if self.stop.load(Ordering::Acquire) {
-                    return;
+                    return None;
                 }
                 // Not locked for the whole round, others need it as well.
                 let result = lock(&self.display).sync_frame(
                     &mut self.transport,
                     id,
-                    &ModuleModel::M4315,
+                    &model,
                     slot as u8,
-                    0,
+                    elapsed_ms,
                 );
                 if result.is_ok() {
                     panel.sent[slot] = true;
-                    panel.failures = 0;
-                    panel.lent = false;
+                    panel.worked();
                     continue;
                 }
-                // The others would fail as well. Waiting for the official software to end is no
-                // failure: that can take as long as it wants.
-                panel.lent = (self.official)();
-                if panel.lent {
-                    panel.failures = 0;
-                    panel.next = now + SCAN;
-                } else {
-                    let wait = WAITS.get(panel.failures).copied().unwrap_or_default();
-                    panel.next = now + wait;
-                    panel.failures += 1;
-                }
+                panel.failed(now, (self.official)());
                 break;
             }
         }
-        *lock(&self.status) = (self.panels.iter())
+        let mut panels: Vec<_> = self.panels.iter().collect();
+        panels.sort_by_key(|(id, _)| *id);
+        *lock(&self.status) = (panels.iter())
             .map(|(id, panel)| panel.describe(id))
             .collect();
+        // Counted from the start of this round, so that sending does not slow the film down.
+        let film_wait = film
+            .filter(|_| self.panels.values().any(|p| p.film.is_some()))
+            .and_then(|(film, elapsed)| film.frame_at(elapsed).1);
+        if any_timer_active || any_animated {
+            let anim_wait = Duration::from_millis(120);
+            Some(film_wait.map_or(anim_wait, |d| d.min(anim_wait)))
+        } else {
+            film_wait
+        }
     }
 
     /// Draws everything again, for when nobody knows what the screens show.
@@ -620,12 +1385,47 @@ impl<T: HidTransport> Keeper<T> {
         for id in self.panels.keys() {
             lock(&self.display).on_device_disconnected(id);
         }
+        self.lamps.forget(Instant::now());
     }
+}
+
+/// Sends the tiles of a frame that are not on the keys yet, as long as `busy` says so.
+fn show_frame<T: HidTransport>(
+    transport: &mut T,
+    id: &str,
+    panel: &mut Panel,
+    frame: usize,
+    busy: impl Fn() -> bool,
+) -> Result<(), hub_hal::HalError> {
+    let Some((film, shown)) = &mut panel.film else {
+        return Ok(());
+    };
+    for (slot, old) in shown.iter_mut().enumerate() {
+        let tile = film.tile(frame, slot);
+        if old.is_some_and(|old| film.tile(old, slot) == tile) {
+            continue;
+        }
+        if !busy() {
+            break;
+        }
+        let command = DeviceCommand::ShowImage {
+            slot: slot as u8,
+            jpeg: tile.to_vec(),
+        };
+        // Until it is sent completely, nobody knows what the key shows.
+        *old = None;
+        transport.send_command(id, &command)?;
+        *old = Some(frame);
+    }
+    Ok(())
 }
 
 enum Message {
     Look,
     Again,
+    Moved(Gesture),
+    /// What the latest movement changed, in percent.
+    Level(u8),
 }
 
 /// The thread that keeps the panels up to date. Ends when it is dropped.
@@ -637,6 +1437,17 @@ pub(crate) struct Pictures {
     /// Changes that were announced, and how many of them the shown status takes into account.
     asked: Arc<AtomicU64>,
     done: Arc<AtomicU64>,
+    wall: Arc<Wall>,
+    backlight: Arc<Backlight>,
+}
+
+/// What the modules show besides the pictures of the keys.
+pub(crate) struct Extras {
+    pub wall: Arc<Wall>,
+    pub gauges: Arc<Gauges>,
+    pub backlight: Arc<Backlight>,
+    pub timers: SharedTimers,
+    pub now_playing: Arc<NowPlayingReader>,
 }
 
 impl Pictures {
@@ -645,8 +1456,16 @@ impl Pictures {
         dispatcher: Arc<Mutex<FlowDispatcher<B>>>,
         display: SharedDisplay,
         store: Arc<Mutex<PictureStore>>,
+        extras: Extras,
         official: Box<dyn Fn() -> bool + Send>,
     ) -> io::Result<Self> {
+        let Extras {
+            wall,
+            gauges,
+            backlight,
+            timers,
+            now_playing,
+        } = extras;
         let stop = Arc::new(AtomicBool::new(false));
         let status = Status::default();
         let (messages, receiver) = mpsc::channel();
@@ -658,6 +1477,13 @@ impl Pictures {
             stop: Arc::clone(&stop),
             status: Arc::clone(&status),
             panels: HashMap::new(),
+            lamps: Lamps::default(),
+            wall: Arc::clone(&wall),
+            gauges,
+            backlight: Arc::clone(&backlight),
+            timers,
+            now_playing,
+            started_at: Instant::now(),
             scan: None,
         };
         let ended = Arc::clone(&stop);
@@ -666,23 +1492,48 @@ impl Pictures {
         let thread = std::thread::Builder::new()
             .name("panel-pictures".into())
             .spawn(move || {
-                let mut last = Vec::new();
+                let mut last = Wishes::default();
+                let mut moved: Option<(Instant, Gesture, Option<u8>)> = None;
                 while !ended.load(Ordering::Acquire) {
                     let mut seen = asked_now.load(Ordering::Acquire);
                     // While a macro runs, the last known pictures stay.
                     if let Ok(dispatcher) = dispatcher.try_lock() {
-                        last = wanted(&dispatcher);
+                        last = Wishes::of(&dispatcher);
                     } else {
                         seen = done_now.load(Ordering::Acquire);
                     }
-                    if !last.is_empty() {
-                        keeper.round(Instant::now(), &last);
+                    let now = Instant::now();
+                    moved = moved.filter(|(at, ..)| at.elapsed() < MOVED);
+                    let mut wait = TICK;
+                    if !last.screens.is_empty() {
+                        let next =
+                            keeper.round(now, &last, moved.map(|(_, way, level)| (way, level)));
                         done_now.store(seen, Ordering::Release);
+                        wait = next.map_or(TICK, |next| next.min(TICK));
                     }
-                    match receiver.recv_timeout(TICK) {
-                        Ok(Message::Again) => keeper.forget(),
-                        Ok(Message::Look) | Err(mpsc::RecvTimeoutError::Timeout) => (),
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    if let Some((at, ..)) = moved {
+                        wait = wait.min(MOVED.saturating_sub(now.duration_since(at)));
+                    }
+                    let mut message =
+                        match receiver.recv_timeout(wait.saturating_sub(now.elapsed())) {
+                            Ok(message) => Some(message),
+                            Err(mpsc::RecvTimeoutError::Timeout) => None,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        };
+                    // A knob is turned faster than its picture is sent; only the last one counts.
+                    while let Some(known) = message {
+                        match known {
+                            Message::Again => keeper.forget(),
+                            Message::Moved(gesture) => {
+                                let level = moved.and_then(|(.., level)| level);
+                                moved = Some((Instant::now(), gesture, level));
+                            }
+                            Message::Level(level) => {
+                                moved = moved.map(|(_, way, _)| (Instant::now(), way, Some(level)));
+                            }
+                            Message::Look => (),
+                        }
+                        message = receiver.try_recv().ok();
                     }
                 }
             })?;
@@ -693,6 +1544,45 @@ impl Pictures {
             status,
             asked,
             done,
+            wall,
+            backlight,
+        })
+    }
+
+    /// Hears of every movement before anything comes of it. A key press that takes the wall away
+    /// does nothing else, because nobody could see what the key does.
+    pub fn first(&self) -> First {
+        let (messages, wall) = (self.messages.clone(), Arc::clone(&self.wall));
+        let backlight = Arc::clone(&self.backlight);
+        let tell = move |message| messages.as_ref().map(|m| m.send(message).is_ok());
+        Box::new(move |control, gesture| {
+            if backlight.touch() {
+                tell(Message::Look);
+            }
+            match (&control.model, gesture) {
+                (ModuleModel::M4315, _) => {
+                    let showing = wall.touch();
+                    if showing {
+                        tell(Message::Look);
+                    }
+                    showing
+                }
+                (ModuleModel::M131E, Some(gesture)) => {
+                    tell(Message::Moved(gesture));
+                    false
+                }
+                _ => false,
+            }
+        })
+    }
+    pub fn after(&self) -> After {
+        let messages = self.messages.clone();
+        Box::new(move |control, level| {
+            if let (ModuleModel::M131E, Some(level)) = (&control.model, level) {
+                if let Some(messages) = &messages {
+                    let _ = messages.send(Message::Level(level));
+                }
+            }
         })
     }
 
@@ -715,7 +1605,9 @@ impl Pictures {
         if self.done.load(Ordering::Acquire) != self.asked.load(Ordering::Acquire) {
             for panel in &mut panels {
                 panel["state"] = json!("sending");
-                panel["keys"] = json!(vec!["sending"; KEYS]);
+                for key in panel["keys"].as_array_mut().into_iter().flatten() {
+                    *key = json!("sending");
+                }
             }
         }
         Value::Array(panels)
@@ -728,6 +1620,7 @@ impl Pictures {
 impl Drop for Pictures {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        self.tell(Message::Look);
         self.messages.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -756,26 +1649,34 @@ impl HidTransport for Simulated {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hub_flow::Glow;
     use hub_hal::{DeviceCommand, DeviceDescriptor, HalError, VirtualHubTransport};
     use std::sync::atomic::AtomicUsize;
 
     const PANEL: &str = "sim-m4315-0";
+    const DIAL: &str = "sim-m131e-0";
     static NEXT: AtomicUsize = AtomicUsize::new(0);
 
     /// A panel that can be pulled out and can refuse pictures.
     #[derive(Clone, Default)]
     struct Hub {
         sent: Arc<Mutex<Vec<(String, u8)>>>,
+        lights: Arc<Mutex<Vec<(String, DeviceCommand)>>>,
+        /// How the dial is mounted.
+        turned: Arc<Mutex<Option<hub_hal::ModulePlacement>>>,
         tries: Arc<AtomicUsize>,
         gone: Arc<AtomicBool>,
         broken: Arc<AtomicBool>,
     }
     impl Hub {
-        /// The keys that got a picture since the last call.
-        fn take(&self) -> Vec<u8> {
-            let sent = std::mem::take(&mut *self.sent.lock().unwrap());
-            assert!(sent.iter().all(|(id, _)| id == PANEL), "only the M4315");
-            sent.into_iter().map(|(_, slot)| slot).collect()
+        /// The slots of this module that got a picture since the last call.
+        fn take(&self, module: &str) -> Vec<u8> {
+            let mut sent = self.sent.lock().unwrap();
+            assert!(sent.iter().all(|(id, _)| id == PANEL || id == DIAL));
+            let slots = sent.iter().filter(|(id, _)| id == module);
+            let slots = slots.map(|(_, slot)| *slot).collect();
+            sent.retain(|(id, _)| id != module);
+            slots
         }
     }
     impl HidTransport for Hub {
@@ -785,18 +1686,30 @@ mod tests {
             Ok(all
                 .into_iter()
                 .filter(|d| !gone || d.logical_id != PANEL)
+                .map(|mut d| {
+                    if d.logical_id == DIAL {
+                        d.placement = *self.turned.lock().unwrap();
+                    }
+                    d
+                })
                 .collect())
         }
         fn poll_input(&mut self, _: &str) -> Result<Option<Vec<u8>>, HalError> {
             Ok(None)
         }
         fn send_command(&mut self, id: &str, command: &DeviceCommand) -> Result<(), HalError> {
-            self.tries.fetch_add(1, Ordering::SeqCst);
+            if id == PANEL {
+                self.tries.fetch_add(1, Ordering::SeqCst);
+            }
             if self.broken.load(Ordering::SeqCst) {
                 return Err(HalError::DeviceNotFound("broken".into()));
             }
             let DeviceCommand::ShowImage { slot, .. } = command else {
-                panic!("only pictures")
+                self.lights
+                    .lock()
+                    .unwrap()
+                    .push((id.into(), command.clone()));
+                return Ok(());
             };
             let mut sent = self.sent.lock().unwrap();
             sent.push((id.into(), *slot));
@@ -811,6 +1724,9 @@ mod tests {
         now: Instant,
         config: AppConfig,
         folder: PathBuf,
+        /// The latest movement of the dial.
+        moved: Option<Gesture>,
+        level: Option<u8>,
     }
     impl Bench {
         fn new() -> Self {
@@ -834,6 +1750,17 @@ mod tests {
                 stop: Arc::default(),
                 status: Status::default(),
                 panels: HashMap::new(),
+                lamps: Lamps::default(),
+                wall: Arc::new(Wall::open(&folder.join("profiles.json"))),
+                gauges: Arc::new(Gauges::new(
+                    false,
+                    false,
+                    Arc::new(Box::new(|| Some((35, false)))),
+                )),
+                backlight: Arc::new(Backlight::open(&folder.join("profiles.json"))),
+                timers: SharedTimers::default(),
+                now_playing: Arc::new(NowPlayingReader::new(true)),
+                started_at: Instant::now(),
                 scan: None,
             };
             Self {
@@ -843,11 +1770,13 @@ mod tests {
                 now: Instant::now(),
                 config,
                 folder,
+                moved: None,
+                level: None,
             }
         }
         fn bind(&mut self, index: u8, label: &str, action: ActionKind) -> &mut Binding {
             let bindings = &mut self.config.profiles[0].bindings;
-            bindings.retain(|b| b.control_index != index);
+            bindings.retain(|b| b.model != ModuleModel::M4315 || b.control_index != index);
             bindings.push(Binding {
                 model: ModuleModel::M4315,
                 control_index: index,
@@ -855,6 +1784,10 @@ mod tests {
                 action: action.into(),
                 awaiting_import_consent: false,
                 picture: None,
+                hide_name: false,
+                gesture: None,
+                moved_picture: None,
+                active_picture: None,
             });
             bindings.last_mut().unwrap()
         }
@@ -863,15 +1796,27 @@ mod tests {
             self.now += Duration::from_secs(seconds);
             let backend = hub_actions::RecordingBackend::default();
             let dispatcher = FlowDispatcher::new(self.config.clone(), backend);
-            self.keeper.round(self.now, &wanted(&dispatcher));
-            self.hub.take()
+            let wishes = Wishes::of(&dispatcher);
+            let moved = self.moved.map(|way| (way, self.level));
+            self.keeper.round(self.now, &wishes, moved);
+            self.hub.take(PANEL)
+        }
+        fn bind_dial(&mut self, label: &str, action: ActionKind) -> &mut Binding {
+            let bindings = &mut self.config.profiles[0].bindings;
+            bindings.retain(|b| b.model != ModuleModel::M131E);
+            self.bind(200, label, action);
+            let binding = self.config.profiles[0].bindings.last_mut().unwrap();
+            (binding.model, binding.control_index) = (ModuleModel::M131E, 0);
+            binding
         }
         fn put(&self, body: &Value) -> ApiResult {
             let mut store = self.keeper.store.lock().unwrap();
             store.put(body.to_string().as_bytes(), &self.config)
         }
         fn state(&self) -> Value {
-            self.keeper.status.lock().unwrap()[0].clone()
+            let status = self.keeper.status.lock().unwrap();
+            let panel = status.iter().find(|p| p["logical_id"] == PANEL);
+            panel.unwrap().clone()
         }
     }
     impl Drop for Bench {
@@ -896,7 +1841,7 @@ mod tests {
         writer.finish().unwrap();
         encode_base64(&file)
     }
-    const ALL: [u8; KEYS] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+    const ALL: [u8; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
     #[test]
     fn usual_pictures_appear_without_a_page_and_only_changes_are_sent() {
@@ -930,6 +1875,10 @@ mod tests {
             action: play().into(),
             awaiting_import_consent: false,
             picture: None,
+            active_picture: None,
+            hide_name: false,
+            gesture: None,
+            moved_picture: None,
         });
         assert_eq!(bench.after(0), [9]);
     }
@@ -945,7 +1894,7 @@ mod tests {
 
         bench.hub.gone.store(true, Ordering::SeqCst);
         assert!(bench.after(3).is_empty());
-        assert!(bench.keeper.status.lock().unwrap().is_empty());
+        assert_eq!(bench.keeper.status.lock().unwrap().len(), 1);
         bench.hub.gone.store(false, Ordering::SeqCst);
         assert_eq!(bench.after(3), ALL);
 
@@ -970,6 +1919,355 @@ mod tests {
         assert_eq!(pixel(0), [0, 200, 0]);
         assert_eq!(pixel(1), [200, 0, 0]);
         assert_eq!(pixel(2), BLANK);
+    }
+
+    #[test]
+    fn the_name_on_a_picture_can_be_left_out() {
+        let mut bench = Bench::new();
+        let answer = bench.put(&json!({"images": [png(72, [200, 0, 0])]}));
+        let own = answer.unwrap()["images"][0].as_str().unwrap().to_owned();
+        bench.bind(1, "歌", play()).picture = Some(own.clone());
+        let pixel = |bench: &Bench, slot| {
+            let display = bench.keeper.display.lock().unwrap();
+            let icon = display.bound_icon(PANEL, slot).unwrap();
+            icon.frames()[0].frame.bytes()[..3].to_vec()
+        };
+        // Until the page has written the name on it, the picture alone.
+        assert_eq!(bench.after(0), ALL);
+        assert_eq!(pixel(&bench, 1), [200, 0, 0]);
+        let look = format!("1|{own}|歌");
+        let named = json!({"faces": [{"look": look, "png": png(72, [0, 200, 0])}]});
+        bench.put(&named).unwrap();
+        assert_eq!(bench.after(0), [1]);
+        assert_eq!(pixel(&bench, 1), [0, 200, 0]);
+        // Another name does not show the old one.
+        bench.bind(1, "曲", play()).picture = Some(own.clone());
+        assert_eq!(bench.after(0), [1]);
+        assert_eq!(pixel(&bench, 1), [200, 0, 0]);
+
+        let key = bench.bind(1, "歌", play());
+        key.picture = Some(own.clone());
+        assert_eq!(bench.after(0), [1]);
+        bench.config.profiles[0].bindings[0].hide_name = true;
+        assert_eq!(bench.after(0), [1]);
+        assert_eq!(pixel(&bench, 1), [200, 0, 0]);
+
+        // The usual picture has a version without the name too.
+        bench.bind(2, "播放", play());
+        assert_eq!(bench.after(0), [2]);
+        bench.bind(2, "播放", play()).hide_name = true;
+        assert_eq!(bench.after(0), [2]);
+        bench.bind(2, "", play());
+        assert!(bench.after(0).is_empty());
+    }
+
+    #[test]
+    fn the_dial_shows_its_own_picture_and_it_is_upright_however_it_is_mounted() {
+        let mut bench = Bench::new();
+        let dial = |bench: &mut Bench, seconds| {
+            bench.after(seconds);
+            bench.hub.take(DIAL)
+        };
+        bench.bind_dial("播放", play());
+        assert_eq!(dial(&mut bench, 0), [0]);
+        assert!(dial(&mut bench, 5).is_empty());
+        let shown = |bench: &Bench| {
+            let display = bench.keeper.display.lock().unwrap();
+            let frame = &display.bound_icon(DIAL, 0).unwrap().frames()[0].frame;
+            assert_eq!(
+                (frame.target().width(), frame.target().height()),
+                (240, 240)
+            );
+            frame.bytes()[..3].to_vec()
+        };
+        assert_ne!(shown(&bench), BLANK);
+
+        // A face of a key is not used on the dial, and the other way round.
+        let square = json!({"faces": [{"look": "1|play|播放", "png": png(72, [9, 9, 9])}]});
+        bench.put(&square).unwrap();
+        assert!(dial(&mut bench, 0).is_empty());
+        let look = look_of(bench.bind_dial("播放", play()));
+        assert_eq!(look, "r1|play|播放");
+        bench
+            .put(&json!({"faces": [{"look": look, "png": png(240, [0, 200, 0])}]}))
+            .unwrap();
+        assert_eq!(dial(&mut bench, 0), [0]);
+        assert_eq!(shown(&bench), [0, 200, 0]);
+
+        // Mounted a quarter turn clockwise, it needs another picture once, and no key does.
+        bench.bind_dial("歌", play());
+        assert_eq!(dial(&mut bench, 0), [0]);
+        let mut place = hub_hal::ModulePlacement {
+            column: 5,
+            row: 1,
+            columns: 2,
+            rows: 2,
+            rotation_degrees: 90,
+            standing: None,
+        };
+        *bench.hub.turned.lock().unwrap() = Some(place);
+        assert!(bench.after(3).is_empty());
+        assert_eq!(bench.hub.take(DIAL), [0]);
+        assert_eq!(bench.keeper.panels[DIAL].turns, 3);
+        // Not knowing it for a moment changes nothing. Standing the base up does.
+        *bench.hub.turned.lock().unwrap() = None;
+        assert!(dial(&mut bench, 3).is_empty());
+        place.standing = Some(true);
+        *bench.hub.turned.lock().unwrap() = Some(place);
+        assert_eq!(dial(&mut bench, 3), [0]);
+        assert_eq!(bench.keeper.panels[DIAL].turns, 0);
+        bench.config.profiles[0].bindings.clear();
+        assert_eq!(dial(&mut bench, 0), [0]);
+        assert_eq!(shown(&bench), BLANK);
+    }
+
+    #[test]
+    fn the_dial_shows_for_a_moment_what_a_movement_did() {
+        let step = |step| ActionKind::Audio {
+            target: AudioTarget::DefaultOutput,
+            op: AudioOp::StepPercent(step),
+        };
+        let mut bench = Bench::new();
+        bench.bind_dial("音量", step(5));
+        let face = |bench: &Bench, gesture| {
+            moved_face(&bench.config.profiles[0], gesture).map(|face| look_of(&face))
+        };
+        // One action for every movement: only the direction can say something new.
+        assert_eq!(face(&bench, Gesture::Increase), None);
+        let quieter = Some("r1|quieter|小聲".to_owned());
+        assert_eq!(face(&bench, Gesture::Decrease), quieter);
+
+        let all = bench.config.profiles[0].bindings[0].clone();
+        let mut left = Binding {
+            gesture: Some(Gesture::Decrease),
+            label: "小聲點".into(),
+            ..all.clone()
+        };
+        left.action = step(-5).into();
+        let bindings = &mut bench.config.profiles[0].bindings;
+        bindings[0].gesture = Some(Gesture::Increase);
+        bindings.push(left);
+        let of = |gesture| face(&bench, gesture);
+        assert_eq!(of(Gesture::Increase), Some("r1|louder|大聲".into()));
+        assert_eq!(of(Gesture::Decrease), Some("r1|quieter|小聲點".into()));
+        assert_eq!(of(Gesture::Press), None);
+
+        let dial = |bench: &mut Bench, moved: Option<Gesture>| {
+            (bench.moved, bench.level) = (moved, moved.map(|_| 40));
+            bench.after(0);
+            bench.hub.take(DIAL)
+        };
+        assert_eq!(dial(&mut bench, None), [0]);
+        assert_eq!(dial(&mut bench, Some(Gesture::Decrease)), [0]);
+        assert!(dial(&mut bench, Some(Gesture::Decrease)).is_empty());
+        assert_eq!(dial(&mut bench, None), [0]);
+        assert!(dial(&mut bench, Some(Gesture::Press)).is_empty());
+
+        // A picture of the user's for this movement, which is kept as long as it is used.
+        let answer = bench.put(&json!({"images": [png(240, [200, 0, 0])]}));
+        let own = answer.unwrap()["images"][0].as_str().unwrap().to_owned();
+        bench.config.profiles[0].bindings[1].moved_picture = Some(own.clone());
+        assert_eq!(dial(&mut bench, None), [] as [u8; 0]);
+        assert_eq!(dial(&mut bench, Some(Gesture::Decrease)), [0]);
+        let pixel = {
+            let display = bench.keeper.display.lock().unwrap();
+            let icon = display.bound_icon(DIAL, 0).unwrap();
+            icon.frames()[0].frame.bytes()[..3].to_vec()
+        };
+        assert_eq!(pixel, [200, 0, 0]);
+        let look = format!("r1|{own}|小聲點");
+        assert_eq!(face(&bench, Gesture::Decrease), Some(look));
+        let store = PictureStore::open(&bench.folder.join("profiles.json"), &bench.config);
+        assert!(store.read(&own).is_some());
+    }
+
+    #[test]
+    fn the_dial_shows_a_reading_and_the_level_while_it_changes() {
+        let mut bench = Bench::new();
+        let step = |step| ActionKind::Audio {
+            target: AudioTarget::DefaultOutput,
+            op: AudioOp::StepPercent(step),
+        };
+        let shown = |bench: &mut Bench, moved, level| {
+            (bench.moved, bench.level) = (moved, level);
+            bench.after(0);
+            let sent = bench.hub.take(DIAL).len();
+            (bench.keeper.panels[DIAL].bound[0].clone().unwrap(), sent)
+        };
+        let percent = |level| Source::Reading(Reading::Percent(Word::Volume, Some(level)));
+        // Without any binding too.
+        bench.config.profiles[0].dial = Some(DialFace::Volume);
+        assert_eq!(shown(&mut bench, None, None), (percent(35), 1));
+        assert_eq!(shown(&mut bench, None, None).1, 0);
+
+        bench.bind_dial("音量", step(5));
+        bench.config.profiles[0].dial = None;
+        let (icon, _) = shown(&mut bench, None, None);
+        assert!(matches!(icon, Source::BuiltIn { .. }));
+        let left = Some(Gesture::Decrease);
+        // Until the level is known, nothing is sent.
+        assert_eq!(shown(&mut bench, left, None), (icon.clone(), 0));
+        assert_eq!(shown(&mut bench, left, Some(45)), (percent(45), 1));
+        assert_eq!(shown(&mut bench, left, Some(40)), (percent(40), 1));
+        assert_eq!(shown(&mut bench, None, None), (icon, 1));
+
+        // The user's own picture for this movement is shown instead of the number.
+        let own = Some("0".repeat(32));
+        let bindings = &mut bench.config.profiles[0].bindings;
+        bindings[0].gesture = left;
+        bindings[0].moved_picture = own;
+        let (picture, _) = shown(&mut bench, left, Some(40));
+        assert!(!matches!(picture, Source::Reading(_)));
+        // Something else than a level keeps its icon.
+        bench.config.profiles[0].dial = Some(DialFace::CpuLoad);
+        bench.bind_dial("播放", play()).gesture = Some(Gesture::Press);
+        bench.config.profiles[0].bindings[0].label = "按".into();
+        let unknown = Source::Reading(Reading::Percent(Word::CpuLoad, None));
+        assert_eq!(shown(&mut bench, None, None).0, unknown);
+        let (icon, _) = shown(&mut bench, Some(Gesture::Press), None);
+        assert!(matches!(icon, Source::BuiltIn { .. }));
+    }
+
+    #[test]
+    fn the_brightness_is_sent_once_and_again_after_a_reconnect() {
+        let mut bench = Bench::new();
+        bench.now = Instant::now();
+        let sent = |bench: &mut Bench, seconds| {
+            bench.after(seconds);
+            let sent = std::mem::take(&mut *bench.hub.lights.lock().unwrap());
+            let mut sent: Vec<_> = (sent.into_iter())
+                .map(|(id, command)| match command {
+                    DeviceCommand::SetBacklight { percent } => (id == DIAL, percent),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            sent.sort_unstable();
+            sent
+        };
+        assert_eq!(sent(&mut bench, 0), []);
+        let body = json!({"keys": 80, "dial": 60, "dim_after_seconds": 100, "dim_to": 10});
+        let light = Arc::clone(&bench.keeper.backlight);
+        light.put(body.to_string().as_bytes()).unwrap();
+        assert_eq!(sent(&mut bench, 0), [(false, 80), (true, 60)]);
+        assert_eq!(sent(&mut bench, 5), []);
+        assert_eq!(sent(&mut bench, 100), [(false, 10), (true, 10)]);
+        bench.now = Instant::now();
+        light.touch();
+        assert_eq!(sent(&mut bench, 0), [(false, 80), (true, 60)]);
+        lock(&bench.keeper.display).on_device_disconnected(PANEL);
+        assert_eq!(sent(&mut bench, 0), [(false, 80)]);
+    }
+
+    #[test]
+    fn a_light_gets_its_colour_once_and_again_after_a_reconnect() {
+        const KNOBS: &str = "sim-m003k-0";
+        let mut bench = Bench::new();
+        let lights = |bench: &mut Bench, seconds| {
+            bench.after(seconds);
+            let sent: Vec<_> = std::mem::take(&mut *bench.hub.lights.lock().unwrap());
+            assert!(sent.iter().all(|(id, _)| id == KNOBS));
+            let sent = sent.into_iter().map(|(_, command)| command);
+            sent.collect::<Vec<DeviceCommand>>()
+        };
+        let none: Vec<DeviceCommand> = Vec::new();
+        assert_eq!(lights(&mut bench, 0), none, "nobody asked for a colour");
+        let light = |zone, color| Light {
+            model: ModuleModel::M003K,
+            zone,
+            color,
+            effect: Glow::Steady,
+        };
+        let effect = |zone, effect| DeviceCommand::SetLightEffect { zone, effect };
+        let red = DeviceCommand::SetLightColor {
+            zone: 1,
+            r: 255,
+            g: 0,
+            b: 0,
+        };
+        let wanted = [red, effect(1, hub_hal::LightEffect::Static)];
+        bench.config.profiles[0].lights = vec![light(1, [255, 0, 0])];
+        assert_eq!(lights(&mut bench, 0), wanted);
+        assert_eq!(lights(&mut bench, 5), none);
+        lock(&bench.keeper.display).on_device_disconnected(KNOBS);
+        assert_eq!(lights(&mut bench, 0), wanted);
+        bench.keeper.forget();
+        bench.now = Instant::now() + Duration::from_secs(20);
+        assert_eq!(lights(&mut bench, 0), wanted);
+
+        // Off, and back to what the module does by itself.
+        bench.config.profiles[0].lights = vec![light(1, [0; 3])];
+        assert_eq!(
+            lights(&mut bench, 0),
+            [effect(1, hub_hal::LightEffect::Off)]
+        );
+        bench.config.profiles[0].lights.clear();
+        let usual = [effect(1, hub_hal::LightEffect::Rainbow)];
+        assert_eq!(lights(&mut bench, 0), usual);
+
+        // Its own colours, or one that comes and goes.
+        let kinds = [
+            (Glow::Rainbow, hub_hal::LightEffect::Rainbow),
+            (Glow::Cycling, hub_hal::LightEffect::Cycling),
+        ];
+        for (glow, wanted) in kinds {
+            bench.config.profiles[0].lights = vec![Light {
+                effect: glow,
+                ..light(1, [255, 255, 255])
+            }];
+            assert_eq!(lights(&mut bench, 0), [effect(1, wanted)]);
+        }
+        bench.config.profiles[0].lights = vec![Light {
+            effect: Glow::Breathing,
+            ..light(1, [255, 0, 0])
+        }];
+        let sent = lights(&mut bench, 0);
+        assert_eq!(sent[0], wanted[0]);
+        assert_eq!(sent[1], effect(1, hub_hal::LightEffect::Breathing));
+
+        bench.hub.broken.store(true, Ordering::SeqCst);
+        bench.config.profiles[0].lights = vec![light(1, [255, 0, 0])];
+        assert_eq!(lights(&mut bench, 0), none);
+        bench.hub.broken.store(false, Ordering::SeqCst);
+        assert_eq!(lights(&mut bench, 0), none, "waits before it tries again");
+        assert_eq!(lights(&mut bench, 2), wanted);
+    }
+
+    #[test]
+    fn a_film_covers_the_keys_until_one_is_pressed() {
+        let mut bench = Bench::new();
+        bench.now = Instant::now();
+        bench.bind(3, "播放", play());
+        assert_eq!(bench.after(0), ALL);
+        let wall = Arc::clone(&bench.keeper.wall);
+        crate::wall::tests::put(&wall, &[1, 2, 2]);
+        let start = Instant::now();
+        let at = |bench: &mut Bench, ms| {
+            bench.now = start + Duration::from_millis(ms);
+            bench.after(0)
+        };
+        assert_eq!(at(&mut bench, 10), ALL);
+        assert_eq!(bench.state()["state"], "wall");
+        assert!(at(&mut bench, 50).is_empty());
+        assert_eq!(at(&mut bench, 150), ALL);
+        assert!(
+            at(&mut bench, 250).is_empty(),
+            "the same tiles are not sent"
+        );
+        assert_eq!(at(&mut bench, 310), ALL);
+
+        // What changes under it is seen afterwards, and the dial goes on by itself.
+        bench.hub.take(DIAL);
+        bench.bind_dial("播放", play());
+        assert!(at(&mut bench, 320).is_empty());
+        assert_eq!(bench.hub.take(DIAL), [0]);
+        lock(&bench.keeper.display).on_device_disconnected(PANEL);
+        assert_eq!(at(&mut bench, 330), ALL);
+
+        assert!(wall.touch());
+        assert_eq!(at(&mut bench, 340), ALL);
+        assert_eq!(bench.state()["state"], "sent");
+        assert!(at(&mut bench, 400).is_empty());
+        assert!(!wall.touch());
     }
 
     #[test]
@@ -1101,7 +2399,7 @@ mod tests {
         let mut keys = std::collections::HashSet::new();
         for block in 0..BLOCKS.len() {
             for named in [false, true] {
-                let frame = artist.built_in(block, named).unwrap();
+                let frame = artist.built_in(block, named, KEY_SIDE).unwrap();
                 assert_eq!(frame.target().width(), KEY_SIDE);
                 keys.insert((frame.key(), named));
             }

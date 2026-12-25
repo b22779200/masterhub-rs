@@ -1,0 +1,561 @@
+//! What the screen dial can show by itself: the time, a volume, temperatures and load.
+//!
+//! The engine draws it, because no page has to be open. Digits and words come from one picture that
+//! `scripts/draw-default-faces.mjs` makes.
+use crate::audio_devices::VolumeReader;
+use hub_display::{
+    decode_png, render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
+};
+use hub_flow::DialFace;
+use hub_win32::sensors::{self, Clock, Readings, Sensors};
+use serde_json::{json, Value};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How often the computer is asked, and how long after the last question.
+const PACE: Duration = Duration::from_secs(2);
+const PATIENCE: Duration = Duration::from_secs(8);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Word {
+    Volume,
+    Muted,
+    CpuTemperature,
+    GpuTemperature,
+    CpuLoad,
+    GpuLoad,
+    Memory,
+    Brightness,
+    Cpu,
+    Gpu,
+    Sunday,
+}
+
+/// One picture of the dial, before it is drawn. Equal ones look the same.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Reading {
+    Clock(Clock),
+    Percent(Word, Option<u8>),
+    Degrees(Word, Option<u8>),
+    Temperatures(Option<u8>, Option<u8>),
+}
+
+#[derive(Default)]
+struct Shared {
+    asked: Option<Instant>,
+    /// When the graphics card was asked for.
+    graphics: Option<Instant>,
+    latest: Option<Readings>,
+}
+
+/// Asks this computer only while the dial shows something of it, on a thread of its own: a sleeping
+/// graphics card can take its time.
+pub(crate) struct Gauges {
+    shared: Arc<Mutex<Shared>>,
+    volume: Arc<VolumeReader>,
+    simulated: bool,
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+impl Gauges {
+    /// `simulated`: invented values for virtual mode. `sensors`: whether this computer may be asked.
+    pub fn new(simulated: bool, sensors: bool, volume: Arc<VolumeReader>) -> Self {
+        let mut gauges = Self {
+            shared: Arc::default(),
+            volume,
+            simulated,
+            stop: None,
+            thread: None,
+        };
+        if !simulated && sensors {
+            let (stop, stopped) = mpsc::channel();
+            let shared = Arc::clone(&gauges.shared);
+            let name = std::thread::Builder::new().name("sensors".into());
+            gauges.thread = name.spawn(move || watch(&shared, &stopped)).ok();
+            gauges.stop = Some(stop);
+        }
+        gauges
+    }
+
+    pub fn simulated(&self) -> bool {
+        self.simulated
+    }
+
+    pub fn volume_state(&self) -> (Option<u8>, bool) {
+        let now = if self.simulated {
+            Some((50, false))
+        } else {
+            (self.volume)()
+        };
+        match now {
+            Some((level, muted)) => (Some(level), muted),
+            None => (None, false),
+        }
+    }
+
+    pub fn temperature_peak(&self) -> Option<u8> {
+        let now = self.latest(DialFace::Temperatures);
+        match (now.cpu_temperature, now.gpu_temperature) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    pub fn volume(&self) -> Reading {
+        let now = if self.simulated {
+            Some((50, false))
+        } else {
+            (self.volume)()
+        };
+        match now {
+            Some((_, true)) => Reading::Percent(Word::Muted, now.map(|(level, _)| level)),
+            _ => Reading::Percent(Word::Volume, now.map(|(level, _)| level)),
+        }
+    }
+
+    pub fn read(&self, face: DialFace) -> Reading {
+        let now = match face {
+            DialFace::Clock => return Reading::Clock(sensors::clock()),
+            DialFace::Volume => return self.volume(),
+            _ => self.latest(face),
+        };
+        match face {
+            DialFace::Temperatures => {
+                Reading::Temperatures(now.cpu_temperature, now.gpu_temperature)
+            }
+            DialFace::CpuTemperature => Reading::Degrees(Word::CpuTemperature, now.cpu_temperature),
+            DialFace::GpuTemperature => Reading::Degrees(Word::GpuTemperature, now.gpu_temperature),
+            DialFace::CpuLoad => Reading::Percent(Word::CpuLoad, now.cpu_load),
+            DialFace::GpuLoad => Reading::Percent(Word::GpuLoad, now.gpu_load),
+            _ => Reading::Percent(Word::Memory, now.memory),
+        }
+    }
+
+    fn latest(&self, face: DialFace) -> Readings {
+        if self.simulated {
+            return Readings {
+                cpu_temperature: Some(62),
+                gpu_temperature: Some(54),
+                cpu_load: Some(18),
+                gpu_load: Some(7),
+                memory: Some(43),
+            };
+        }
+        let mut shared = lock(&self.shared);
+        shared.asked = Some(Instant::now());
+        let graphics = [
+            DialFace::Temperatures,
+            DialFace::GpuTemperature,
+            DialFace::GpuLoad,
+        ];
+        if graphics.contains(&face) {
+            shared.graphics = shared.asked;
+        }
+        shared.latest.unwrap_or_default()
+    }
+
+    /// For the page, which shows the same: `null` for what is not known.
+    pub fn describe(&self, face: Option<DialFace>) -> Value {
+        let Some(face) = face else { return Value::Null };
+        let now = self.latest(face);
+        json!({"cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
+            "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory})
+    }
+}
+impl Drop for Gauges {
+    fn drop(&mut self) {
+        self.stop.take();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
+    let mut sensors: Option<Sensors> = None;
+    let mut wait = Duration::ZERO;
+    while stopped.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
+        wait = Duration::from_millis(250);
+        let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < PATIENCE);
+        let (asked, graphics) = {
+            let shared = lock(shared);
+            (recent(shared.asked), recent(shared.graphics))
+        };
+        if !asked {
+            if sensors.take().is_some() {
+                lock(shared).latest = None;
+            }
+            continue;
+        }
+        // The load needs two looks, so the first answer comes a moment later.
+        if let Some(open) = &mut sensors {
+            let now = open.read(graphics);
+            lock(shared).latest = Some(now);
+            wait = PACE;
+        } else {
+            sensors = Some(Sensors::open());
+        }
+    }
+}
+
+/* ---------- drawing ---------- */
+
+const SIDE: u32 = 240;
+/// White on black: digits of two sizes, and below them the words, four in a row.
+static GLYPHS: &[u8] = include_bytes!("../assets/dial-glyphs.png");
+const SHEET: (u32, u32) = (840, 316);
+const LARGE: (u32, u32) = (60, 96);
+const SMALL: (u32, u32) = (26, 40);
+const WORD: (u32, u32) = (210, 36);
+const SIGNS: [char; 14] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '%', '°', '/',
+];
+
+const PAPER: [u8; 3] = [0x11, 0x10, 0x15];
+const RAIL: [u8; 3] = [0x33, 0x31, 0x3c];
+const INK: [u8; 3] = [0xf4, 0xf1, 0xec];
+const SOFT: [u8; 3] = [0xb4, 0xb0, 0xbd];
+const CYAN: [u8; 3] = [0x2f, 0xc4, 0xd6];
+const GREEN: [u8; 3] = [0x3f, 0xce, 0x78];
+const AMBER: [u8; 3] = [0xff, 0xa9, 0x2e];
+const RED: [u8; 3] = [0xff, 0x5d, 0x55];
+
+pub(crate) struct Pen {
+    sheet: RenderedFrame,
+}
+struct Sketch<'a> {
+    sheet: &'a [u8],
+    pixels: Vec<u8>,
+}
+/// A part of the sheet: left, top, width, height.
+type Cut = (u32, u32, u32, u32);
+
+impl Pen {
+    pub fn new() -> Option<Self> {
+        let (w, h) = SHEET;
+        let target = DisplayTarget::new(w, h, ColorFormat::Rgba8, ByteOrder::LittleEndian).ok()?;
+        let sheet = decode_png(GLYPHS).ok()?;
+        let sheet = render(&sheet, &target, FitMode::CenterCrop, [0; 3]);
+        Some(Self { sheet })
+    }
+
+    pub fn draw(&self, reading: &Reading) -> Option<SourceImage> {
+        let mut sketch = Sketch {
+            sheet: self.sheet.bytes(),
+            pixels: PAPER.repeat((SIDE * SIDE) as usize),
+        };
+        match *reading {
+            Reading::Clock(now) => {
+                let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
+                sketch.word(day, 42, SOFT);
+                let time = format!("{:02}:{:02}", now.hour, now.minute);
+                sketch.text(&time, LARGE, 120, 72, INK);
+                let date = format!("{}/{}", now.month, now.day);
+                sketch.text(&date, SMALL, 120, 166, SOFT);
+            }
+            Reading::Percent(word, level) => {
+                let color = if word == Word::Muted { RED } else { CYAN };
+                sketch.gauge(word, level, "%", color);
+            }
+            Reading::Degrees(word, degrees) => sketch.gauge(word, degrees, "°", heat(degrees)),
+            Reading::Temperatures(cpu, gpu) => {
+                for (word, degrees, top) in [(Word::Cpu, cpu, 24), (Word::Gpu, gpu, 122)] {
+                    let text = degrees.map_or("--".into(), |n| format!("{n}°"));
+                    sketch.at_left(word as u32, 34, top + 30, SOFT);
+                    // Three large digits would run over the round edge.
+                    let (size, top) = match degrees {
+                        Some(100..) => (SMALL, top + 28),
+                        _ => (LARGE, top),
+                    };
+                    sketch.text(&text, size, 156, top, heat(degrees));
+                }
+            }
+        }
+        SourceImage::from_rgb888(SIDE, SIDE, &sketch.pixels).ok()
+    }
+
+    /// Draws a countdown tile (`MM:SS`) matching the dark-gradient icon aesthetic of the key deck.
+    pub fn draw_timer_tile(&self, mmss: &str, phase: &str, alerting: bool) -> Option<SourceImage> {
+        let (top_rgb, bot_rgb, accent, status_text) = if alerting || phase == "flashing" {
+            ([168u8, 31, 44], [24u8, 10, 14], [255u8, 93, 85], "時間到")
+        } else if phase == "paused" {
+            ([58u8, 60, 69], [15u8, 14, 19], [255u8, 169, 46], "已暫停")
+        } else {
+            ([85u8, 54, 18], [15u8, 14, 19], [255u8, 176, 87], "倒數中")
+        };
+        let mut pixels = vec![0u8; (SIDE * SIDE * 3) as usize];
+        for y in 0..SIDE {
+            let t = y as f32 / (SIDE - 1) as f32;
+            let row = [
+                (top_rgb[0] as f32 * (1.0 - t) + bot_rgb[0] as f32 * t).round() as u8,
+                (top_rgb[1] as f32 * (1.0 - t) + bot_rgb[1] as f32 * t).round() as u8,
+                (top_rgb[2] as f32 * (1.0 - t) + bot_rgb[2] as f32 * t).round() as u8,
+            ];
+            for x in 0..SIDE {
+                let at = ((y * SIDE + x) * 3) as usize;
+                pixels[at..at + 3].copy_from_slice(&row);
+            }
+        }
+        let mut sketch = Sketch {
+            sheet: self.sheet.bytes(),
+            pixels,
+        };
+        // Subtle perimeter border matching the active accent tone.
+        let edge = if alerting || phase == "flashing" {
+            10u32
+        } else {
+            5u32
+        };
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                if x < edge || y < edge || x + edge >= SIDE || y + edge >= SIDE {
+                    let at = ((y * SIDE + x) * 3) as usize;
+                    sketch.pixels[at..at + 3].copy_from_slice(&accent);
+                }
+            }
+        }
+        // Small status indicator at the top center (amber/red dot or pause bars).
+        if phase == "paused" {
+            for y in 26..50 {
+                for x in (104..114).chain(126..136) {
+                    let at = ((y * SIDE + x) * 3) as usize;
+                    sketch.pixels[at..at + 3].copy_from_slice(&accent);
+                }
+            }
+        } else {
+            for y in 24..52 {
+                for x in 106..134 {
+                    let dx = x as f32 - 120.0;
+                    let dy = y as f32 - 38.0;
+                    if dx * dx + dy * dy <= 10.0 * 10.0 {
+                        let at = ((y * SIDE + x) * 3) as usize;
+                        sketch.pixels[at..at + 3].copy_from_slice(&accent);
+                    }
+                }
+            }
+        }
+        sketch.text(mmss, LARGE, 120, 68, INK);
+        // Convert to RGBA8 briefly to stamp the crisp Traditional Chinese status label below.
+        let mut rgba = vec![255u8; (SIDE * SIDE * 4) as usize];
+        for i in 0..(SIDE * SIDE) as usize {
+            rgba[i * 4] = sketch.pixels[i * 3];
+            rgba[i * 4 + 1] = sketch.pixels[i * 3 + 1];
+            rgba[i * 4 + 2] = sketch.pixels[i * 3 + 2];
+        }
+        hub_win32::text::draw_text_rgba(
+            &mut rgba,
+            SIDE,
+            SIDE,
+            status_text,
+            34,
+            true,
+            [244, 241, 236],
+            (16, 174, 224, 224),
+            true,
+        );
+        SourceImage::from_rgba8(SIDE, SIDE, rgba).ok()
+    }
+}
+
+/// For a processor or graphics card: fine, warm, hot.
+fn heat(degrees: Option<u8>) -> [u8; 3] {
+    match degrees {
+        Some(90..) => RED,
+        Some(80..) => AMBER,
+        Some(_) => GREEN,
+        None => SOFT,
+    }
+}
+
+impl Sketch<'_> {
+    fn dot(&mut self, x: u32, y: u32, color: [u8; 3], strength: f32) {
+        if x >= SIDE || y >= SIDE {
+            return;
+        }
+        let at = ((y * SIDE + x) * 3) as usize;
+        for (old, new) in self.pixels[at..at + 3].iter_mut().zip(color) {
+            let mixed = f32::from(*old) + (f32::from(new) - f32::from(*old)) * strength;
+            *old = mixed.round() as u8;
+        }
+    }
+    fn ink(&self, x: u32, y: u32) -> u8 {
+        self.sheet[((y * SHEET.0 + x) * 4) as usize]
+    }
+    /// The columns of a part that have anything on them.
+    fn trim(&self, (left, top, width, height): Cut) -> Cut {
+        let used = |x: &u32| (top..top + height).any(|y| self.ink(*x, y) > 40);
+        let mut columns = left..left + width;
+        let first = columns.find(used).unwrap_or(left);
+        let last = columns.rfind(used).unwrap_or(first);
+        (first, top, last + 1 - first, height)
+    }
+    fn stamp(&mut self, (left, top, width, height): Cut, x: u32, y: u32, color: [u8; 3]) {
+        for row in 0..height {
+            for column in 0..width {
+                let ink = f32::from(self.ink(left + column, top + row)) / 255.0;
+                self.dot(x + column, y + row, color, ink);
+            }
+        }
+    }
+    /// Digits have the same width, so that a number does not jump while it changes.
+    fn text(&mut self, text: &str, size: (u32, u32), middle: u32, y: u32, color: [u8; 3]) {
+        let top = if size == LARGE { 0 } else { LARGE.1 };
+        let digit = size.0 * 3 / 4;
+        let signs: Vec<_> = text
+            .chars()
+            .map(|c| {
+                let Some(at) = SIGNS.iter().position(|sign| *sign == c) else {
+                    return (None, digit);
+                };
+                let cell = (at as u32 * size.0, top, size.0, size.1);
+                if at < 10 {
+                    let edge = (size.0 - digit) / 2;
+                    return (Some((cell.0 + edge, top, digit, size.1)), digit);
+                }
+                let cut = self.trim(cell);
+                (Some(cut), cut.2 + size.0 / 8)
+            })
+            .collect();
+        let whole: u32 = signs.iter().map(|(_, width)| width).sum();
+        let mut x = middle.saturating_sub(whole / 2);
+        for (cut, width) in signs {
+            match cut {
+                Some(cut) => self.stamp(cut, x + (width - cut.2) / 2, y, color),
+                // Not known.
+                None => {
+                    for row in 0..size.1 / 14 {
+                        for column in 0..width * 2 / 3 {
+                            self.dot(x + width / 6 + column, y + size.1 / 2 + row, SOFT, 1.0);
+                        }
+                    }
+                }
+            }
+            x += width;
+        }
+    }
+    fn word_cut(&self, word: u32) -> Cut {
+        let top = LARGE.1 + SMALL.1;
+        let cell = (word % 4 * WORD.0, top + word / 4 * WORD.1, WORD.0, WORD.1);
+        self.trim(cell)
+    }
+    fn word(&mut self, word: u32, y: u32, color: [u8; 3]) {
+        let cut = self.word_cut(word);
+        self.stamp(cut, SIDE / 2 - cut.2 / 2, y, color);
+    }
+    fn at_left(&mut self, word: u32, x: u32, y: u32, color: [u8; 3]) {
+        let cut = self.word_cut(word);
+        self.stamp(cut, x, y, color);
+    }
+    fn gauge(&mut self, word: Word, level: Option<u8>, unit: &str, color: [u8; 3]) {
+        self.ring(level.unwrap_or(0), color);
+        let text = level.map_or("--".into(), |n| format!("{n}{unit}"));
+        self.text(&text, LARGE, 120, 66, INK);
+        self.word(word as u32, 164, SOFT);
+    }
+    /// Three quarters of a circle, open below, filled clockwise.
+    fn ring(&mut self, percent: u8, color: [u8; 3]) {
+        const RADIUS: f32 = 106.0;
+        const HALF: f32 = 6.0;
+        let point = |turn: f32| {
+            let (sin, cos) = (turn - 135.0).to_radians().sin_cos();
+            (RADIUS * sin, -RADIUS * cos)
+        };
+        let end = f32::from(percent.min(100)) * 2.7;
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let (dx, dy) = (x as f32 - 119.5, y as f32 - 119.5);
+                let away = dx.hypot(dy);
+                if (away - RADIUS).abs() > HALF + 1.0 {
+                    continue;
+                }
+                // Degrees from where it begins, lower left.
+                let turn = (dx.atan2(-dy).to_degrees() + 135.0).rem_euclid(360.0);
+                let mut part = |to: f32, color| {
+                    let near = |(px, py): (f32, f32)| (dx - px).hypot(dy - py);
+                    let off = if turn <= to {
+                        (away - RADIUS).abs()
+                    } else {
+                        near(point(0.0)).min(near(point(to)))
+                    };
+                    let strength = (HALF + 0.5 - off).clamp(0.0, 1.0);
+                    self.dot(x, y, color, strength);
+                };
+                part(270.0, RAIL);
+                if percent > 0 {
+                    part(end, color);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reader(level: Option<(u8, bool)>) -> Arc<VolumeReader> {
+        Arc::new(Box::new(move || level))
+    }
+
+    #[test]
+    fn every_value_has_a_picture_of_its_own_that_fits_the_round_screen() {
+        let pen = Pen::new().unwrap();
+        let clock = |minute, weekday| {
+            Reading::Clock(Clock {
+                month: 12,
+                day: 26,
+                weekday,
+                hour: 23,
+                minute,
+            })
+        };
+        let mut all = vec![clock(58, 6), clock(59, 6), clock(58, 0)];
+        for level in [None, Some(0), Some(7), Some(45), Some(100)] {
+            all.push(Reading::Percent(Word::Volume, level));
+            all.push(Reading::Percent(Word::Muted, level));
+            all.push(Reading::Degrees(Word::CpuTemperature, level));
+            all.push(Reading::Temperatures(level, Some(88)));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for reading in all {
+            let image = pen.draw(&reading).unwrap();
+            let target =
+                DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
+            let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
+            for (at, pixel) in frame.bytes().chunks(4).enumerate() {
+                let (x, y) = (at as f32 % 240.0 - 119.5, (at / 240) as f32 - 119.5);
+                assert!(
+                    x.hypot(y) < 118.0 || pixel[..3] == PAPER,
+                    "{reading:?} at {x} {y}"
+                );
+            }
+            if let Some(folder) = std::env::var_os("MASTERHUB_DIAL_SAMPLES") {
+                let path = std::path::Path::new(&folder).join(format!("{}.png", seen.len()));
+                let file = std::fs::File::create(path).unwrap();
+                let mut encoder = png::Encoder::new(file, SIDE, SIDE);
+                encoder.set_color(png::ColorType::Rgba);
+                let mut writer = encoder.write_header().unwrap();
+                writer.write_image_data(frame.bytes()).unwrap();
+            }
+            assert!(seen.insert(frame.key()), "{reading:?}");
+        }
+    }
+
+    #[test]
+    fn virtual_mode_and_tests_never_ask_this_computer() {
+        let gauges = Gauges::new(true, true, reader(Some((9, true))));
+        assert!(gauges.thread.is_none());
+        assert_eq!(gauges.volume(), Reading::Percent(Word::Volume, Some(50)));
+        let gauges = Gauges::new(false, false, reader(Some((9, true))));
+        assert!(gauges.thread.is_none());
+        assert_eq!(gauges.volume(), Reading::Percent(Word::Muted, Some(9)));
+        let none = Reading::Degrees(Word::CpuTemperature, None);
+        assert_eq!(gauges.read(DialFace::CpuTemperature), none);
+    }
+}

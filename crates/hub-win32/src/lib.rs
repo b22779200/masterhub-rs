@@ -5,14 +5,20 @@
 //! - Native desktop action execution (`Win32ActionBackend`: SendInput, Core Audio, URL/App launch)
 //! - Gentle read-only official MasterHUB coexistence detection (`OfficialSoftwareProbe`)
 
+pub mod apps;
 pub mod audio;
 pub mod audio_endpoints;
+pub mod brightness;
 pub mod coexistence;
 pub mod console;
 pub mod foreground;
 pub mod hid;
 pub mod keys;
+pub mod media;
 pub mod privacy;
+pub mod sensors;
+pub mod text;
+pub mod transcode;
 pub mod tray_win32;
 #[cfg(any(windows, test))]
 mod volume_bar;
@@ -22,7 +28,6 @@ pub use hid::{Win32HidDiscovery, COOLER_MASTER_VID};
 pub use privacy::{is_safe_web_url, OpaqueIdHasher};
 
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, MediaCommand};
-use std::process::Command;
 
 /// Native Windows `ActionBackend` requiring zero UAC elevation.
 #[derive(Debug, Default)]
@@ -39,8 +44,10 @@ impl ActionBackend for Win32ActionBackend {
                 })
             }
             ActionKind::Media { command } => {
-                let vk = keys::media_command_to_vk(command);
-                keys::send_single_vk(vk)?;
+                if !media::send_command(command) {
+                    let vk = keys::media_command_to_vk(command);
+                    keys::send_single_vk(vk)?;
+                }
                 Ok(ActionOutcome {
                     executed: true,
                     summary: match command {
@@ -78,10 +85,7 @@ impl ActionBackend for Win32ActionBackend {
                         "empty program path".to_string(),
                     ));
                 }
-                Command::new(program)
-                    .args(args)
-                    .spawn()
-                    .map_err(|e| ActionError::ExecutionFailed(format!("launch failed: {e}")))?;
+                apps::open(program, args)?;
                 Ok(ActionOutcome {
                     executed: true,
                     summary: "已打開程式".to_string(),
@@ -93,7 +97,22 @@ impl ActionBackend for Win32ActionBackend {
             }),
             ActionKind::SetBrightness { level } => Ok(ActionOutcome {
                 executed: true,
-                summary: format!("亮度 {level}%：引擎還不會真的調整"),
+                summary: brightness::change(brightness::Change::To(*level))?,
+            }),
+            ActionKind::StepBrightness { step } => Ok(ActionOutcome {
+                executed: true,
+                summary: brightness::change(brightness::Change::By(*step))?,
+            }),
+            ActionKind::TypeText { text } => {
+                keys::send_unicode_text(text)?;
+                Ok(ActionOutcome {
+                    executed: true,
+                    summary: "已輸入常用文字".to_string(),
+                })
+            }
+            ActionKind::Timer { .. } => Ok(ActionOutcome {
+                executed: true,
+                summary: "計時器已切換".to_string(),
             }),
             ActionKind::ExternalPlugin { plugin_id, .. } => Err(ActionError::ExecutionFailed(
                 format!("external plugin '{plugin_id}' requires Phase 2 plugin host"),

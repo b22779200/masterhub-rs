@@ -11,17 +11,28 @@ export const MODULES = {
 export const BASE = 'M0064';
 export const HAS_SCREEN = ['M4315', 'M131E'];
 export const cid = (model, index) => `${model}:${index}`;
-export const parseCid = id => { const [model, index] = id.split(':'); return { model, index: Number(index) }; };
+// `M003K:1` is a control, `M003K:1:press` one movement of it.
+export const parseCid = id => { const [model, index, way] = id.split(':'); return { model, index: Number(index), way }; };
+// The movements that can do different things, as the engine calls them (`gesture`): increase is right or up.
+const TURN = ['increase', 'decrease'];
+export const WAYS = {
+  M4315: ['press', 'long_press', 'double_press'],
+  M003K: [...TURN, 'press', 'long_press', 'double_press'],
+  M131E: [...TURN, 'press', 'long_press', 'double_press'],
+  M032LE: TURN
+};
+export const wayName = (model, way) => (model === 'M032LE'
+  ? { increase: '往上滾', decrease: '往下滾' }
+  : model === 'M4315'
+    ? { press: '按一下', long_press: '長按', double_press: '連按兩下' }
+    : { increase: '右轉', decrease: '左轉', press: '按下', long_press: '長按', double_press: '連按兩下' })[way];
 // Which knob on the picture answers to index 0, 1 and 2 of the three knobs, seen on the upright module.
 // This is the only place that says so: the picture, the click areas and the names all follow it.
-// Corrected after two tries on hardware (2026-12-25) that agree: from left to right the knobs reported 2, 1, 0,
-// and two knobs set to louder and quieter were the other way round than drawn. Not confirmed since the correction.
-export const KNOB_PLACES = ['lower-right', 'top', 'lower-left'];
+// The same as in the notes of cmh-sdk (experiment 0009): 0 left, 1 right, 2 the single knob. It also fits the first
+// try here (2026-12-25), where only the two lower knobs were the other way round than drawn. Confirmed on hardware on 2026-12-26.
+export const KNOB_PLACES = ['lower-left', 'lower-right', 'top'];
 // What nobody has tried on real modules yet (as of 2026-12-25). Shown wherever the module is set up.
-export const UNTRIED = {
-  M131E: '螢幕旋鈕的旋轉、按壓、顏色圖和亮度，在真的裝置上已通過；圖片方向還沒確認。',
-  M003K: '三顆旋鈕的位置已依實機結果更正，請再試一次確認。'
-};
+export const UNTRIED = {};
 // The names hold for every direction a module can be turned to, so they do not say left or right.
 export function controlName(id) {
   const { model, index } = parseCid(id);
@@ -72,10 +83,15 @@ const list = [
   ['streamlabs-switch_scene', '換場景', '換場景', 'video', 'green', 'Streamlabs', () => service('streamlabs', 'switch_scene', { scene: '' }), true],
   ['streamlabs-toggle_stream', '開始或停止直播', '直播', 'radio', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_stream')],
   ['streamlabs-toggle_record', '開始或停止錄影', '錄影', 'circle-dot', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_record')],
-  ['streamlabs-toggle_source_mute', '某個聲音來源靜音', '來源靜音', 'mic-off', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true]
+  ['streamlabs-toggle_source_mute', '某個聲音來源靜音', '來源靜音', 'mic-off', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true],
+  ['launch_app', '打開程式', '打開程式', 'app-window', 'blue', '電腦操作', () => ({ type: 'launch_app', program: '', args: [] }), true],
+  ['set_brightness', '電腦螢幕亮度', '螢幕亮度', 'sun', 'amber', '電腦操作', () => ({ type: 'set_brightness', level: 50 }), true],
+  ['brighter', '電腦螢幕亮一點', '亮一點', 'sun', 'amber', '電腦操作', () => ({ type: 'step_brightness', step: 10 })],
+  ['dimmer', '電腦螢幕暗一點', '暗一點', 'sun', 'white', '電腦操作', () => ({ type: 'step_brightness', step: -10 })],
+  ['type_text', '打出常用文字', '常用文字', 'keyboard', 'violet', '電腦操作', () => ({ type: 'type_text', text: '' }), true],
+  ['timer', '倒數計時或番茄鐘', '計時器', 'history', 'amber', '更多', () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
-export const OTHER = { launch_app: { id: 'launch_app', name: '打開程式', icon: 'app-window', color: 'blue' }, set_brightness: { id: 'set_brightness', name: '調整亮度', icon: 'sun', color: 'amber' } };
 export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
 
 /** The block that an action of a saved profile belongs to. */
@@ -90,10 +106,88 @@ export function blockOf(action) {
     const simple = (action.type === 'audio' ? ['mic', 'louder', 'quieter'] : ['copy', 'paste', 'undo', 'shot']).map(id => ACTIONS[id]);
     return simple.find(({ make }) => { const a = make(); return JSON.stringify(a.type === 'audio' ? [a.target, a.op] : a.keys) === same; }) || ACTIONS[action.type === 'audio' ? 'volume' : 'keyboard'];
   }
-  return { open_url: ACTIONS.web, switch_profile: ACTIONS.page }[action.type] || OTHER[action.type] || UNKNOWN;
+  if (action.type === 'step_brightness') return action.step < 0 ? ACTIONS.dimmer : ACTIONS.brighter;
+  return { open_url: ACTIONS.web, switch_profile: ACTIONS.page }[action.type] || ACTIONS[action.type] || UNKNOWN;
 }
-/** Everything that the usual picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
-export const lookOf = binding => `1|${blockOf(binding.action).id}|${[...binding.label].slice(0, 16).join('')}`;
+/** The name as the key shows it, empty if the user does not want it there. */
+export const nameOn = binding => binding.hide_name ? '' : binding.label;
+/** Everything that the drawn picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
+export const lookOf = binding => { const name = [...nameOn(binding)].slice(0, 16).join(''); return `${binding.model === 'M131E' ? 'r1' : 1}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
+/** The binding with the name and the picture of a control. The same as `Profile::face` in hub-flow. */
+export const faceOf = (bindings, model, index) => [undefined, ...TURN, 'press', 'long_press', 'double_press'].map(way => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === way)).find(Boolean);
+/** What an action for every movement does on one of them: a step follows the direction. The same as `Gesture::turned` in hub-flow. */
+export function turnedAction(action, way) {
+  if (action.type === 'step_brightness' && TURN.includes(way)) return { ...action, step: way === 'increase' ? Math.abs(action.step) : -Math.abs(action.step) };
+  const step = action.type === 'audio' && action.op.StepPercent;
+  return step && TURN.includes(way) ? { ...action, op: { StepPercent: way === 'increase' ? Math.abs(step) : -Math.abs(step) } } : structuredClone(action);
+}
+// One binding for every movement, as older versions made it, seen as the one for `way`. The first keeps the name and the picture.
+function forWay(all, way, config) {
+  const action = turnedAction(all.action, way), first = way === TURN[0], b = { ...all, gesture: way, action, label: first ? all.label : labelFor(action, config) };
+  if (!first) { delete b.picture; delete b.hide_name; }
+  return b;
+}
+/** What a control shows, or what one movement of it does. */
+export function bindingOf(bindings, id, config) {
+  const { model, index, way } = parseCid(id); if (!way) return faceOf(bindings, model, index);
+  const own = gesture => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === gesture), all = own(undefined);
+  if (way === 'long_press' || way === 'double_press') return own(way);
+  if (model === 'M4315' && way === 'press') return own('press') || all;
+  return own(way) || all && forWay(all, way, config);
+}
+/** Changes the bindings of one control; one for every movement becomes one for each first. The name and the picture stay with the control. */
+export function editControl(bindings, id, config, edit) {
+  const { model, index } = parseCid(id), mine = b => b.model === model && b.control_index === index, all = WAYS[model] && model !== 'M4315' && bindings.find(b => mine(b) && !b.gesture);
+  if (all) {
+    const baseWays = WAYS[model].filter(way => way !== 'long_press' && way !== 'double_press');
+    const own = baseWays.filter(way => !bindings.some(b => mine(b) && b.gesture === way)).map(way => forWay(all, way, config));
+    bindings.splice(bindings.indexOf(all), 1, ...own);
+  }
+  const face = faceOf(bindings, model, index), was = face && structuredClone(face); edit(bindings);
+  const now = faceOf(bindings, model, index); if (!was || !now || now.gesture === was.gesture) return;
+  for (const b of bindings.filter(mine)) { delete b.picture; delete b.hide_name; }
+  if (was.picture) now.picture = was.picture; if (was.hide_name) now.hide_name = true;
+  if (was.label !== labelFor(was.action, config)) now.label = was.label;
+}
+/** What the screen dial shows for a moment after a movement, as if it were a control of its own; undefined if there is nothing to tell. The same as `moved_face` in pictures.rs. */
+export function movedFace(bindings, way) {
+  const own = gesture => bindings.find(b => b.model === 'M131E' && (b.gesture ?? undefined) === gesture), face = faceOf(bindings, 'M131E', 0), mine = own(way), all = own(undefined); if (!face) return undefined;
+  let shown = mine && { ...mine };
+  if (!mine) { if (!all) return undefined; shown = { ...all, action: turnedAction(all.action, way) }; if (blockOf(shown.action) === blockOf(all.action)) return undefined; }
+  // The name of the whole dial says nothing about one movement.
+  if (!mine || mine === face) { const block = blockOf(shown.action); shown.label = block.short || block.name; }
+  delete shown.picture; delete shown.hide_name; if (shown.moved_picture) shown.picture = shown.moved_picture; if (face.hide_name) shown.hide_name = true;
+  return shown;
+}
+/** Which number the screen dial shows while this movement changes it: `volume`, `brightness` or null. The same as `level_of` in pictures.rs. */
+export function movedLevel(bindings, way) {
+  const own = gesture => bindings.find(b => b.model === 'M131E' && (b.gesture ?? undefined) === gesture), mine = own(way), { action } = mine || own(undefined) || {};
+  if (!action || mine?.moved_picture) return null;
+  return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
+}
+/** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
+export const DIAL_FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量']];
+const heat = degrees => degrees === null ? 'soft' : degrees >= 90 ? 'red' : degrees >= 80 ? 'amber' : 'green';
+/** The picture of a number as the engine draws it (gauges.rs), for `dialFace` in deck.js. `level`: a number or null. */
+export const levelReading = (word, level, muted = false) => ({ word: muted ? '靜音' : word, text: level === null ? '--' : `${level}%`, level: level ?? 0, color: muted ? 'red' : 'cyan' });
+/** `known`: { volume: { percent, muted }, readings, nowPlaying }, as the engine tells them. */
+export function readingOf(face, { volume, readings, nowPlaying, marqueeSpeed }, now = new Date()) {
+  if (face === 'clock') return { day: `星期${'日一二三四五六'[now.getDay()]}`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, date: `${now.getMonth() + 1}/${now.getDate()}` };
+  if (face === 'volume') return levelReading('音量', volume?.percent ?? null, !!volume?.muted);
+  if (face === 'now_playing') return { nowPlaying: true, title: nowPlaying?.title || '目前沒有播歌', artist: nowPlaying?.artist || '', playing: !!nowPlaying?.playing, cover: nowPlaying?.cover_base64 || null, marqueeSpeed: marqueeSpeed || 'normal', color: nowPlaying?.playing ? 'green' : 'soft' };
+  const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
+  if (face === 'temperatures') return { two: [{ word: 'CPU', ...degrees('cpu_temperature') }, { word: 'GPU', ...degrees('gpu_temperature') }] };
+  const word = { cpu_temperature: 'CPU 溫度', gpu_temperature: 'GPU 溫度', cpu_load: 'CPU 使用率', gpu_load: 'GPU 使用率', memory: '記憶體' }[face];
+  return /_temperature$/.test(face) ? { word, level: get(face) ?? 0, ...degrees(face) } : levelReading(word, get(face));
+}
+/** A volume or a brightness goes where a fader is. The same as `slid` in hub-flow. */
+export const slides = action => !!action && (action.type === 'audio' && action.op.SetPercent !== undefined || action.type === 'set_brightness');
+/** The lights that can have a colour, including the base, knobs and faders. The same as `Light::all_exist` in hub-flow. */
+export const HAS_LIGHTS = ['M0064', 'M003K', 'M005S'];
+/** A knob or roller for the volume: right or up is louder, left or down is quieter, pressing mutes. */
+export const volumeWays = model => WAYS[model].filter(way => way !== 'long_press' && way !== 'double_press').map(way => way === 'press' ? { gesture: way, label: '靜音', action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? '音量' : '小聲', action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
+/** The same for how bright the screens of the computer are. Pressing keeps what it does. */
+export const brightnessWays = () => TURN.map(way => ({ gesture: way, label: way === 'increase' ? '亮度' : '暗一點', action: { type: 'step_brightness', step: way === 'increase' ? 10 : -10 } }));
 export const pageName = page => !page ? '不存在的一組' : page.name === 'Default' ? '我的日常' : page.name;
 const host = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 function targetName(target) {
@@ -101,11 +195,15 @@ function targetName(target) {
   if (target.NamedEndpoint !== undefined) return target.NamedEndpoint;
   return { DefaultOutput: '電腦', DefaultInput: '麥克風', ForegroundApp: '目前視窗的程式' }[target] || '聲音';
 }
+/** What the programs of this computer are called, by what starts them. The page fills it. */
+export const programs = new Map();
+export const programName = program => programs.get(program) || (/^shell:/i.test(program) ? '' : program.replace(/^.*[\\/]/, '').replace(/\.(exe|lnk)$/i, ''));
 export const waitText = ms => ms < 1000 ? `等 ${ms} 毫秒` : `等 ${ms / 1000} 秒`;
-/** One action in plain words. */
-export function describe(action, config) {
+/** One action in plain words. `model`: where it is, because a fader decides about the level itself. */
+export function describe(action, config, model) {
   const block = blockOf(action);
   if (action.steps) return `連續做 ${action.steps.filter(step => step.action).length} 件事`;
+  if (model === 'M005S' && slides(action)) return `${action.type === 'audio' ? `${targetName(action.target)}音量` : '電腦螢幕亮度'}跟著推桿，推到哪裡就是多少`;
   switch (action.type) {
     case 'hotkey': return block.id === 'keyboard' ? `按 ${action.keys.join(' + ')}` : block.name;
     case 'audio': {
@@ -116,8 +214,15 @@ export function describe(action, config) {
     }
     case 'open_url': return `打開 ${host(action.url)}`;
     case 'switch_profile': return `換到「${pageName(config.profiles.find(p => p.id === action.profile_id))}」`;
-    case 'launch_app': return `打開程式 ${action.program}`;
-    case 'set_brightness': return `亮度設成 ${action.level}%（引擎還不會真的調整）`;
+    case 'launch_app': return action.program ? `打開 ${programName(action.program) || '選好的程式'}` : '打開程式';
+    case 'set_brightness': return `電腦螢幕亮度調到 ${action.level}%`;
+    case 'step_brightness': return `電腦螢幕${action.step < 0 ? '調暗' : '調亮'} ${Math.abs(action.step)}%`;
+    case 'type_text': return action.text ? `打出「${[...action.text].slice(0, 18).join('')}${action.text.length > 18 ? '…' : ''}」` : '打出常用文字';
+    case 'timer': {
+      const m = Math.floor((action.seconds || 0) / 60), s = (action.seconds || 0) % 60;
+      const span = m > 0 && s === 0 ? `${m} 分鐘` : `${m} 分 ${s} 秒`;
+      return `${action.mode === 'pomodoro' ? '番茄鐘' : '倒數計時'} ${span}（時間到閃燈）`;
+    }
     case 'external_plugin': {
       const field = NAME_FIELDS[block.id]?.[0], app = SERVICES[action.plugin_id] || action.plugin_id;
       return `${app}：${block === UNKNOWN ? action.action : block.name.replace(/^Discord /, '')}${field ? `「${action.payload?.[field] || '還沒填'}」` : ''}`;
@@ -131,6 +236,10 @@ export function labelFor(action, config) {
   if (action.type === 'open_url') return cut(host(action.url).split('.').slice(-3)[0]);
   if (action.type === 'switch_profile') return cut(pageName(config.profiles.find(p => p.id === action.profile_id)));
   if (action.type === 'audio' && action.op.SwitchDefaultOutput) return cut(action.op.SwitchDefaultOutput);
+  if (action.type === 'audio' && action.op.SetPercent !== undefined && action.target !== 'DefaultOutput') return cut(targetName(action.target).replace(/\.exe$/i, ''));
+  if (action.type === 'launch_app') return cut(programName(action.program) || block.short);
+  if (action.type === 'type_text') return cut(action.text?.trim() || block.short);
+  if (action.type === 'timer') return action.mode === 'pomodoro' ? '番茄鐘' : `${Math.max(1, Math.round((action.seconds || 60) / 60))}分計時`;
   if (action.type === 'hotkey' && block.id === 'keyboard') return cut(action.keys.join('+'));
   const field = NAME_FIELDS[block.id]?.[0];
   return field && action.payload[field] ? cut(action.payload[field]) : block.short || block.name;
@@ -148,6 +257,13 @@ export function problem(action, config) {
     const bad = action.keys.find(key => !KEY_NAMES.test(key));
     return bad ? `不認得「${bad}」這個鍵。可以用英文字母、數字、F1 到 F24、Ctrl、Alt、Shift、Win 和方向鍵。` : '';
   }
+  if (action.type === 'launch_app') return action.program.trim() ? '' : '請先選一個程式。';
+  if (action.type === 'type_text') {
+    if (!action.text?.trim()) return '請輸入要打出的常用文字。';
+    if ([...action.text].length > 500) return '常用文字最多 500 個字。';
+    return '';
+  }
+  if (action.type === 'timer') return action.seconds >= 5 && action.seconds <= 86400 ? '' : '計時時間請設在 5 秒到 24 小時之間。';
   if (action.type === 'switch_profile') return config.profiles.some(p => p.id === action.profile_id) ? '' : '請選一組要換過去的按鍵。';
   if (action.type === 'audio') {
     if (action.op.SwitchDefaultOutput === '') return '請選一個耳機或喇叭。';
@@ -159,8 +275,9 @@ export function problem(action, config) {
 
 /* ---------- trying: a computer that exists only in this page ---------- */
 export const newComputer = () => ({ volumes: { 電腦: 50, 麥克風: 50 }, muted: {}, playing: false, output: '', live: false, record: false, scene: '', note: '' });
-/** Changes `pc` as the saved action would change the computer. Returns what to tell, and the page to go to. */
-export function simulate(action, pc, config) {
+/** Changes `pc` as the saved action would change the computer. `at`: where the fader stands. Returns what to tell, and the page to go to. */
+export function simulate(action, pc, config, at) {
+  if (at !== undefined && slides(action)) action = action.type === 'audio' ? { ...action, op: { SetPercent: at } } : { ...action, level: at };
   const say = text => { pc.note = text; return { text }; };
   switch (action.type) {
     case 'media':
@@ -187,7 +304,10 @@ export function simulate(action, pc, config) {
       if (payload.scene) { pc.scene = payload.scene; return { text: `${app} 換到場景「${pc.scene}」` }; }
       return say(`會${app ? `請 ${describe(action, config).replace('：', ' ')}` : '執行外掛動作'}`);
     }
-    case 'set_brightness': return say('亮度動作還不能用，不會有變化');
+    case 'set_brightness': case 'step_brightness': {
+      pc.volumes['螢幕亮度'] = Math.max(5, Math.min(100, action.level ?? (pc.volumes['螢幕亮度'] ?? 50) + action.step));
+      return { text: `螢幕亮度 ${pc.volumes['螢幕亮度']}%` };
+    }
     default: return say(`會${describe(action, config)}`);
   }
 }

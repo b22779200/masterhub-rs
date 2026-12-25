@@ -43,7 +43,8 @@ fn modules_sit_only_where_their_contacts_meet() {
 /// The engine has to find the picture that the page drew for a key.
 #[test]
 fn page_and_engine_agree_on_the_picture_of_a_key() {
-    use hub_daemon::pictures::{look_of, BLOCKS};
+    use hub_daemon::pictures::{look_of, moved_face, BLOCKS};
+    use hub_flow::Gesture;
     if Command::new("node").arg("--version").output().is_err() {
         assert!(std::env::var_os("CI").is_none(), "CI has to run this");
         return;
@@ -67,5 +68,14 @@ fn page_and_engine_agree_on_the_picture_of_a_key() {
     for pair in bindings {
         let binding: hub_flow::Binding = serde_json::from_value(pair[0].clone()).unwrap();
         assert_eq!(pair[1], look_of(&binding), "{binding:?}");
+    }
+    let pages = page["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 8);
+    for pair in pages {
+        let page = serde_json::json!({"id": "a", "name": "A", "bindings": pair[0]});
+        let page: hub_flow::Profile = serde_json::from_value(page).unwrap();
+        let ways = [Gesture::Increase, Gesture::Decrease, Gesture::Press];
+        let looks = ways.map(|way| moved_face(&page, way).map(|face| look_of(&face)));
+        assert_eq!(pair[1], serde_json::json!(looks), "{page:?}");
     }
 }

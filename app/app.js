@@ -1,7 +1,8 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
-import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase } from './deck.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, editControl, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
-import { MAX_FILE_MB, drawFace, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
+import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
+import { FPS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, framesOf, makeWall, coverOf } from './wall.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -22,24 +23,49 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 // `config` is what the page shows; `confirmed` is what the engine last said it saved.
 let config = null, confirmed = null, native = false, connected = false, busy = false, version = '';
 let devices = [], devicesKnown = false, detected = null, trayPaused = false, protectedMode = false, recording = false;
+// `places`: where the engine says the modules sit, by model; empty while it does not know.
+let places = {}, standing;
 let { layout, repaired } = loadLayout(), layoutBefore = null, layoutStored = true;
-const ui = { adv: false, mode: 'edit', view: 'home', sel: null, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null };
+const ui = { adv: false, mode: 'edit', view: 'home', sel: null, way: null, moment: false, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
 let pc = newComputer(), turns = {}, faders = {}, log = [];
 // The user's own pictures by name, `null` while one is missing, and `cut` for the one that is being cut.
 const images = new Map();
 let cut = null, activity = { events: [], volume: null, panels: [] };
+let liveState = { muted: false, volume_percent: null, temperature_c: null, timers: [], flashing: false, now_playing: null };
+
+// The walls: what the engine has and the first picture of each, the picture or film that is being prepared, and how far that is.
+let wall = null, film = null, making = null; const covers = new Map();
+// How bright the screens are, and what can be opened or makes a sound on this computer. `null` until somebody needs it.
+let bright = null, apps = null, loud = [];
 
 const trying = () => ui.mode === 'try';
 const pageId = () => trying() ? ui.tryPage : config.active_profile_id;
 const page = () => config?.profiles.find(p => p.id === pageId());
-const find = id => { const { model, index } = parseCid(id); return page()?.bindings.find(b => b.model === model && b.control_index === index); };
+const find = id => page() && bindingOf(page().bindings, id, config);
+// `ui.sel` is the control that is being set, `ui.way` the movement of it, `null` for keys and faders.
+const acting = () => ui.way ? `${ui.sel}:${ui.way}` : ui.sel;
+const pageOf = next => next.profiles.find(p => p.id === next.active_profile_id);
+/** Whose picture is being looked at: the one of the control, or the one that a movement of the dial shows for a moment. */
+const pictured = () => ui.moment && parseCid(ui.sel).model === 'M131E' ? acting() : ui.sel;
+const faceFor = id => { const { way } = parseCid(id); return way ? page() && movedFace(page().bindings, way) || find(id) : find(id); };
+const lightOf = (model, zone) => page()?.lights?.find(l => l.model === model && l.zone === zone);
+const hexOf = light => light && `#${light.color.map(n => n.toString(16).padStart(2, '0')).join('')}`;
+const manyColours = light => ['cycling', 'rainbow', 'by_temperature', 'by_volume'].includes(light?.effect);
+/** What the dial shows by itself now, in the form of `readingOf`; undefined while it shows a picture. */
+function dialReading() {
+  const p = page(); if (!p) return undefined;
+  if (flash?.id === 'M131E:0') { if (flash.reading) return flash.reading; if (movedFace(p.bindings, flash.way)) return undefined; }
+  return p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing, marqueeSpeed: p.marquee_speed || 'normal' } : { ...activity, nowPlaying: liveState.now_playing, marqueeSpeed: p.marquee_speed || 'normal' });
+}
+/** Changes the binding with this id, if there is one. */
+const editBinding = (next, id, edit, bindings = pageOf(next).bindings) => { if (parseCid(id).way) return editControl(bindings, id, next, all => { const b = bindingOf(all, id, next); if (b) edit(b); }); const b = bindingOf(bindings, id, next); if (b) edit(b); };
 const awaiting = b => !!(b?.awaiting_import_consent || b?.action.awaiting_import_consent);
 // What was found last; a failed look does not mean that nothing is connected.
 const connectedModels = () => detected || new Set();
 const stateOf = model => layout.preview.includes(model) && !connectedModels().has(model) ? 'preview' : !devicesKnown ? 'unknown' : !connectedModels().has(model) ? 'preview' : devices.some(d => d.model === model && d.simulated) ? 'simulated' : 'on';
 const stateText = model => !devicesKnown ? '無法確認' : connectedModels().has(model) ? STATES[stateOf(model)][1] : '還沒接上';
-const pictureOf = id => { if (cut?.id === id && cut.page === pageId()) return 'cut'; const name = find(id)?.picture; return images.get(name) ? name : ''; };
+const pictureOf = id => { if (cut?.id === id && cut.page === pageId()) return 'cut'; const name = faceFor(id)?.picture; return images.get(name) ? name : ''; };
 
 function toast(text) { $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').classList.remove('on'), 3600); }
 function status(text, error = false, saved = false) {
@@ -96,39 +122,64 @@ function undo() {
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
   queueSave(); refresh(); renderPanel(); toast('已復原');
 }
-addEventListener('beforeunload', event => { if (dirty || sending || recording || cut?.busy) event.preventDefault(); });
+addEventListener('beforeunload', event => { if (dirty || sending || recording || cut?.busy || making) event.preventDefault(); });
 
 /* ---------- key bindings ---------- */
 function bind(id, action, label) {
-  const { model, index: control_index } = parseCid(id);
-  return change(next => {
-    const bindings = next.profiles.find(p => p.id === next.active_profile_id).bindings, at = bindings.findIndex(b => b.model === model && b.control_index === control_index);
-    const binding = { model, control_index, label: label ?? labelFor(action, next), action, awaiting_import_consent: false };
-    if (bindings[at]?.picture) binding.picture = bindings[at].picture;
-    if (at < 0) bindings.push(binding); else bindings[at] = binding;
-  });
+  const { model, index: control_index, way } = parseCid(id);
+  return change(next => editControl(pageOf(next).bindings, id, next, bindings => {
+    const old = bindingOf(bindings, id, next), binding = { model, control_index, label: label ?? labelFor(action, next), action, awaiting_import_consent: false };
+    if (way && !(model === 'M4315' && way === 'press')) binding.gesture = way;
+    if (old?.picture) binding.picture = old.picture;
+    if (old?.moved_picture) binding.moved_picture = old.moved_picture;
+    if (old?.hide_name) binding.hide_name = true;
+    if (old) bindings[bindings.indexOf(old)] = binding; else bindings.push(binding);
+  }));
 }
 /** Changes the action of a control that is already set; whether it still needs permission stays as it was. */
 function editAction(id, action) {
-  return change(next => {
-    const { model, index } = parseCid(id), binding = next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => b.model === model && b.control_index === index);
+  return change(next => editBinding(next, id, binding => {
     if (!action.steps && !binding.action.steps && binding.label === labelFor(binding.action, next)) binding.label = labelFor(action, next);
     binding.action = action;
+  }));
+}
+/** Sets a whole knob or roller up for the volume, or for how bright the screens of the computer are. The picture stays, and so do movements that this says nothing about. */
+function bindWhole(id, what = 'volume') {
+  const { model, index: control_index } = parseCid(id), mine = b => b.model === model && b.control_index === control_index, volume = what === 'volume';
+  change(next => {
+    const p = pageOf(next); editControl(p.bindings, id, next, () => {});
+    const { picture, hide_name } = bindingOf(p.bindings, id, next) || {}, ways = (volume ? volumeWays : brightnessWays)(model).map(way => ({ model, control_index, ...way, awaiting_import_consent: false }));
+    const kept = p.bindings.filter(b => mine(b) && !ways.some(way => way.gesture === b.gesture)); for (const b of kept) { delete b.picture; delete b.hide_name; }
+    if (picture) ways[0].picture = picture; if (hide_name) ways[0].hide_name = true;
+    for (const b of ways) { const own = p.bindings.find(o => mine(o) && o.gesture === b.gesture)?.moved_picture; if (own) b.moved_picture = own; }
+    p.bindings = [...p.bindings.filter(b => !mine(b)), ...ways, ...kept];
   });
+  Object.assign(ui, { pending: null, picking: false, step: null }); renderPanel(true);
+  const [up, down] = model === 'M032LE' ? ['往上滾', '往下滾'] : ['右轉', '左轉']; toast(volume ? `設好了：${up}變大聲，${down}變小聲${model === 'M032LE' ? '' : '，按下靜音'}` : `設好了：${up}螢幕變亮，${down}螢幕變暗`);
+}
+/** Sets what a fader is for. A program still has to be named. */
+function bindFader(what) {
+  const action = what === 'light' ? ACTIONS.set_brightness.make() : { ...ACTIONS.volume.make(), target: { out: 'DefaultOutput', in: 'DefaultInput', app: { NamedApp: '' } }[what] };
+  if (what === 'app') { Object.assign(ui, { pending: { block: ACTIONS.volume, action, adding: false }, picking: false, step: null }); renderPanel(true); return $('dynamic').querySelector('[data-field=app]')?.focus(); }
+  accept(action, false); toast('設好了，推到哪裡就是多少');
 }
 const sequenceOf = action => ({ name: '一鍵連發', steps: action ? [{ action }] : [], awaiting_import_consent: false });
 const tooLong = steps => steps.length > recordLimits.sequenceSteps || totalDelay(steps) > recordLimits.totalDelayMs;
 function editSteps(edit) {
-  const action = structuredClone(find(ui.sel).action); edit(action.steps);
+  const action = structuredClone(find(acting()).action); edit(action.steps);
   if (tooLong(action.steps)) { status('步驟太多，或等待加起來超過五分鐘。請減少一些再試。', true); return false; }
-  editAction(ui.sel, action); renderPanel(); return true;
+  editAction(acting(), action); renderPanel(); return true;
 }
 function choose(block) {
-  const current = find(ui.sel), adding = ui.step === 'add';
-  if (block.id === 'sequence') { bind(ui.sel, sequenceOf(current && !current.action.steps ? current.action : null), current?.label || '連續動作'); ui.picking = false; return renderPanel(); }
+  const current = find(acting()), adding = ui.step === 'add';
+  if (block.id === 'sequence') { bind(acting(), sequenceOf(current && !current.action.steps ? current.action : null), current?.label || '連續動作'); ui.picking = false; return renderPanel(); }
+  const fader = parseCid(ui.sel).model === 'M005S' && !adding && !current?.action.steps;
+  if (fader && ['louder', 'quieter'].includes(block.id)) return bindFader('out');
+  if (fader && ['set_brightness', 'brighter', 'dimmer'].includes(block.id)) return bindFader('light');
   const action = block.make();
   if (block.ask) {
-    if (block.id === 'volume' && parseCid(ui.sel).model !== 'M005S') action.op = { StepPercent: 5 };
+    if (block.id === 'volume' && parseCid(ui.sel).model !== 'M005S') action.op = { StepPercent: ui.way === 'decrease' ? -5 : 5 };
+    if (block.id === 'launch_app') quietly(loadApps());
     if (block.id === 'output') action.op.SwitchDefaultOutput = audioDevices.outputs.find(d => !d.ambiguous)?.name || '';
     if (block.id === 'page') action.profile_id = config.profiles.find(p => p.id !== config.active_profile_id)?.id || '';
     ui.pending = { block, action, adding }; renderPanel(true); $('dynamic').querySelector('input,select')?.focus(); return;
@@ -138,7 +189,15 @@ function choose(block) {
 function accept(action, adding) {
   const { swap } = ui;
   ui.pending = null; ui.picking = false; ui.step = null; ui.swap = null;
-  if (adding) editSteps(steps => { if (swap === null) steps.push({ action }); else steps[swap] = { action }; }); else { bind(ui.sel, action); renderPanel(true); }
+  if (adding) editSteps(steps => { if (swap === null) steps.push({ action }); else steps[swap] = { action }; });
+  else {
+    const targetId = acting(), picId = pictured();
+    bind(targetId, action);
+    renderPanel(true);
+    if (action.type === 'launch_app' && action.program && HAS_SCREEN.includes(parseCid(targetId).model) && !faceFor(picId)?.picture) {
+      quietly(applyAppIcon(picId, action.program, true));
+    }
+  }
 }
 
 /* ---------- the deck ---------- */
@@ -159,12 +218,17 @@ function buildDeck() {
 }
 function paintDeck() {
   if (!config) return;
-  paint($('deckbox'), { find, pc: trying() ? pc : null, turns, faders, pictureOf, editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
+  // While the dial shows for a moment what a movement did, so does the picture of it.
+  const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
+  paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, reading: dialReading(), editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
   fillPictures($('deckbox'));
   for (const hit of document.querySelectorAll('.hit')) {
-    const id = hit.dataset.c, b = find(id), does = b ? `${b.label}，${describe(b.action, config)}` : '還沒設定';
+    const id = hit.dataset.c, { model, index } = parseCid(id), b = find(id), ways = WAYS[model], does = !b ? '還沒設定' : ways ? `${b.label}，${ways.map(way => { const own = find(`${id}:${way}`); return `${wayName(b.model, way)}${own ? describe(own.action, config) : '還沒設定'}`; }).join('，')}` : `${b.label}，${describe(b.action, config, b.model)}`, face = id === 'M131E:0' && DIAL_FACES.find(([face]) => face === page().dial);
+    const muteAlert = liveState.muted && (b?.action?.type === 'media' && b.action.command === 'VolumeMute' || b?.action?.type === 'audio' && b.action.op === 'ToggleMute' && b.action.target === 'DefaultOutput');
+    const timerAlert = b?.action?.type === 'timer' && liveState.timers?.some(t => t.model === model && t.control_index === index && t.phase === 'flashing');
+    hit.classList.toggle('alert-active', !trying() && !!(muteAlert || timerAlert));
     hit.classList.toggle('sel', !trying() && ui.sel === id && ui.view === 'control');
-    hit.setAttribute('aria-label', `${trying() ? '試' : '改'} ${controlName(id)}，現在是：${does}`);
+    hit.setAttribute('aria-label', `${trying() ? '試' : '改'} ${controlName(id)}，現在是：${face ? `平常顯示${face[1]}，` : ''}${does}`);
   }
 }
 function fillPictures(root) {
@@ -175,8 +239,8 @@ function fillPictures(root) {
 }
 
 /* ---------- frame ---------- */
-const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
-const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
+const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['wall', 'video', '十五屏拼圖牆'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
+const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['bright', 'sun', '螢幕亮度', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
 function refresh() {
   $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
@@ -227,14 +291,14 @@ function renderPanel(top = false) {
   else {
     const active = document.activeElement, focus = active?.closest('#dynamic') && (active.dataset.do ? `[data-do="${CSS.escape(active.dataset.do)}"]` : active.dataset.field ? `[data-field="${active.dataset.field}"]` : '');
     const scroll = $('panel').scrollTop, box = $('dynamic');
-    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, arrange: renderArrange, module: renderModule }[ui.view] || renderHome)(box);
+    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, arrange: renderArrange, module: renderModule, wall: renderWall, bright: renderBright, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
     fillPictures(box); $('panel').scrollTop = scroll;
     if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
   }
   if (top) $('panel').scrollTop = 0;
 }
 function renderHome(box) {
-  box.innerHTML = head('想改什麼？', '點左邊圖上的任何一顆，就能直接改它。', '') + `<div class="homes">${HOMES.map(([view, name, title, text]) => `<button class="big" data-do="view:${view}"><span class="pic">${icon(name, 30)}</span><span><b>${title}</b><small>${text}</small></span></button>`).join('')}</div>`;
+  box.innerHTML = head('想改什麼？', '點左邊圖上的任何一顆，就能直接改它。', '') + `<div class="homes">${HOMES.map(([view, name, title, text]) => `<button class="big" data-do="${view.includes(':') ? view : `view:${view}`}"><span class="pic">${icon(name, 30)}</span><span><b>${title}</b><small>${text}</small></span></button>`).join('')}</div>`;
 }
 const pickButtons = models => models.map(m => `<h3>${MODULES[m].name}</h3><div class="row-buttons">${[...Array(MODULES[m].count).keys()].map(i => { const id = cid(m, i); return `<button data-do="select:${id}">${esc(find(id)?.label || controlName(id))}</button>`; }).join('')}</div>`).join('');
 function renderWhich(box) { box.innerHTML = head('點圖上的任何一顆', '按鍵、旋鈕、滾輪都可以。也可以從下面挑。') + pickButtons(Object.keys(MODULES).filter(m => connectedModels().has(m) || layout.shown.includes(m))); }
@@ -251,14 +315,15 @@ function renderModule(box) {
     `<div class="block"><h3>${here ? '設定這個模組' : '沒接上也能先設定、試按'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>` +
     (here || !devicesKnown ? '' : `<div class="block"><h3>怎麼接上？</h3><ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈，這裡會自己更新。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul></div>`);
 }
+const knowsPlaces = () => Object.keys(places).length > 0;
 function renderArrange(box) {
   const off = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), on = Object.keys(MODULES).filter(m => layout.shown.includes(m)), row = (m, buttons) => `<li class="${layout.shown.includes(m) ? 'tall' : ''}"><span><b>${MODULES[m].name}</b><small>${layout.shown.includes(m) ? `${STATES[stateOf(m)][1]}，${turnName(layout.at[m][2])}` : stateText(m)}</small></span><span class="gap"></span>${buttons}</li>`;
-  box.innerHTML = head('排模組位置', '讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。') +
+  box.innerHTML = head('排模組位置', knowsPlaces() ? '接上的模組會自動照實際的位置和方向擺好，移動後幾秒內就會更新，不用自己排。沒接上的也可以放上來預覽。' : '讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。') +
     `<h3>底座怎麼放？</h3><div class="seg" role="group"><button data-do="base:lying" aria-pressed="${!layout.standing}">橫放</button><button data-do="base:standing" aria-pressed="${layout.standing}">直放</button></div>
     <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">換位置</button>${turnButton(m, 'line')}<button class="line" data-do="off:${m}">拿下來</button>`)).join('') || '<li>底座是空的。</li>'}</ul></div>
     ${off.length ? `<div class="block"><h3>不在底座上</h3><ul class="plain">${off.map(m => row(m, `<button class="line" data-do="put:${m}">放上去</button>`)).join('')}</ul></div>` : ''}
-    <div class="row-buttons"><button class="main" data-do="view:home">完成</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>取消這次調整</button><button data-do="layout:default">回到預設</button></div>
-    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '電腦知道接了哪些模組，但不知道它們在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">模組只能放在接口對得上的位置，也只轉得到裝得上的方向。接口位置是照別人量的資料推算的，還沒和真的底座核對；和你的底座不一樣時，以真的為準。底座改成直放時，模組會跟著一起轉；按「回到預設」就會全部擺正。</p>`;
+    <div class="row-buttons"><button class="main" data-do="view:home">完成</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>取消這次調整</button><button data-do="layout:default">${knowsPlaces() ? '照實際位置重排' : '回到預設'}</button></div>
+    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? knowsPlaces() ? '如果和桌上不一樣，可以自己拖；下次真的移動那個模組時，會再照實際位置擺。' : '現在讀不到模組在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">模組只能放在接口對得上的位置，也只轉得到裝得上的方向。接口位置是照別人量的資料推算的，和你的底座不一樣時，以真的為準。底座改成直放時，模組會跟著一起轉。</p>`;
 }
 
 const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? `要先連上 ${block.app}` : '';
@@ -277,12 +342,30 @@ function filterTiles() {
 }
 const picker = (current, title) => `<div class="block"><h3>${title}</h3><label class="find">${icon('search', 18)}<input id="find" data-field="find" placeholder="找動作，例如：音樂" value="${esc(ui.query)}" aria-label="找動作"></label>${tiles(current)}<p id="none" hidden>找不到這個動作。換個說法試試，例如「音樂」或「截圖」。</p></div>`;
 
+/** What a fader is for, as the first question. */
+function faderChoice(b) {
+  const { action } = ui.pending || b || {}, app = action?.target?.NamedApp, now = !slides(action) ? '' : action.type === 'set_brightness' ? 'light' : app !== undefined ? 'app' : { DefaultOutput: 'out', DefaultInput: 'in' }[action.target] || '';
+  return `<h3 id="fader-title">這根推桿管什麼？</h3><div class="tiles faces" role="group" aria-labelledby="fader-title">${[['out', '電腦的聲音'], ['in', '麥克風'], ['app', app ? esc(app) : '某一個程式的聲音'], ['light', '電腦螢幕亮度']].map(([what, text]) => `<button class="tile" data-do="fader:${what}" aria-pressed="${now === what}">${text}</button>`).join('')}</div><p class="soft">推到哪裡就是多少：推到一半是 50%，推到頂是 100%。五根可以各管一個程式。${b && !slides(b.action) ? '現在這個動作和位置無關，推一次只做一次。' : ''}</p>`;
+}
+/** What the dial shows while nobody moves it. */
+function dialChoice(face) {
+  const now = page().dial || (face?.picture || cut?.id === 'M131E:0' ? 'own' : 'icon'), degrees = /temperature/.test(now), graphics = /^gpu|temperatures/.test(now);
+  const speed = page().marquee_speed || 'normal';
+  const marqueeBox = now === 'now_playing'
+    ? `<h3 id="marquee-title">長歌名跑馬燈速度</h3><div class="seg" role="group" aria-labelledby="marquee-title">${[['slow', '慢速'], ['normal', '適中'], ['fast', '快速'], ['off', '不捲動']].map(([val, text]) => `<button data-do="marquee:${val}" aria-pressed="${speed === val}">${text}</button>`).join('')}</div>`
+    : '';
+  return `<h3 id="dial-title">平常顯示什麼？</h3><div class="tiles faces" role="group" aria-labelledby="dial-title">${[['icon', '動作的圖示'], ['own', '自己的圖片'], ...DIAL_FACES].map(([kind, text]) => `<button class="tile" data-do="dial:${kind}" aria-pressed="${now === kind}">${text}</button>`).join('')}</div>${marqueeBox}
+  <p class="soft">轉動時會直接顯示目前音量，例如 45%；停手 1.5 秒就回到平常的樣子。${degrees ? ' 溫度大約兩秒更新一次，80 度以上變橘色，90 度以上變紅色。' : ''}${graphics ? ' 顯示卡目前只讀得到 NVIDIA 的。' : ''}${degrees || graphics ? ' 讀不到的會顯示「--」。' : ''}</p>${config.profiles.length > 1 ? '<div class="row-buttons"><button data-do="dialall">每一組按鍵都這樣顯示</button></div>' : ''}`;
+}
+const movedChip = way => movedLevel(page().bindings, way) ? `<svg class="chip" width="44" height="44" viewBox="0 0 240 240" aria-hidden="true">${dialFace(movedLevel(page().bindings, way) === 'volume' ? levelReading('音量', activity.volume?.percent ?? 45) : levelReading('亮度', bright?.computer?.[0] ?? 50))}</svg>` : chip(faceFor(`M131E:0:${way}`), 44, null, pictureOf(`M131E:0:${way}`));
+
 function renderControl(box) {
-  const id = ui.sel, { model } = parseCid(id), b = find(id), sequence = b && Array.isArray(b.action.steps), block = blockOf(b?.action);
-  const turnable = model !== 'M4315';
-  box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${b ? chip(b, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${b ? esc(describe(b.action, config)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次</button>` : ''}</header>
+  const id = ui.sel, { model } = parseCid(id), face = find(id), b = find(acting()), sequence = b && Array.isArray(b.action.steps), block = blockOf(b?.action);
+  const ways = WAYS[model], way = ways && wayName(model, ui.way);
+  box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${face ? chip(face, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${way ? `${way}：` : ''}${b ? esc(describe(b.action, config, model)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次${way ? `「${way}」` : ''}</button>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
-  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${turnable ? `<p class="tip">${{ M003K: '左轉、右轉或按下', M131E: '左轉、右轉或按下', M032LE: '往上滾或往下滾', M005S: '推到任何位置' }[model]}，目前都會做同一件事。引擎還不會分辨方向和位置。</p>` : ''}${untried(model)}<div id="editor"></div>`;
+  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const own = find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}整顆用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
+  if (HAS_LIGHTS.includes(model) && !ui.pending) renderLight($('lights'), id);
   const editor = $('editor');
   if (ui.pending) {
     const { block: chosen, adding } = ui.pending;
@@ -290,27 +373,30 @@ function renderControl(box) {
     actionFields(() => ui.pending.action, (next, redraw) => { ui.pending.action = next; $('field-error').textContent = ''; if (redraw) renderPanel(); }, $('fields')); return;
   }
   if (!b || ui.picking || ui.step === 'add') {
-    editor.innerHTML = (b ? `<button class="line wide" data-do="unpick">${icon('arrow-left', 18)}不換了</button>` : '') + picker(b, ui.step === 'add' ? ui.swap === null ? '接著要做什麼？' : `第 ${ui.swap + 1} 步要換成什麼？` : model === 'M4315' ? '按一下，要做什麼？' : '動它的時候，要做什麼？') + (ui.step === 'add' ? '' : '<p class="soft">也可以把方塊直接拖到左邊的按鍵上。</p>');
+    editor.innerHTML = (b ? `<button class="line wide" data-do="unpick">${icon('arrow-left', 18)}不換了</button>` : '') + picker(b, ui.step === 'add' ? ui.swap === null ? '接著要做什麼？' : `第 ${ui.swap + 1} 步要換成什麼？` : model === 'M4315' ? '按一下，要做什麼？' : way ? `${way}的時候，要做什麼？` : '動它的時候，要做什麼？') + (ui.step === 'add' ? '' : '<p class="soft">也可以把方塊直接拖到左邊的按鍵上。</p>');
     if (ui.query) filterTiles(); return;
   }
-  editor.innerHTML = `<div class="block"><h3>要做的事</h3><button class="now" data-do="repick">${blockChip(block, 42)}<span><b>${sequence ? '一次做好幾件事' : esc(block.name)}</b>${needs(block) ? `<small>${needs(block)}</small>` : ''}</span><em>換一個</em></button>${needs(block) ? `<p class="tip">還沒連上 ${block.app}，按了不會有作用。<button data-do="links">去連線</button></p>` : ''}<div id="fields"></div><p class="err" id="field-error" role="alert"></p></div>
-  <div class="block"><label class="field">顯示的名字<input id="label" data-field="label" maxlength="40" value="${esc(b.label)}" autocomplete="off"></label><p class="soft">${HAS_SCREEN.includes(model) ? model === PANEL ? '名字和圖示會自動出現在 15 鍵螢幕上。' : '名字會存起來，還不會出現在真的螢幕上。' : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
-  if (!sequence) actionFields(() => find(id).action, (next, redraw) => {
+  editor.innerHTML = `<div class="block"><h3>${way ? `${way}要做的事` : '要做的事'}</h3><button class="now" data-do="repick">${blockChip(block, 42)}<span><b>${sequence ? '一次做好幾件事' : esc(block.name)}</b>${needs(block) ? `<small>${needs(block)}</small>` : ''}</span><em>換一個</em></button>${needs(block) ? `<p class="tip">還沒連上 ${block.app}，按了不會有作用。<button data-do="links">去連線</button></p>` : ''}<div id="fields"></div><p class="err" id="field-error" role="alert"></p></div>
+  <div class="block"><label class="field">${way ? '整顆顯示的名字' : '顯示的名字'}<input id="label" data-field="label" maxlength="40" value="${esc(face.label)}" autocomplete="off"></label>${HAS_SCREEN.includes(model) ? `<label class="check"><input id="show-name" type="checkbox"${face.hide_name ? '' : ' checked'}>${model === 'M131E' ? '在圖上顯示名字' : '在按鍵的圖上顯示名字'}</label>` : ''}<p class="soft">${HAS_SCREEN.includes(model) ? `預設圖示和自己的圖片都適用，會自動更新到${MODULES[model].name}。名字太長時只會顯示前面幾個字。` : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
+  if (!sequence) actionFields(() => find(acting()).action, (next, redraw) => {
     const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
-    editAction(id, next); if (redraw) renderPanel(); else touchHeader();
+    editAction(acting(), next); if (redraw) renderPanel(); else touchHeader();
   }, $('fields'));
   else if (ui.adv) renderSteps($('fields'), b);
   else $('fields').innerHTML = `<p>${b.action.steps.map(s => s.action ? esc(describe(s.action, config)) : waitText(s.delay_ms)).join(' → ') || '還沒有步驟'}</p><button class="line wide" data-do="level:adv">到進階改步驟</button>`;
-  if (HAS_SCREEN.includes(model)) renderPicture(editor, b, id);
-  editor.append(make('div', { className: 'row-buttons' }, Object.assign(make('button', { className: 'danger', textContent: '清空這顆' }), { onclick: () => { change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = p.bindings.filter(x => cid(x.model, x.control_index) !== id); }); ui.picking = false; renderPanel(); toast('清空了，按「復原」可以拿回來'); } })));
+  if (HAS_SCREEN.includes(model)) renderPicture(editor, ui.moment && way ? faceFor(acting()) : face, pictured(), way);
+  editor.append(make('div', { className: 'row-buttons' }, Object.assign(make('button', { className: 'danger', textContent: way ? `清空「${way}」` : '清空這顆' }), { onclick: () => { change(next => editControl(pageOf(next).bindings, acting(), next, all => all.splice(all.indexOf(bindingOf(all, acting(), next)), 1))); ui.picking = false; renderPanel(); toast('清空了，按「復原」可以拿回來'); } })));
 }
 /** After typing: the header follows without rebuilding what the user is typing in. */
 function touchHeader() {
-  const b = find(ui.sel); if (!b || !$('does')) return;
-  $('does').textContent = describe(b.action, config);
-  const old = $('dynamic').querySelector('.idrow .chip'); if (old) { old.outerHTML = chip(b, 76, null, pictureOf(ui.sel)); fillPictures($('dynamic')); }
+  const b = find(acting()), face = find(ui.sel); if (!b || !$('does')) return;
+  $('does').textContent = `${ui.way ? `${wayName(b.model, ui.way)}：` : ''}${describe(b.action, config, b.model)}`;
+  const old = $('dynamic').querySelector('.idrow .chip'); if (old) { old.outerHTML = chip(face, 76, null, pictureOf(ui.sel)); fillPictures($('dynamic')); }
   if ($('label') && document.activeElement !== $('label')) $('label').value = b.label;
+  showCut();
 }
+/** The big picture while it is being cut, with the name as the key will show it. */
+function showCut() { if ($('cut') && cut) nameOver(drawCut($('cut'), cut), nameOn(faceFor(cut.id) || { label: '' }), parseCid(cut.id).model === 'M131E'); }
 
 /* ---------- what an action needs to know ---------- */
 /** `get` returns the action as it is now; `set(next, redraw)` takes a changed copy. */
@@ -332,7 +418,74 @@ function actionFields(get, set, box) {
     select.onchange = () => edit(next => { next.profile_id = select.value; }, true);
   } else if (action.type === 'hotkey') hotkeyFields(get, edit, field, box);
   else if (action.type === 'audio') audioFields(action, edit, field, box);
-  else if (action.type === 'set_brightness') box.append(make('p', { textContent: '引擎還不會真的調整亮度，按了不會有變化。' }));
+  else if (action.type === 'launch_app') programFields(action, edit, field, box);
+  else if (action.type === 'type_text') {
+    const area = field('按下時要打出的常用文字（最多 500 字）', make('textarea', { value: action.text || '', maxLength: 500, placeholder: '例如：您好，感謝您的來信，' }), 'type-text');
+    area.onchange = () => edit(next => { next.text = area.value; });
+    box.append(make('p', { className: 'soft', textContent: '直接送出文字，不會覆蓋你的剪貼簿。換行會自動按 Enter；匯出乾淨設定檔時會自動清空內容。' }));
+  } else if (action.type === 'timer') {
+    const mode = field('模式', make('select'), 'timer-mode');
+    mode.append(make('option', { value: 'pomodoro', textContent: '番茄鐘（專注 25 分／休息 5 分）' }), make('option', { value: 'countdown', textContent: '一般倒數計時' }));
+    mode.value = action.mode || 'countdown';
+    mode.onchange = () => edit(next => { next.mode = mode.value; if (mode.value === 'pomodoro' && next.seconds < 60) next.seconds = 1500; }, true);
+    const mins = field('時間（分鐘）', make('input', { type: 'number', min: 1, max: 1440, value: Math.max(1, Math.round((action.seconds || 300) / 60)) }), 'timer-mins');
+    mins.onchange = () => { const n = Number(mins.value); if (!Number.isFinite(n) || n < 1 || n > 1440) return void ($('field-error').textContent = '請填 1 到 1440 分鐘。'); edit(next => { next.seconds = Math.round(n * 60); }); };
+    const flash = field('時間到閃燈幾秒？（1 到 30）', make('input', { type: 'number', min: 1, max: 30, value: action.flash_seconds ?? 6 }), 'timer-flash');
+    flash.onchange = () => { const n = Number(flash.value); if (!Number.isInteger(n) || n < 1 || n > 30) return void ($('field-error').textContent = '請填 1 到 30 秒。'); edit(next => { next.flash_seconds = n; }); };
+    if (!ui.pending && ui.sel) {
+      const { model, index } = parseCid(ui.sel), active = liveState.timers?.find(t => t.model === model && t.control_index === index);
+      const badgeText = active ? `${active.phase === 'flashing' ? '時間到！閃燈中' : active.phase === 'paused' ? '已暫停' : '計時中'} ${active.display}` : '尚未啟動';
+      const badgeCls = active ? `timer-badge ${active.phase}` : 'timer-badge paused';
+      const row = make('div', { className: 'row-buttons' },
+        make('button', { type: 'button', textContent: active?.phase === 'running' ? '暫停計時' : '開始計時', onclick: async () => { try { const r = await api('timers/toggle', 'POST', { model, control_index: index, seconds: action.seconds, mode: action.mode, flash_seconds: action.flash_seconds }); toast(r.summary); await pollActivity(); renderPanel(); } catch (e) { toast(e.detail || e.message); } } }),
+        make('button', { type: 'button', textContent: '重設', onclick: async () => { try { await api('timers/reset', 'POST', { model, control_index: index }); toast('已重設計時器'); await pollActivity(); renderPanel(); } catch (e) { toast(e.detail || e.message); } } })
+      );
+      box.append(make('p', {}, '目前狀態：', make('span', { className: badgeCls, textContent: badgeText })), row);
+    }
+    box.append(make('p', { className: 'soft', textContent: '按一下開始或暫停，長按 0.5 秒可直接重設並回到原本圖示；時間到時所有亮燈模組（含底座）會閃燈提醒。' }));
+  }
+  else if (/_brightness$/.test(action.type)) {
+    const steps = action.type === 'step_brightness', now = steps ? Math.abs(action.step) : action.level;
+    if (!steps && follows()) return;
+    const input = field(steps ? '每次調多少？（1 到 100）' : '亮度（5 到 100）', make('input', { type: 'number', min: steps ? 1 : 5, max: 100, value: now }), 'level');
+    input.onchange = () => { const n = Number(input.value); if (!Number.isInteger(n) || n < Number(input.min) || n > 100) { input.value = now; return void ($('field-error').textContent = `請填 ${input.min} 到 100 的整數。`); } edit(next => { if (steps) next.step = next.step < 0 ? -n : n; else next.level = n; }); };
+    box.append(make('p', { className: 'soft', textContent: '接在這台電腦上的螢幕會一起調。少數螢幕不讓程式調，就要用螢幕上的按鈕。' }));
+  }
+}
+/** Whether the action that is being set goes where the fader is, so that nobody has to say how much. */
+const follows = () => parseCid(ui.sel).model === 'M005S' && !ui.pending?.adding && !(find(acting())?.action.steps && !ui.pending);
+async function loadApps() {
+  if (apps) return; const { apps: list } = await api('apps'); apps = list; for (const { name, program } of list) programs.set(program, name);
+  if (ui.view === 'control' && !trying()) { refresh(); renderPanel(); }
+}
+function programFields(action, edit, field, box) {
+  if (!apps) { quietly(loadApps()); box.append(make('p', { textContent: '正在找這台電腦上的程式…' })); return; }
+  let { program } = action;
+  const query = field('找程式', make('input', { placeholder: '例如：記事本', autocomplete: 'off', value: programFields.query || '' }), 'program-find'), list = field('選一個', make('select', { size: 8 }), 'program');
+  const fill = () => {
+    const q = query.value.trim().toLowerCase(), some = apps.filter(app => app.name.toLowerCase().includes(q)).slice(0, 400); programFields.query = query.value;
+    list.replaceChildren(...some.map(app => make('option', { value: app.program, textContent: app.name }))); list.value = program; if (!some.length) list.append(make('option', { disabled: true, textContent: '找不到，換個字試試' }));
+  };
+  query.oninput = fill; fill(); list.onchange = () => { if (!list.value) return; path.value = ''; program = list.value; edit(next => { next.program = program; }); };
+  const path = field('或貼上程式、檔案、資料夾的完整路徑', make('input', { value: programs.has(program) ? '' : program, placeholder: '例如 D:\\遊戲\\game.exe', autocomplete: 'off', spellcheck: false, maxLength: 1024 }), 'path');
+  path.onchange = () => { const text = path.value.trim().replace(/^"|"$/g, ''); if (text) { list.value = ''; program = text; edit(next => { next.program = text; }); } };
+  if (!ui.pending && ui.sel && HAS_SCREEN.includes(parseCid(ui.sel).model)) {
+    const fetchBtn = make('button', { type: 'button', className: 'line wide', textContent: '抓取這個程式的真正圖示放到按鍵上' });
+    fetchBtn.onclick = () => { if (!program) return toast('請先選一個程式'); applyAppIcon(pictured(), program, false); };
+    box.append(fetchBtn);
+  }
+  box.append(make('p', { className: 'soft', textContent: '和在開始功能表點它一樣。程式已經開著的話，由它自己決定要跳出來還是再開一個。' }));
+}
+async function applyAppIcon(id, program, silent = false) {
+  try {
+    const res = await api('apps/icon', 'POST', { program, side: sideOf(parseCid(id).model) });
+    if (!res.available || !res.png) { if (!silent) toast('找不到這個程式的圖示，維持使用預設圖示。'); return; }
+    const [name] = (await api('pictures', 'PUT', { images: [res.png] })).images;
+    images.set(name, await canvasFrom(res.png));
+    change(next => editBinding(next, id, b => { b[parseCid(id).way ? 'moved_picture' : 'picture'] = name; }), { always: true });
+    lastDeck = ''; refresh(); renderPanel();
+    if (!silent) toast('已套用程式的真正圖示！');
+  } catch (error) { if (!silent) toast(`抓取程式圖示失敗：${error.detail || error.message}`); }
 }
 function hotkeyFields(get, edit, field, box) {
   const listen = make('button', { className: 'line wide', textContent: '直接按鍵盤' });
@@ -358,6 +511,7 @@ function markAmbiguous(list, all) {
   return list.map(device => ({ name: device.name, ambiguous: same(device.name) > 1 }));
 }
 async function refreshAudio() {
+  try { loud = (await api('audio/programs')).programs; } catch { loud = []; }
   try {
     const { outputs, inputs } = await api('audio/endpoints');
     audioDevices = { outputs: markAmbiguous(outputs, outputs), inputs: markAmbiguous(inputs, inputs), all: [...outputs, ...inputs], failed: false };
@@ -386,7 +540,8 @@ function audioFields(action, edit, field, box) {
     for (const [value, text] of [['DefaultOutput', '電腦的聲音（喇叭或耳機）'], ['DefaultInput', '麥克風'], ['ForegroundApp', '目前使用中視窗的程式'], ['app', '指定一個程式…']]) select.append(make('option', { value, textContent: text }));
     deviceOptions(select, [['這台電腦的喇叭與耳機', named(audioDevices.outputs)], ['這台電腦的麥克風', named(audioDevices.inputs)]], target.NamedEndpoint, name => `device:${name}`);
     const input = make('input', { value: target.NamedApp || '', placeholder: '例如 Spotify.exe', maxLength: 128, autocomplete: 'off' });
-    field('程式的檔名', input, 'app'); const label = input.parentElement; label.hidden = target.NamedApp === undefined;
+    field('程式的檔名', input, 'app'); const label = make('div', { hidden: target.NamedApp === undefined }), now = make('div', { className: 'row-buttons' }); const whole = input.parentElement; whole.replaceWith(label); label.append(whole, make('p', { className: 'soft', textContent: loud.length ? '正在用聲音的程式，點一下就填好：' : '現在沒有程式在用聲音。先讓那個程式出聲，再按下面的「重新整理」，就能直接點選。' }), now);
+    now.append(...loud.map(name => make('button', { type: 'button', textContent: name.replace(/\.exe$/i, ''), onclick: () => { input.value = name; input.onchange(); } })));
     select.value = target.NamedApp !== undefined ? 'app' : target.NamedEndpoint !== undefined ? `device:${target.NamedEndpoint}` : target;
     select.onchange = () => {
       label.hidden = select.value !== 'app';
@@ -394,6 +549,7 @@ function audioFields(action, edit, field, box) {
       edit(next => { next.target = select.value === 'app' ? { NamedApp: input.value.trim() } : select.value.startsWith('device:') ? { NamedEndpoint: select.value.slice(7) } : select.value; }); if (select.value === 'app') input.focus();
     };
     input.onchange = () => edit(next => { next.target = { NamedApp: input.value.trim() }; });
+    if (op.SetPercent !== undefined && follows()) { select.querySelector('[value=app]').textContent = '某一個程式…'; return audioRefresh(box); }
     const kind = op === 'ToggleMute' ? 'mute' : op.SetPercent !== undefined ? 'set' : op.StepPercent < 0 ? 'down' : 'up', how = field('怎麼調整？', make('select'), 'how');
     for (const [value, text] of [['up', '調大'], ['down', '調小'], ['set', '直接調到固定音量'], ['mute', '靜音，再按一次恢復']]) how.append(make('option', { value, textContent: text })); how.value = kind;
     how.onchange = () => edit(next => { next.op = { up: { StepPercent: 5 }, down: { StepPercent: -5 }, set: { SetPercent: 50 }, mute: 'ToggleMute' }[how.value]; }, true);
@@ -406,8 +562,11 @@ function audioFields(action, edit, field, box) {
       };
     }
   }
+  audioRefresh(box);
+}
+function audioRefresh(box) {
   if (audioDevices.failed) box.append(make('p', { textContent: '暫時讀不到這台電腦的音訊裝置，已存好的設定不受影響。' }));
-  box.append(make('button', { className: 'line wide', textContent: '重新整理裝置清單', onclick: async () => { await refreshAudio(); renderPanel(); toast(audioDevices.failed ? '暫時讀不到音訊裝置，請稍後再試。' : '裝置清單已更新。'); } }));
+  box.append(make('button', { className: 'line wide', textContent: '重新整理清單', onclick: async () => { await refreshAudio(); renderPanel(); toast(audioDevices.failed ? '暫時讀不到音訊裝置，請稍後再試。' : '清單已更新。'); } }));
 }
 
 /* ---------- several things in a row ---------- */
@@ -425,9 +584,9 @@ function renderSteps(box, b) {
       input.onchange = () => { if (mine !== drawing) return; const ms = Number(input.value); if (input.value === '' || !Number.isInteger(ms) || ms < 0 || ms > recordLimits.delayMs) return void ($('field-error').textContent = '等待時間請填 0 到 60000 毫秒。'); editSteps(all => { all[i] = { delay_ms: ms }; }); };
       inside.append(make('label', { className: 'field', textContent: '等待多久（毫秒，1000 是一秒）' }, input));
     } else {
-      actionFields(() => find(ui.sel).action.steps[i].action, (next, redraw) => {
+      actionFields(() => find(acting()).action.steps[i].action, (next, redraw) => {
         const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
-        const action = structuredClone(find(ui.sel).action); action.steps[i] = { action: next }; editAction(ui.sel, action); if (redraw) renderPanel(); else { line.querySelector('.name span').textContent = describe(next, config); touchHeader(); }
+        const action = structuredClone(find(acting()).action); action.steps[i] = { action: next }; editAction(acting(), action); if (redraw) renderPanel(); else { line.querySelector('.name span').textContent = describe(next, config); touchHeader(); }
       }, inside);
       const swap = make('button', { className: 'line wide', textContent: '換成別的動作' }); swap.dataset.do = `swap:${i}`; inside.append(swap);
     }
@@ -502,108 +661,283 @@ function recorderPanel(box, current) {
 
 /* ---------- pictures on the keys ---------- */
 // The engine keeps them and puts them on the panel by itself. The page draws what they look like.
-const PANEL = 'M4315', sideOf = model => model === 'M131E' ? 240 : 72;
+const sideOf = model => model === 'M131E' ? 240 : 72;
 let known = new Set();
 /** Hands over the usual pictures that the engine does not have yet. Without them it uses simpler ones. */
 async function sendFaces(profiles) {
   const missing = new Map();
-  for (const b of profiles.flatMap(p => p.bindings)) if (b.model === PANEL && !known.has(lookOf(b))) missing.set(lookOf(b), b);
-  const faces = await Promise.all([...missing].slice(0, 256).map(async ([look, b]) => ({ look, png: await pngOf(drawFace(b)) })));
+  const moved = profiles.flatMap(p => WAYS.M131E.map(way => movedFace(p.bindings, way)).filter(Boolean));
+  for (const b of [...profiles.flatMap(p => p.bindings), ...moved]) if (HAS_SCREEN.includes(b.model) && !known.has(lookOf(b))) missing.set(lookOf(b), b);
+  const draw = b => { if (!b.picture || !nameOn(b)) return drawFace(b); const own = images.get(b.picture); return own && drawNamed(own, b); };
+  // Without the file of a picture there is nothing to write the name on; the engine then shows what it has.
+  const drawn = [...missing].slice(0, 256).map(([look, b]) => [look, draw(b)]).filter(([, canvas]) => canvas);
+  const faces = await Promise.all(drawn.map(async ([look, canvas]) => ({ look, png: await pngOf(canvas) })));
   while (faces.length) {
     const some = []; let size = 0;
-    while (faces.length && some.length < 32 && size + faces[0].png.length < 200000) { size += faces[0].png.length + 200; some.push(faces.shift()); }
+    while (faces.length && some.length < 32 && (!size || size + faces[0].png.length < 200000)) { size += faces[0].png.length + 200; some.push(faces.shift()); }
     await api('pictures', 'PUT', { faces: some }); for (const { look } of some) known.add(look);
   }
 }
 const quietly = async work => { try { await work; } catch { /* the engine has simpler pictures of its own */ } };
 /** Fetches the user's pictures that this page does not have yet. */
 async function loadImages() {
-  const names = new Set(config.profiles.flatMap(p => p.bindings).map(b => b.picture).filter(name => name && !images.has(name)));
+  const names = new Set(config.profiles.flatMap(p => p.bindings).flatMap(b => [b.picture, b.moved_picture]).filter(name => name && !images.has(name)));
   await Promise.all([...names].map(async name => { images.set(name, null); try { images.set(name, await canvasFrom((await api(`pictures/${name}`)).png)); } catch { /* the usual picture is shown */ } }));
   if (names.size) { lastDeck = ''; refresh(); renderPanel(); }
 }
 /** What the engine said before the latest save says nothing about the pictures of that save. */
-function panelNow() {
-  const panel = activity.panels[0]; if (!panel || activity.saves === saves) return panel;
-  return { ...panel, state: 'sending', keys: panel.keys.map(() => 'sending') };
-}
+const panelsNow = () => activity.saves === saves ? activity.panels : activity.panels.map(panel => ({ ...panel, state: 'sending', keys: panel.keys.map(() => 'sending') }));
 /** Whether the key on the real panel shows what the page shows. Only the engine knows. */
 function sentText(id) {
-  const { model, index } = parseCid(id);
+  const { model, index, way } = parseCid(id);
   if (cut?.id === id && cut.error) return cut.error;
-  if (model !== PANEL) return '已存在這台電腦。螢幕旋鈕的圖片方向還沒確認，所以先在這裡預覽，還不會送到裝置。';
   if (dirty || sending || cut?.id === id && cut.busy) return '正在存…';
-  const panel = panelNow(); if (!panel) return devicesKnown ? '15 鍵螢幕沒接上。圖示已經存好，接上後會自動送過去。' : '圖示已經存好。';
-  return { sent: panel.simulated ? '已送出到模擬的螢幕。虛擬體驗不會寫入任何裝置。' : '已送出，請看裝置確認。', sending: '正在送到裝置…', official_software: '官方軟體正在用這個螢幕，等它結束後會自動送出。' }[panel.keys[index]] || '送不出去。請確認 15 鍵螢幕已接好，再按「再送一次」。';
+  if (way) return `已經存好，${wayName(model, way)}的時候就會出現在裝置上。`;
+  const { name } = MODULES[model], panel = panelsNow().find(p => p.model === model); if (!panel) return devicesKnown ? `${name}沒接上。圖示已經存好，接上後會自動送過去。` : '圖示已經存好。';
+  return { sent: panel.simulated ? '已送出到模擬的螢幕。虛擬體驗不會寫入任何裝置。' : '已送出，請看裝置確認。', sending: '正在送到裝置…', wall: '已經存好。現在在播拼圖牆，按任一顆鍵就會看到。', official_software: '官方軟體正在用這個螢幕，等它結束後會自動送出。' }[panel.keys[index]] || `送不出去。請確認${name}已接好，再按「再送一次」。`;
 }
 function showSent() {
-  const place = $('sent'), panel = connected && panelNow(), text = !panel ? '接上 15 鍵螢幕後，圖示和名字會自動出現在上面。' : { sent: panel.simulated ? '圖示已送出到模擬的 15 鍵螢幕。' : '圖示已送出到 15 鍵螢幕。', sending: '正在把圖示送到 15 鍵螢幕…', official_software: '官方軟體正在用 15 鍵螢幕，等它結束後會自動送出圖示。' }[panel.state] || '圖示送不到 15 鍵螢幕。請確認接線後，點圖上的一顆鍵，再按「再送一次」。';
+  // The screen that needs the most attention decides what is said.
+  const place = $('sent'), panels = connected ? panelsNow() : [], state = ['failed', 'official_software', 'sending', 'wall', 'sent'].find(s => panels.some(p => p.state === s)), which = panels.filter(p => p.state === state), on = which.map(p => MODULES[p.model].name).join('、');
+  const text = !state ? '接上 15 鍵螢幕或螢幕旋鈕後，圖示和名字會自動出現在上面。' : { sent: `圖示已送出到${which[0].simulated ? '模擬的' : ''}${on}。`, sending: `正在把圖示送到${on}…`, wall: `${on}正在播拼圖牆，按任一顆鍵就會回到圖示。`, official_software: `官方軟體正在用${on}，等它結束後會自動送出圖示。`, failed: `圖示送不到${on}。請確認接線後，點圖上的那個模組，再按「再送一次」。` }[state];
   if ($('picture-note').textContent !== text) $('picture-note').textContent = text;
   if (!place) return;
-  const own = sentText(ui.sel), failed = own.startsWith('送不出去'); if (place.textContent !== own) place.textContent = own;
+  const own = sentText(pictured()), failed = own.startsWith('送不出去'); if (place.textContent !== own) place.textContent = own;
   $('resend').hidden = !failed;
 }
-function renderPicture(box, b, id) {
-  const { model } = parseCid(id), part = make('div', { className: 'block', id: 'picture' }), editing = cut?.id === id && cut.page === pageId();
+function renderPicture(box, b, id, movement) {
+  const { model, way } = parseCid(id), dial = model === 'M131E', part = make('div', { className: 'block', id: 'picture' }), editing = cut?.id === id && cut.page === pageId();
   const file = make('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.bmp,image/png,image/jpeg,image/webp,image/gif,image/bmp', hidden: true, id: 'picture-file' });
   file.onchange = () => choosePicture(file.files[0], id);
   const choice = (whole, text) => `<button data-do="fit:${whole ? 'whole' : 'fill'}" aria-pressed="${cut?.whole === whole}">${text}</button>`;
-  part.innerHTML = `<h3>按鍵上的圖</h3><p>${b.picture || editing ? '現在用的是你自己的圖片。' : '現在是預設圖示，會跟著動作和名字自動更新。'}</p>${editing ? `
-  <canvas id="cut" width="240" height="240" tabindex="0" role="img" aria-label="裁切預覽。用方向鍵移動圖片，加號放大，減號縮小"></canvas><div class="seg" role="group" aria-label="怎麼放">${choice(false, '填滿裁切')}${choice(true, '完整放入')}</div>
-  <label class="field">放大<input id="zoom" data-field="zoom" type="range" min="100" max="500" value="${Math.round(cut.zoom * 100)}"></label><p class="soft">在圖上拖曳可以移動，滾輪可以縮放。用鍵盤也行：方向鍵移動，＋、－縮放。${cut.moves ? '這是會動的圖，只用第一張畫面。' : ''}${cut.holes ? '透明的地方已補上底色。' : ''}</p>` : ''}
+  part.innerHTML = `<h3>${dial ? '螢幕上的圖' : '按鍵上的圖'}</h3>${dial ? `<div class="seg" role="group" aria-label="哪個時候的圖"><button data-do="moment:" aria-pressed="${!way}">平常顯示</button><button data-do="moment:on" aria-pressed="${!!way}">${movement}的時候</button></div>` : ''}<p>${way ? movedLevel(page().bindings, way) ? `${movement}的時候，螢幕會直接顯示目前的數字，例如 45%。選自己的圖片，就改成顯示那張圖。` : `${movement}的時候換成這張，停 1.5 秒就回到平常的圖。` : dial && page().dial ? `平常顯示的是「${DIAL_FACES.find(([face]) => face === page().dial)?.[1]}」，所以下面這張圖現在看不到。` : ''}${way && !b.picture && !editing && movedLevel(page().bindings, way) ? '' : b.picture || editing ? '現在用的是你自己的圖片。' : '現在是預設圖示，會跟著動作和名字自動更新。'}</p>${editing ? `
+  <canvas id="cut" class="${model === 'M131E' ? 'round' : ''}" width="240" height="240" tabindex="0" role="img" aria-label="裁切預覽。用方向鍵移動圖片，加號放大，減號縮小"></canvas><div class="seg" role="group" aria-label="怎麼放">${choice(false, '填滿裁切')}${choice(true, '完整放入')}</div>
+  <label class="field">放大<input id="zoom" data-field="zoom" type="range" min="100" max="500" value="${Math.round(cut.zoom * 100)}"></label><p class="soft">在圖上拖曳可以移動，滾輪可以縮放。用鍵盤也行：方向鍵移動，＋、－縮放。${cut.holes ? '透明的地方已補上底色。' : ''}</p>` : ''}
   <div class="row-buttons"><button data-do="picture">${b.picture || editing ? '換一張圖片' : '選自己的圖片'}</button>${editing ? '<button data-do="centre">擺回中間</button>' : ''}${b.picture || editing ? '<button data-do="usual">換回預設圖示</button>' : ''}</div>
-  <p class="soft">${b.picture && !editing ? '想重新裁切，請再選一次原圖。' : `任何尺寸都可以，最大 ${MAX_FILE_MB} MB。`}圖片只存在這台電腦，匯出設定檔時不會包含。</p><p id="sent" role="status"></p><div class="row-buttons"><button id="resend" data-do="resend" hidden>再送一次</button></div>`;
+  <p class="soft">${b.picture && !editing ? '想重新裁切，請再選一次原圖。' : `支援靜態圖片（最大 ${MAX_FILE_MB} MB）與單鍵動圖 GIF（最大 1.5 MB，會直接在按鍵上播放動畫）。`}圖片只存在這台電腦，匯出乾淨設定檔時不會包含（整套備份會包含）。</p><p id="sent" role="status"></p><div class="row-buttons"><button id="resend" data-do="resend" hidden>再送一次</button></div>`;
   part.append(file); box.append(part);
-  if (editing) { drawCut($('cut'), cut); wireCut($('cut')); $('zoom').oninput = event => { zoomCut(cut, event.target.value / 100); cutChanged(); }; }
+  if (editing) { showCut(); wireCut($('cut'), () => cut, cutChanged); $('zoom').oninput = event => { zoomCut(cut, event.target.value / 100); cutChanged(); }; }
   showSent();
 }
 let cutTimer = 0;
+const bytesToBase64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 async function choosePicture(file, id) {
   if (!file || !connected || trying()) return;
   await saveCut();
-  try { const opened = await openPicture(file); if (ui.sel !== id || !find(id)) return; cut = Object.assign(opened, { id, page: pageId(), step: `picture:${++choosePicture.count}` }); }
+  const isGif = file.type === 'image/gif' || /\.gif$/i.test(file.name);
+  if (isGif && file.size <= 1.5 * 1024 * 1024) {
+    try {
+      const opened = await openPicture(file);
+      const rawB64 = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+      const [name] = (await api('pictures', 'PUT', { images: [rawB64] })).images;
+      images.set(name, cutTo(opened, sideOf(parseCid(id).model)));
+      if (id === 'M131E:0' && page().dial) change(next => { delete pageOf(next).dial; });
+      change(next => editBinding(next, id, b => { b[parseCid(id).way ? 'moved_picture' : 'picture'] = name; }), { always: true });
+      lastDeck = ''; refresh(); renderPanel();
+      toast('已上傳單鍵動圖（GIF），會在按鍵上自動播放！');
+      return;
+    } catch (error) { return toast(`動圖上傳失敗：${error.detail || error.message}`); }
+  }
+  try { const opened = await openPicture(file); if (pictured() !== id || !find(id)) return; cut = Object.assign(opened, { id, page: pageId(), step: `picture:${++choosePicture.count}` }); }
   catch (error) { return toast(error.message); }
+  // Whoever chooses a picture for the dial wants to see it.
+  if (id === 'M131E:0' && page().dial) change(next => { delete pageOf(next).dial; });
   cutChanged(); renderPanel(); $('cut')?.scrollIntoView({ block: 'nearest' });
 }
 choosePicture.count = 0;
 /** Shows it at once, and saves a moment after the last change. */
 function cutChanged() {
   cut.busy = true; cut.error = ''; images.set('cut', cutTo(cut, sideOf(parseCid(cut.id).model)));
-  if ($('cut')) drawCut($('cut'), cut); if ($('zoom')) $('zoom').value = Math.round(cut.zoom * 100);
+  showCut(); if ($('zoom')) $('zoom').value = Math.round(cut.zoom * 100);
   if (document.querySelector('[data-picture=cut] canvas')) for (const canvas of document.querySelectorAll('[data-picture=cut] canvas')) canvas.getContext('2d').drawImage(images.get('cut'), 0, 0); else { refresh(); touchHeader(); }
   showSent(); clearTimeout(cutTimer); cutTimer = setTimeout(saveCut, 500);
 }
 async function saveCut() {
   clearTimeout(cutTimer); const mine = cut; if (!mine?.busy || mine.saving) return mine?.saving;
   const work = async () => {
-    const { model, index } = parseCid(mine.id), canvas = images.get('cut'), [name] = (await api('pictures', 'PUT', { images: [await pngOf(canvas)] })).images;
+    const canvas = images.get('cut'), [name] = (await api('pictures', 'PUT', { images: [await pngOf(canvas)] })).images;
     if (cut === mine && images.get('cut') !== canvas) return; // changed meanwhile; the next round saves that
     images.set(name, canvas); mine.busy = false;
-    change(next => { const b = next.profiles.find(p => p.id === mine.page)?.bindings.find(b => b.model === model && b.control_index === index); if (b) b.picture = name; }, { typing: mine.step, always: true });
+    change(next => { const p = next.profiles.find(p => p.id === mine.page); if (p) editBinding(next, mine.id, b => { b[parseCid(mine.id).way ? 'moved_picture' : 'picture'] = name; }, p.bindings); }, { typing: mine.step, always: true });
   };
   mine.saving = work().catch(error => { mine.busy = false; mine.error = `圖片沒有存成功。${error.detail || error.message}`; }).finally(() => { mine.saving = null; if (mine.busy && cut === mine) saveCut(); showSent(); });
   return mine.saving;
 }
 /** The picture is done with; what was changed last is still saved. */
 function closeCut() { if (cut) { saveCut(); cut = null; } }
-function wireCut(canvas) {
-  let from = null; const scale = () => canvas.getBoundingClientRect().width;
+/** Lets a picture be moved and zoomed on its canvas. */
+function wireCut(canvas, get, changed) {
+  let from = null;
   canvas.onpointerdown = event => { if (event.button) return; from = [event.clientX, event.clientY]; canvas.setPointerCapture(event.pointerId); canvas.classList.add('moving'); };
-  canvas.onpointermove = event => { if (!from) return; moveCut(cut, (event.clientX - from[0]) / scale(), (event.clientY - from[1]) / scale()); from = [event.clientX, event.clientY]; cutChanged(); };
+  canvas.onpointermove = event => { if (!from) return; const { width, height } = canvas.getBoundingClientRect(); moveCut(get(), (event.clientX - from[0]) / width, (event.clientY - from[1]) / height); from = [event.clientX, event.clientY]; changed(); };
   canvas.onpointerup = canvas.onpointercancel = () => { from = null; canvas.classList.remove('moving'); };
-  canvas.addEventListener('wheel', event => { event.preventDefault(); zoomCut(cut, cut.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); cutChanged(); }, { passive: false });
+  canvas.addEventListener('wheel', event => { event.preventDefault(); const cut = get(); zoomCut(cut, cut.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); changed(); }, { passive: false });
   canvas.onkeydown = event => {
+    const cut = get();
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key], by = event.shiftKey ? .1 : .02;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (way) moveCut(cut, way[0] * by, way[1] * by); else if (event.key === '+' || event.key === '=') zoomCut(cut, cut.zoom * 1.1); else if (event.key === '-') zoomCut(cut, cut.zoom / 1.1); else return;
-    event.preventDefault(); cutChanged();
+    event.preventDefault(); changed();
   };
+}
+
+/* ---------- lights ---------- */
+// Strong ones, because the lights show pale colours as white.
+const LEDS = [['ff0000', '紅色'], ['ff5a00', '橘色'], ['ffc800', '黃色'], ['00ff30', '綠色'], ['00d8ff', '青色'], ['0040ff', '藍色'], ['7a00ff', '紫色'], ['ff1478', '粉紅色'], ['ffffff', '白色']];
+const rgbOf = hex => [0, 2, 4].map(i => parseInt(hex.replace('#', '').slice(i, i + 2), 16));
+const GLOWS = [['steady', '固定一色'], ['breathing', '呼吸'], ['cycling', '慢慢變色'], ['rainbow', '七彩'], ['by_temperature', '跟溫度變色'], ['by_volume', '跟音量變色']];
+const lightTarget = () => ui.view === 'base-light' ? 'M0064:0' : ui.sel;
+/** `light`: { color, effect }, or null to leave the light to the module. */
+function setLight(zones, light, options) {
+  const { model } = parseCid(lightTarget()), { color, effect } = light || {};
+  change(next => { const p = pageOf(next), lights = (p.lights || []).filter(l => l.model !== model || !zones.includes(l.zone)); if (light) lights.push(...zones.map(zone => ({ model, zone, color, ...(effect && effect !== 'steady' ? { effect } : {}) }))); if (lights.length) p.lights = lights; else delete p.lights; }, options);
+  if (!options) renderPanel();
+}
+/** The light with another colour. Several colours at once make place for it. */
+const coloured = color => { const { model, index } = parseCid(lightTarget()), now = lightOf(model, index); return { color, effect: now?.effect === 'breathing' && color.some(Boolean) ? 'breathing' : 'steady' }; };
+function renderBaseLight(box) {
+  box.innerHTML = head('底座燈光', '幫 MasterHub 底座（M0064）設定專屬燈光顏色，或讓它跟著電腦溫度、音量自動變色。') + '<div id="base-light-box" class="block"></div>';
+  renderLight($('base-light-box'), 'M0064:0');
+}
+function renderLight(box, id) {
+  const { model, index } = parseCid(id), light = lightOf(model, index), many = manyColours(light), now = many ? '' : hexOf(light), effect = light?.effect || 'steady', off = now === '#000000', own = now && !off && !LEDS.some(([hex]) => `#${hex}` === now);
+  const dot = (hex, ring) => `<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="12" fill="#${hex}"${ring ? ' stroke="#fff" stroke-width="2.5"' : ''}/></svg>`;
+  const hint = !light
+    ? '「不指定」就是不去管它，燈照模組自己的方式亮，剛接上電時通常就是七彩變化。想確定是七彩，請選「七彩」。'
+    : effect === 'by_temperature'
+      ? '跟著 CPU／GPU 最高溫度自動變色：低溫藍色 → 正常綠色 → 偏熱橘色 → 高溫紅色。'
+      : effect === 'by_volume'
+        ? '跟著電腦音量自動變色：靜音紅色、低音量綠色、中音量青色、高音量橘紅色。'
+        : many
+          ? '顏色由模組自己輪流變，不用選。'
+          : '每一組按鍵可以有自己的燈光，換組時會跟著變。';
+  box.innerHTML = `<h3 id="light-title">燈光</h3><div class="tiles faces" role="group" aria-labelledby="light-title"><button class="tile" data-do="led:none" aria-pressed="${!light}">不指定</button>${GLOWS.map(([name, text]) => `<button class="tile" data-do="glow:${name}" aria-pressed="${!!light && !off && effect === name}">${text}</button>`).join('')}<button class="tile" data-do="led:off" aria-pressed="${off}">關燈</button></div>
+  ${many ? '' : `<div class="leds" role="group" aria-label="燈光顏色">${LEDS.map(([hex, name]) => `<button data-do="led:${hex}" aria-label="${name}" title="${name}" aria-pressed="${now === `#${hex}`}">${dot(hex, now === `#${hex}`)}</button>`).join('')}<label class="${own ? 'on' : ''}" title="自己調顏色"><input id="led-pick" type="color" aria-label="自己調顏色" value="${now && !off ? now : '#ffb057'}"></label></div>`}
+  <p class="soft">${hint}</p>${model === 'M0064' ? '' : `<div class="row-buttons"><button data-do="leds">${MODULES[model].count} ${model === 'M005S' ? '根' : '顆'}都一樣</button></div>`}`;
+}
+
+/* ---------- the wall across the fifteen screens ---------- */
+const wallPanel = () => activity.panels.find(p => p.model === 'M4315'), wallTurns = () => wallPanel()?.turns ?? 0;
+/** Asks the engine what it has; draws the panel again only if that changed. */
+async function loadWall(quiet = false) {
+  const before = JSON.stringify(wall); wall = await api('wall');
+  for (const id of covers.keys()) if (!wall.walls.some(w => w.id === id)) covers.delete(id);
+  const missing = wall.walls.filter(w => !covers.has(w.id)); for (const { id } of missing) covers.set(id, null);
+  await Promise.all(missing.map(async ({ id }) => { try { covers.set(id, await coverOf(await api(`wall/cover/${id}`))); } catch { /* the name is enough */ } }));
+  if (!quiet && ui.view === 'wall' && !trying() && (missing.length || before !== JSON.stringify(wall)) && !document.activeElement?.matches('#dynamic select')) renderPanel();
+}
+const secondsText = seconds => `${Math.round(seconds * 10) / 10} 秒`;
+function renderWall(box) {
+  const all = wall?.walls || [], full = all.length >= (wall?.limits.walls ?? 8), panel = wallPanel(), choice = (whole, text) => `<button data-do="wallfit:${whole ? 'whole' : 'fill'}" aria-pressed="${film?.whole === whole}">${text}</button>`, times = [[10, '10 秒'], [30, '30 秒'], [60, '1 分鐘'], [300, '5 分鐘'], [1800, '30 分鐘']];
+  const pick = (id, text, now, never) => `<label class="field">${text}<select id="${id}">${[...times, ...(now && !times.some(([n]) => n === now) ? [[now, `${now} 秒`]] : []), ['', never]].map(([n, words]) => `<option value="${n}" ${n === (now ?? '') ? 'selected' : ''}>${words}</option>`).join('')}</select></label>`;
+  const follow = item => `<label class="field">什麼時候播？<select data-wallpage="${item.id}"><option value="">每一組按鍵都播</option>${config.profiles.map(p => `<option value="${esc(p.id)}" ${p.id === item.page ? 'selected' : ''}>只在「${esc(pageName(p))}」這組</option>`).join('')}${item.page && !config.profiles.some(p => p.id === item.page) ? `<option value="${esc(item.page)}" selected>那一組已經刪掉了，不會播</option>` : ''}</select></label>`;
+  box.innerHTML = head('十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，最多放 8 面，會輪流播。按任一顆鍵，就回到平常的按鍵圖示。') +
+    (panel ? '' : '<p class="tip">15 鍵螢幕還沒接上。可以先做好，接上後就會出現。</p>') +
+    (making ? `<div class="block"><h3 id="making-text" role="status">${esc(making.text)}</h3><progress id="making" max="1" value="${making.part}" aria-label="進度"></progress><div class="row-buttons"><button data-do="wallstop">停止</button></div><p class="soft">做好之前請不要關掉這個畫面。</p></div>`
+      : film ? `<div class="block"><h3>怎麼裁？</h3><canvas id="wall" tabindex="0" role="img" aria-label="拼圖牆預覽。用方向鍵移動，加號放大，減號縮小"></canvas><div class="seg" role="group" aria-label="怎麼放">${choice(false, '填滿裁切')}${choice(true, '完整放入')}</div>
+      <label class="field">放大<input id="wall-zoom" type="range" min="100" max="500" value="${Math.round(film.zoom * 100)}"></label>${film.seconds > MAX_SECONDS ? `<label class="field">從第 <span id="wall-from">${secondsText(film.start)}</span>開始<input id="wall-start" type="range" min="0" max="${Math.floor(film.seconds - 1)}" step="0.5" value="${film.start}"></label>` : ''}
+      <p class="soft">已經自動置中裁好，可以在圖上拖曳調整。${film.seconds ? `會放 ${secondsText(framesOf(film) / FPS)}，然後重複。` : ''}${film.converted ? '這段影片已自動轉換格式。' : ''}${film.stuck ? '這個瀏覽器讀不了會動的圖，只用第一張畫面。' : ''}</p>
+      <div class="row-buttons"><button class="main" data-do="wallput" ${connected ? '' : 'disabled'}>放到 15 個螢幕</button><button data-do="wallcentre">擺回中間</button><button data-do="wallfile">換一個檔案</button><button data-do="wallclose">取消</button></div></div>`
+        : `${all.length ? `<div class="block"><p role="status">${wall.showing ? `正在播放「${esc(all.find(w => w.id === wall.showing)?.name)}」。` : wall.on ? wall.idle_seconds ? '現在顯示按鍵圖示，停手一會兒就會自動播放。' : '現在顯示按鍵圖示。' : '已停用，螢幕只顯示按鍵圖示。'}</p><div class="row-buttons">${wall.showing ? '<button class="main" data-do="wall:icons">回到按鍵圖示</button>' : ''}<button data-do="wall:settings">${wall.on ? '全部停用' : '重新啟用'}</button></div>
+      ${pick('wall-idle', '按過按鍵後，多久再播？', wall.idle_seconds, '不要自動播')}${all.length > 1 ? pick('wall-change', '多久換下一面？', wall.change_seconds, '不要自動換') : ''}</div>
+      ${all.map(item => `<div class="card"><h3>${esc(item.name)}</h3><canvas class="wall-cover" data-cover="${item.id}" role="img" aria-label="${esc(item.name)}"></canvas><p>${wall.showing === item.id ? '正在播放。' : ''}${item.frames > 1 ? `長度 ${secondsText(item.frames * item.delay_ms / 1000)}。` : '一張圖片。'}</p>${panel && item.turns !== panel.turns ? '<p class="tip warn">15 鍵螢幕後來轉了方向，這一面會是歪的。請移除後重新選一次檔案。</p>' : ''}${follow(item)}<div class="row-buttons">${wall.showing === item.id ? '' : `<button data-do="wall:show:${item.id}">現在播放</button>`}<button class="danger" data-do="wall:remove:${item.id}">移除</button></div></div>`).join('')}` : ''}
+      <div class="block"><h3>${all.length ? '再加一面' : '選圖片或影片'}</h3>${full ? '<p>已經放滿了，請先移除一面。</p>' : ''}<div class="row-buttons"><button ${all.length ? '' : 'class="main"'} data-do="wallfile" ${connected && !full ? '' : 'disabled'}>選圖片或影片</button></div>
+      <ul class="bullets soft"><li>會自動裁成螢幕的比例，也可以自己調整位置。</li><li>影片最長 ${MAX_SECONDS} 秒、每秒 ${FPS} 張、沒有聲音，會一直重複。</li><li>MP4、MOV、WebM、GIF 直接可用；WMV、AVI 等會自動轉換。少數沒有解碼器的影片轉不了，會告訴你。</li><li>第一下按鍵只會叫回圖示，再按一次才執行動作。旋鈕和滾輪不受影響。</li><li>每個螢幕只有 72 × 72 點，字太小會看不清楚。</li></ul></div>`) +
+    '<input id="wall-file" type="file" accept="image/*,video/*,.mkv,.wmv,.asf,.avi,.mov,.m2ts,.mts,.ts,.vob,.3gp" hidden>';
+  $('wall-file').onchange = () => chooseWall($('wall-file').files[0]);
+  if ($('wall')) { [$('wall').width, $('wall').height] = wallSize(film.turns); drawWall(); wireCut($('wall'), () => film, drawWall); $('wall-zoom').oninput = event => { zoomCut(film, event.target.value / 100); drawWall(); }; }
+  if ($('wall-start')) $('wall-start').oninput = event => { film.start = Number(event.target.value); film.restart?.(); $('wall-from').textContent = secondsText(film.start); };
+  for (const canvas of box.querySelectorAll('[data-cover]')) { const { id, turns } = all.find(w => w.id === Number(canvas.dataset.cover)); [canvas.width, canvas.height] = wallSize(turns); if (covers.get(id)) drawTiles(canvas, covers.get(id), turns); }
+  const seconds = value => value ? Number(value) : null;
+  if ($('wall-idle')) $('wall-idle').onchange = event => tellWall('settings', { on: wall.on, idle_seconds: seconds(event.target.value), change_seconds: wall.change_seconds });
+  if ($('wall-change')) $('wall-change').onchange = event => tellWall('settings', { on: wall.on, idle_seconds: wall.idle_seconds, change_seconds: seconds(event.target.value) });
+  for (const select of box.querySelectorAll('[data-wallpage]')) select.onchange = () => tellWall('page', { id: Number(select.dataset.wallpage), page: select.value || null });
+}
+async function tellWall(what, body) { try { wall = await api(`wall/${what}`, 'POST', body); if (what === 'remove') covers.delete(body.id); await loadWall(true); renderPanel(); } catch (error) { toast(error.detail || error.message); } }
+/** Shows a wall as the keys will: with the gaps between them. */
+function drawTiles(canvas, whole, turns) { const pen = canvas.getContext('2d'); pen.fillStyle = '#0b0a0d'; pen.fillRect(0, 0, canvas.width, canvas.height); pen.save(); pen.beginPath(); for (const place of wallPlaces(turns)) { const [x, y, side] = placeOf(place); pen.roundRect(x, y, side, side, 10); } pen.clip(); pen.drawImage(whole, 0, 0); pen.restore(); }
+function drawWall() {
+  const canvas = $('wall'); if (!canvas || !film) return;
+  const [width, height] = wallSize(film.turns); drawTiles(canvas, drawCut(make('canvas', { width, height }), film), film.turns);
+  if ($('wall-zoom')) $('wall-zoom').value = Math.round(film.zoom * 100);
+}
+function closeFilm() { clearInterval(film?.timer); film?.close(); film = null; }
+/** Plays the part that will be used, over and over. */
+function playFilm() {
+  const mine = film; if (!mine?.seconds) return; let begun = performance.now(), drawing = false;
+  mine.restart = () => { begun = performance.now(); if (mine.video) { mine.video.currentTime = mine.start; mine.video.play().catch(() => {}); } }; mine.restart();
+  mine.timer = setInterval(async () => {
+    if (drawing || document.hidden || ui.view !== 'wall') return; const length = framesOf(mine) / FPS; drawing = true;
+    try { if (mine.video) { if (mine.video.ended || mine.video.currentTime >= mine.start + length) mine.restart(); mine.draw(); } else await mine.at(mine.start + (performance.now() - begun) / 1000 % length); if (film === mine) drawWall(); } catch { /* the next one */ } finally { drawing = false; }
+  }, 70);
+}
+function progress(mine, text, part) { if (making !== mine) return; Object.assign(mine, { text, part }); if ($('making')) { $('making').value = part; if ($('making-text').textContent !== text) $('making-text').textContent = text; } }
+const stopped = () => Object.assign(Error('已停止'), { stopped: true });
+/** Has Windows make an MP4 of a film that the browser cannot play. */
+async function convertFilm(file, mine) {
+  const piece = 2 * 1048576, go = () => { if (making !== mine) throw stopped(); };
+  try {
+    const { source } = await api('wall/source', 'POST', { name: file.name, size: file.size });
+    for (let at = 0; at < file.size; at += piece) {
+      go(); progress(mine, '正在把影片交給 Windows 轉換…', at / file.size / 2);
+      const response = await fetch(`${API_BASE}/api/wall/source/${source}/${at}`, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: file.slice(at, at + piece) });
+      if (!response.ok) throw Object.assign(Error(), { detail: (await response.json()).error });
+    }
+    progress(mine, '正在自動轉換格式…', .6);
+    for (;;) {
+      go(); const { state, error } = await api(`wall/source/${source}`); if (state === 'failed') throw Object.assign(Error(), { detail: error }); if (state === 'ready') break;
+      await new Promise(done => setTimeout(done, 400));
+    }
+    return await (await fetch(`${API_BASE}/api/wall/source/${source}/film`)).blob();
+  } finally { quietly(api('wall/source/done', 'POST', {})); }
+}
+async function chooseWall(file) {
+  if (!file || !connected || making) return;
+  closeFilm(); const mine = making = { text: '正在打開…', part: 0 }; renderPanel(true);
+  try { const opened = await openWall(file, wallTurns(), one => convertFilm(one, mine)); if (making !== mine) return opened.close(); film = opened; }
+  catch (error) { if (!error.stopped) toast(error.detail || error.message || '這個檔案打不開'); }
+  finally { if (making === mine) making = null; if (ui.view === 'wall') renderPanel(true); }
+  playFilm();
+}
+async function putWall() {
+  if (!film || making || !connected) return;
+  const mine = making = { text: '正在切成 15 格…', part: 0 }, source = film; clearInterval(source.timer); source.video?.pause(); renderPanel(true);
+  try {
+    const { upload } = await api('wall/begin', 'POST', { name: source.name, frames: framesOf(source), delay_ms: source.seconds ? 1000 / FPS : 60000, turns: source.turns });
+    const done = await makeWall(source, { draw: canvas => drawCut(canvas, source), send: tiles => api('wall/tiles', 'POST', { upload, tiles }), progress: (n, all) => progress(mine, `正在切成 15 格…${all > 1 ? `第 ${n} 張，共 ${all} 張` : ''}`, n / all), go: () => making === mine });
+    if (!done) return;
+    wall = await api('wall/finish', 'POST', { upload }); making = null; closeFilm(); covers.delete(wall.showing); await loadWall(true); toast('放好了，請看 15 鍵螢幕');
+  } catch (error) { toast(`沒有放成功。${error.detail || error.message}`); }
+  finally { if (making === mine) making = null; if (film) playFilm(); if (ui.view === 'wall') renderPanel(true); }
+}
+
+/* ---------- how bright the screens are ---------- */
+async function loadBright() { bright = await api('brightness'); if (ui.view === 'bright' && !trying()) renderPanel(); }
+function renderBright(box) {
+  if (!bright) { box.innerHTML = head('螢幕亮度', '正在問螢幕…'); return; }
+  const now = bright.modules || { keys: 100, dial: 100, dim_after_seconds: null, dim_to: 10 }, level = bright.computer.length ? Math.round(bright.computer.reduce((sum, n) => sum + n, 0) / bright.computer.length) : null, slider = (id, text, value, min) => `<label class="field">${text}　<output id="${id}-text">${value}%</output><input class="slider" id="${id}" type="range" min="${min}" max="100" value="${value}"></label>`;
+  const waits = [['', '不要自動變暗'], [60, '1 分鐘'], [300, '5 分鐘'], [600, '10 分鐘'], [1800, '30 分鐘'], [3600, '1 小時']]; if (now.dim_after_seconds && !waits.some(([n]) => n === now.dim_after_seconds)) waits.push([now.dim_after_seconds, `${now.dim_after_seconds} 秒`]);
+  box.innerHTML = head('螢幕亮度', '每一組按鍵都一樣。') + `<div class="card"><h3>MasterHub 的螢幕</h3>${slider('light-keys', '15 鍵螢幕', now.keys, 1)}${slider('light-dial', '螢幕旋鈕', now.dial, 1)}
+    <label class="field">多久沒用就變暗？<select id="light-after">${waits.map(([n, text]) => `<option value="${n}" ${n === (now.dim_after_seconds ?? '') ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now.dim_after_seconds ? slider('light-dim', '變暗到', now.dim_to, 1) + '<p class="soft">碰任何一顆按鍵、旋鈕、滾輪或推桿就會亮回來，那一下也照樣有作用。</p>' : ''}${bright.modules ? '' : '<p class="soft">還沒設定過，現在是裝置自己的亮度。你一調整，之後就照這裡的。</p>'}</div>
+    <div class="card"><h3>電腦的螢幕</h3>${level === null ? '<p>這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕。</p>' : slider('light-computer', bright.computer.length > 1 ? `${bright.computer.length} 個螢幕一起` : '亮度', Math.max(5, level), 5)}<p class="soft">也可以讓旋鈕、滾輪、推桿或按鍵來調：點圖上的那一顆，選「電腦螢幕亮度」。</p></div>`;
+  const wire = (id, send) => { const input = $(id); if (!input) return; input.oninput = () => { $(`${id}-text`).textContent = `${input.value}%`; clearTimeout(wire[id]); wire[id] = setTimeout(async () => { try { await send(Number(input.value)); } catch (error) { toast(error.detail || error.message); } }, 200); }; };
+  const save = async more => { bright.modules = await api('brightness/modules', 'PUT', { ...now, ...more }); Object.assign(now, bright.modules); };
+  wire('light-keys', keys => save({ keys })); wire('light-dial', dial => save({ dial })); wire('light-dim', dim_to => save({ dim_to }));
+  wire('light-computer', async level => { await api('brightness/computer', 'POST', { level }); bright.computer = bright.computer.map(() => level); });
+  $('light-after').onchange = async event => { try { await save({ dim_after_seconds: event.target.value ? Number(event.target.value) : null }); renderPanel(); } catch (error) { toast(error.detail || error.message); } };
 }
 
 /* ---------- what the real keys do ---------- */
 async function pollActivity() {
   if (pollActivity.running || document.hidden || !connected) return; pollActivity.running = true;
-  const before = saves; try { activity = { ...await api('activity'), saves: before }; showSent(); showHeard(); } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
+  const before = saves;
+  try {
+    const [act, live] = await Promise.all([api('activity'), api('live-state').catch(() => liveState)]);
+    activity = { ...act, saves: before };
+    liveState = live;
+    showSent(); showHeard(); paintDeck();
+    if (ui.view === 'wall') await loadWall();
+  } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
 }
 const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
 function showHeard() {
@@ -620,14 +954,15 @@ function showHeard() {
 setInterval(pollActivity, 1000);
 
 /* ---------- trying: happens in this page only and never calls the engine ---------- */
-let run = 0, bubbleTimer = 0;
+let run = 0, bubbleTimer = 0, flash = null;
 const setMode = mode => {
   if (recording || !connected || ui.mode === mode) return;
   closeCut();
   run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null; ui.ask = null; ui.placing = null;
   ui.tryPage = config.active_profile_id; $('bubble').classList.remove('on'); refresh(); renderPanel(true);
 };
-function report(id, who, text) {
+function report(way, who, text) {
+  const { model, index } = parseCid(way), id = cid(model, index);
   const box = $('deckbox').querySelector(`[data-c="${id}"] .area`), stage = $('stage').getBoundingClientRect();
   if (log[0]?.id === id && !id.startsWith('M4315')) log.shift();
   log = [{ id, who, text }, ...log].slice(0, 6);
@@ -638,10 +973,11 @@ function report(id, who, text) {
   } else toast(text);
 }
 async function runBinding(id) {
-  const b = find(id), who = b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
-  if (!b) return done('這顆還沒設定');
+  const { model, way } = parseCid(id), b = find(id), at = model === 'M005S' ? faders[id] ?? 50 : undefined, level = model === 'M131E' && way && movedLevel(page().bindings, way), who = way ? `${controlName(id)}${wayName(model, way)}` : b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
+  if (way && model === 'M131E' && b) { const mine = flash = { id: cid(model, 0), way }; setTimeout(() => { if (flash === mine) { flash = null; paintDeck(); } }, 1500); }
+  if (!b) return done(way ? `${wayName(model, way)}還沒設定` : '這顆還沒設定');
   if (awaiting(b)) return done('匯入的設定還沒允許，不會執行');
-  const act = action => { const result = simulate(action, pc, config); if (result.page && trying()) ui.tryPage = result.page; done(result.text); return result; };
+  const act = action => { const result = simulate(action, pc, config, at); if (level && flash) { const number = Number(result.text.match(/(\d+)%$/)?.[1]); if (!Number.isNaN(number)) flash.reading = levelReading(level === 'volume' ? '音量' : '亮度', number); } if (result.page && trying()) ui.tryPage = result.page; done(result.text); return result; };
   if (!b.action.steps) return act(b.action);
   if (!b.action.steps.length) return done('還沒有步驟');
   for (const step of b.action.steps) {
@@ -651,13 +987,15 @@ async function runBinding(id) {
   }
 }
 function renderTry(box) {
-  const meters = Object.entries(pc.volumes).map(([name, value]) => `<div class="meter">${icon(name === '麥克風' ? (pc.muted[name] ? 'mic-off' : 'mic') : pc.muted[name] ? 'volume-x' : 'volume-2', 19)}<span>${esc(name)}</span><progress max="100" value="${value}" aria-label="${esc(name)}音量"></progress><em>${pc.muted[name] ? '靜音' : `${value}%`}</em></div>`).join('');
+  const meters = Object.entries(pc.volumes).map(([name, value]) => `<div class="meter">${icon(name === '螢幕亮度' ? 'sun' : name === '麥克風' ? (pc.muted[name] ? 'mic-off' : 'mic') : pc.muted[name] ? 'volume-x' : 'volume-2', 19)}<span>${esc(name)}</span><progress max="100" value="${value}" aria-label="${esc(name)}${name === '螢幕亮度' ? '' : '音量'}"></progress><em>${pc.muted[name] ? '靜音' : `${value}%`}</em></div>`).join('');
   const flag = (on, yes, no) => `<span class="${on ? 'on' : ''}">${on ? yes : no}</span>`;
   box.innerHTML = head('試按中', '左邊的按鍵可以按、旋鈕可以轉。下面是模擬的電腦，不會動到你真正的電腦。', '') + (trayPaused || protectedMode ? '<p class="tip warn">現在真的按下按鍵不會有反應，因為控制暫停了或開著編輯保護。這裡先當作可以用。</p>' : '') +
     `<div class="pc">${meters}<div class="flags">${flag(pc.playing, '正在播放', '沒在播放')}${flag(pc.live, '直播中', '沒在直播')}${flag(pc.record, '錄影中', '沒在錄影')}${pc.scene ? `<span>場景：${esc(pc.scene)}</span>` : ''}${pc.output ? `<span>聲音從：${esc(pc.output)}</span>` : ''}</div>${pc.note ? `<p class="note">${esc(pc.note)}</p>` : ''}</div>
     <div class="block"><h3>剛剛發生</h3><ul class="log" aria-live="polite">${log.map(l => `<li><b>${esc(l.who)}</b>${esc(l.text)}</li>`).join('') || '<li><b>按鍵</b>點一下</li><li><b>旋鈕、滾輪</b>上下拖曳，或停在上面滾滑鼠</li><li><b>推桿</b>上下拖曳</li>'}</ul></div><button class="main wide" data-do="mode:edit">${icon('pen-line', 18)}回去改設定</button>`;
 }
-function turn(id, step) { turns[id] = (turns[id] || 0) + step; paintDeck(); runBinding(id); }
+function turn(id, step) { turns[id] = (turns[id] || 0) + step; paintDeck(); runBinding(`${id}:${step > 0 ? 'increase' : 'decrease'}`); }
+/** A click on a control. Rollers cannot be pressed. */
+function press(id) { const ways = WAYS[parseCid(id).model]; if (!ways) runBinding(id); else if (ways.includes('press')) runBinding(`${id}:press`); else toast('滾輪要上下拖曳，或停在上面滾滑鼠'); }
 
 /* ---------- pointer and keyboard on the deck ---------- */
 let drag = null, dragBlock = null, swallowClick = false;
@@ -681,7 +1019,7 @@ function wireStage() {
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y, along = dx * drag.up[0] + dy * drag.up[1];
     if (drag.id.startsWith('M005S')) {
       const value = clamp(Math.round(drag.from + along / (deckScale() * 1.14)), 0, 100); if (value === (faders[drag.id] ?? 50)) return;
-      drag.moved = true; faders[drag.id] = value; paintDeck(); if (drag.ran === null || Math.abs(value - drag.ran) >= 10) { drag.ran = value; runBinding(drag.id); }
+      drag.moved = true; faders[drag.id] = value; paintDeck(); if (drag.ran === null || slides(find(drag.id)?.action)) { drag.ran = value; runBinding(drag.id); }
     } else if (isTurnable(drag.id)) {
       const moved = drag.id.startsWith('M032LE') ? along : dx - dy; if (Math.abs(moved) < 12) return;
       drag.moved = true; drag.x = event.clientX; drag.y = event.clientY; turn(drag.id, moved > 0 ? 1 : -1);
@@ -696,7 +1034,7 @@ function wireStage() {
       swallowClick = true; setTimeout(() => { swallowClick = false; }, 0); lastDeck = '';
       if (event.type !== 'pointerup' || !at) refresh(); else if (at !== 'off') putDown(model, at); else if (spare) refresh(); else takeOff(model);
     }
-    else if (!moved && event.type === 'pointerup' && !id.startsWith('M005S')) runBinding(id);
+    else if (!moved && event.type === 'pointerup' && !id.startsWith('M005S')) press(id);
   };
   addEventListener('pointerup', end); addEventListener('pointercancel', end);
   stage.addEventListener('wheel', event => { const id = hitAt(event); if (!trying() || !id || !isTurnable(id)) return; event.preventDefault(); if (event.timeStamp - (wireStage.last || 0) < 60) return; wireStage.last = event.timeStamp; turn(id, event.deltaY < 0 ? 1 : -1); }, { passive: false });
@@ -719,7 +1057,7 @@ function wireStage() {
     }
     if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (press) { event.preventDefault(); putDown(ui.placing, place); } if (rotate) { event.preventDefault(); DO.rotate(ui.placing); } return; }
     if (!id) return;
-    if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) runBinding(id); } else DO.select(id); }
+    if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) press(id); } else DO.select(id); }
     else if (way && trying() && !id.startsWith('M4315')) {
       event.preventDefault();
       const { model } = parseCid(id), up = upOf(['M005S', 'M032LE'].includes(model) ? layout.at[model][2] : 0), step = way[0] * up[0] + way[1] * up[1] || way[0] - way[1];
@@ -728,7 +1066,7 @@ function wireStage() {
   // A block can be dragged straight onto a control.
   const mark = target => { document.querySelectorAll('.hit.drop').forEach(e => e.classList.remove('drop')); target?.classList.add('drop'); };
   stage.addEventListener('dragover', event => { const hit = event.target.closest?.('.hit'); mark(dragBlock && hit); if (dragBlock && hit) event.preventDefault(); });
-  stage.addEventListener('drop', event => { const id = hitAt(event), block = dragBlock; mark(); dragBlock = null; if (!id || !block || trying()) return; event.preventDefault(); DO.select(id); choose(ACTIONS[block]); });
+  stage.addEventListener('drop', event => { const id = hitAt(event), block = dragBlock; mark(); dragBlock = null; if (!id || !block || trying()) return; event.preventDefault(); DO.select(id); const ways = WAYS[parseCid(id).model]; if (ways && ['louder', 'quieter'].includes(block)) return bindWhole(id); if (ways && ['brighter', 'dimmer', 'set_brightness'].includes(block)) return bindWhole(id, 'light'); if (ways?.includes('press')) ui.way = 'press'; choose(ACTIONS[block]); });
   addEventListener('dragstart', event => { const tile = event.target.closest?.('[data-drag]'); if (tile) { dragBlock = tile.dataset.drag; event.dataTransfer.setData('text/plain', tile.textContent); } });
   addEventListener('dragend', () => { dragBlock = null; mark(); });
 }
@@ -795,11 +1133,12 @@ function renderAsk() {
 function closeAsk() { ui.ask = null; $('ask').hidden = true; }
 /** Follows what is plugged in and out. Returns what to tell the user. */
 function follow(before) {
-  const old = JSON.stringify(layout), { placed, noRoom, gone } = settle(layout, connectedModels());
+  const old = JSON.stringify(layout), real = followBase(layout, places, standing, connectedModels()), { placed, noRoom, gone } = settle(layout, connectedModels());
   if (JSON.stringify(layout) !== old) { layoutStored = saveLayout(layout); ui.ask = null; if (ui.placing && layout.shown.includes(ui.placing)) ui.placing = null; }
-  if (!before) return '';
+  const found = [real.changed ? real.moved.length ? `${names(real.moved)}已照實際的位置和方向擺好` : `底座現在是${layout.standing ? '直放' : '橫放'}` : '', real.outside.length ? `${names(real.outside)}伸出底座邊緣，畫面先放在最近的位置` : ''];
+  if (!before) return found.filter(Boolean).join('；');
   const fresh = list => list.filter(m => !before.has(m)), left = Object.keys(MODULES).filter(m => before.has(m) && !connectedModels().has(m)), joined = Object.keys(MODULES).filter(m => connectedModels().has(m) && !before.has(m) && layout.shown.includes(m));
-  return [joined.length ? `${names(joined)}接上了${fresh(placed).length ? '，已放到底座的空位' : ''}` : '', fresh(noRoom).length ? `${names(fresh(noRoom))}接上了，底座沒有空位，先收在旁邊` : '', left.length ? `${names(left)}拔掉了${gone.length ? '，先收在旁邊' : ''}` : ''].filter(Boolean).join('；');
+  return [joined.length ? `${names(joined)}接上了${fresh(placed).length ? '，已放到底座的空位' : ''}` : '', fresh(noRoom).length ? `${names(fresh(noRoom))}接上了，底座沒有空位，先收在旁邊` : '', left.length ? `${names(left)}拔掉了${gone.length ? '，先收在旁邊' : ''}` : '', ...found].filter(Boolean).join('；');
 }
 
 /* ---------- pages ---------- */
@@ -856,21 +1195,23 @@ $('leave-foreground').onclick = () => foreground(null);
 function adopt(latest) {
   if (confirmed && latest.revision !== confirmed.revision) undoStack.length = 0;
   confirmed = latest; config = structuredClone(latest); ui.pending = null; ui.step = null; refresh(); renderPanel();
-  loadImages(); quietly(sendFaces(config.profiles));
+  if (config.profiles.some(p => p.bindings.some(b => (b.action.steps?.map(step => step.action) || [b.action]).some(a => a?.type === 'launch_app')))) quietly(loadApps());
+  loadImages().then(() => quietly(sendFaces(config.profiles)));
 }
 function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
 // The one place that knows the shape of the engine's device list. Fields may be missing.
 // `connected`: the models that are plugged in; `sure`: the engine said so in `modules`, otherwise it is a guess from the list.
-// `placement` is not used: it is worked out from USB ports and not checked on real hardware. If it ever is, show it as 推算 and let the user's own arrangement win.
+// `placement` counts columns and rows from 1 on the base lying down, and is null while the engine does not know it.
 async function readDevices() {
   const { devices: list, modules } = await api('devices'), sure = Array.isArray(modules) && modules.length > 0 && modules.every(m => typeof m?.model === 'string' && typeof m.connected === 'boolean');
   if (!sure && !Array.isArray(list)) throw new Error('unexpected device list');
   const devices = (Array.isArray(list) ? list : []).map(d => ({ id: d.logical_id, model: d.model, simulated: d.simulated === true, reportBytes: d.capabilities?.output_report_bytes ?? 0 }));
-  return { devices, sure, connected: new Set(sure ? modules.filter(m => m.connected).map(m => m.model) : devices.map(d => d.model)) };
+  const placed = (Array.isArray(list) ? list : []).filter(({ placement: p }) => p && [p.column, p.row, p.rotation_degrees].every(Number.isInteger) && [0, 90, 180, 270].includes(p.rotation_degrees));
+  return { devices, sure, standing: placed.map(d => d.placement.standing).find(s => typeof s === 'boolean'), places: Object.fromEntries(placed.map(({ model, placement: p }) => [model, [p.column - 1, p.row - 1, p.rotation_degrees]])), connected: new Set(sure ? modules.filter(m => m.connected).map(m => m.model) : devices.map(d => d.model)) };
 }
 async function refreshDevices() {
   const before = detected;
-  try { const now = await readDevices(); devices = now.devices; devicesKnown = now.sure; if (now.sure || now.connected.size) detected = now.connected; }
+  try { const now = await readDevices(); ({ devices, places, standing } = now); devicesKnown = now.sure; if (now.sure || now.connected.size) detected = now.connected; }
   catch (error) { if (error.offline) throw error; devicesKnown = false; return; }
   const old = repaired.length && detected ? `${names(repaired)}原本的位置接口對不上，已移到最近可用的位置` : ''; if (old) { repaired = []; layoutStored = saveLayout(layout); }
   const news = follow(before), text = [old, devicesKnown ? news : ''].filter(Boolean).join('；'); if (text) toast(text); if (text || news) renderPanel();
@@ -934,15 +1275,15 @@ $('preview').onchange = async () => {
 };
 function renderTest() {
   $('test').disabled = busy || !connected || native || !ui.sel;
-  $('test-note').textContent = native ? '只有虛擬體驗能用。實機模式請直接按裝置上的按鍵。' : ui.sel ? `把「${controlName(ui.sel)}」送給虛擬引擎處理一次，看它收到什麼。不會動到你的電腦，但可能會切換按鍵組。` : '先在圖上點一顆，再回來測試。不會動到你的電腦。';
+  $('test-note').textContent = native ? '只有虛擬體驗能用。實機模式請直接按裝置上的按鍵。' : ui.sel ? `把「${controlName(ui.sel)}${ui.way ? wayName(parseCid(ui.sel).model, ui.way) : ''}」送給虛擬引擎處理一次，看它收到什麼。不會動到你的電腦，但可能會切換按鍵組。` : '先在圖上點一顆，再回來測試。不會動到你的電腦。';
 }
 $('test').onclick = async () => {
   if (native || busy || !connected || !ui.sel) return;
-  await settled(); if (!find(ui.sel)) return void ($('result').textContent = '這顆還沒設定動作。');
+  await settled(); if (!find(acting())) return void ($('result').textContent = '這顆還沒設定動作。');
   lock(true);
-  const { model, index: control_index } = parseCid(ui.sel), kind = model === 'M005S' ? 'move' : model === 'M032LE' ? 'rotate' : 'press';
+  const { model, index: control_index } = parseCid(ui.sel), kind = model === 'M005S' ? 'move' : ui.way && ui.way !== 'press' ? 'rotate' : 'press';
   try {
-    const result = await api('simulate/event', 'POST', { model, control_index, kind, value: kind === 'move' ? 50 : 1 });
+    const result = await api('simulate/event', 'POST', { model, control_index, kind, value: kind === 'move' ? 50 : ui.way === 'decrease' ? -1 : 1 });
     if (result.active_profile_id !== config.active_profile_id) adopt(await api('config'));
     $('result').textContent = result.paused ? '控制已暫停，按鍵不會執行動作。' : result.preview ? '已收到。編輯保護中，不執行動作。' : `${[...result.outcomes, ...(result.steps || []).map(s => ({ summary: `第 ${s.index + 1} 步：${s.summary}` }))].map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${pageName(page())}」` : o.summary).join('\n') || '這顆還沒設定動作'}\n按鍵已安全釋放。`;
   } catch (error) { $('result').textContent = error.detail || error.message; } finally { lock(false); }
@@ -1002,6 +1343,37 @@ $('export-clean').onclick = async () => {
   await settled(); lock(true);
   try { const result = await api('config/export'); download(result.config, 'masterhub-clean.json'); $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處不適合分享的內容。自己的圖片不包含在內，別人匯入後會看到預設圖示。分享前請再確認檔案內容。`; }
   catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
+  finally { lock(false); }
+};
+$('backup-export').onclick = async () => {
+  if (busy || !connected) return;
+  await settled(); lock(true);
+  try {
+    const res = await api('backup/export');
+    const stamp = new Date().toISOString().slice(0, 10);
+    download(res.bundle, `masterhub-full-backup-${stamp}.mhbackup`);
+    $('backup-status').textContent = `已匯出整套備份（含 ${res.summary?.profiles || 0} 組按鍵、${res.summary?.pictures || 0} 張圖片、${res.summary?.walls || 0} 個拼圖牆檔）。`;
+  } catch (error) { $('backup-status').textContent = `整套備份匯出失敗：${error.detail || error.message}`; }
+  finally { lock(false); }
+};
+$('backup-restore').onclick = () => { if (!busy && connected) { $('backup-restore-file').value = ''; $('backup-restore-file').click(); } };
+$('backup-restore-file').onchange = async () => {
+  const file = $('backup-restore-file').files[0];
+  if (!file || busy || !connected) return;
+  if (file.size > 34 * 1024 * 1024) { $('backup-status').textContent = '備份檔太大（上限 32 MB）。'; return; }
+  lock(true); $('backup-status').textContent = '正在驗證並還原整套備份…';
+  try {
+    await settled();
+    const raw = (await file.text()).replace(/^\uFEFF/, '');
+    const result = await api('backup/restore', 'POST', raw);
+    images.clear(); covers.clear();
+    adopt(result.config);
+    await loadImages();
+    quietly(loadWall(true));
+    const s = result.summary || {};
+    $('backup-status').textContent = `已還原整套備份（${s.profiles || 0} 組按鍵、${s.pictures || 0} 張圖片、${s.walls || 0} 個拼圖牆檔）。`;
+    toast('整套備份已還原完成！');
+  } catch (error) { $('backup-status').textContent = `還原失敗：${error.detail || error.message}`; }
   finally { lock(false); }
 };
 
@@ -1125,11 +1497,29 @@ function goTo(view) {
   if (trying()) setMode('edit');
   closeCut();
   Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '' });
-  refresh(); renderPanel(true); if (view === 'about') loadNotice();
+  refresh(); renderPanel(true); if (view === 'about') loadNotice(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
 }
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
-  select: id => { ui.sel = id; goTo('control'); }, module: model => { ui.module = model; if (layout.shown.includes(model)) goTo('module'); else DO.place(model); },
+  select: id => { if (id !== ui.sel) { ui.way = WAYS[parseCid(id).model]?.[0] ?? null; ui.moment = false; } ui.sel = id; goTo('control'); },
+  moment: on => { closeCut(); ui.moment = !!on; renderPanel(); },
+  led: how => setLight([parseCid(lightTarget()).index], how === 'none' ? null : coloured(how === 'off' ? [0, 0, 0] : rgbOf(how))),
+  glow: effect => { const { model, index } = parseCid(lightTarget()), color = lightOf(model, index)?.color; setLight([index], { effect, color: ['rainbow', 'cycling', 'by_temperature', 'by_volume'].includes(effect) || !color?.some(Boolean) ? [255, 90, 0] : color }); },
+  leds: () => { const { model, index } = parseCid(lightTarget()); setLight([...Array(MODULES[model].count).keys()], lightOf(model, index) || null); toast('每一顆的燈光都一樣了，按「復原」可以拿回來'); },
+  whole: what => bindWhole(ui.sel, what), fader: bindFader,
+  dial: kind => {
+    const face = find('M131E:0'); if (kind === 'own' && !face) return toast('先幫右轉、左轉或按下選一個動作，才能放自己的圖片');
+    if (kind !== 'own') { clearTimeout(cutTimer); cut = null; }
+    change(next => { const p = pageOf(next); if (kind === 'icon' || kind === 'own') delete p.dial; else p.dial = kind; if (kind === 'icon') editBinding(next, 'M131E:0', b => { delete b.picture; }); });
+    if (kind !== 'own' || face.picture) { renderPanel(); return pollActivity(); }
+    Object.assign(ui, { moment: false, way: face.gesture || ui.way, picking: false, pending: null, step: null }); renderPanel(); $('picture-file')?.click();
+  },
+  marquee: speed => { change(next => { const p = pageOf(next); if (speed === 'normal') delete p.marquee_speed; else p.marquee_speed = speed; }); renderPanel(); },
+  dialall: () => { const { dial, marquee_speed } = page(); change(next => { for (const p of next.profiles) { if (dial) p.dial = dial; else delete p.dial; if (marquee_speed) p.marquee_speed = marquee_speed; else delete p.marquee_speed; } }); toast('每一組都這樣顯示了，按「復原」可以拿回來'); },
+  wallfile: () => $('wall-file').click(), wallfit: how => { Object.assign(film, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); renderPanel(); }, wallcentre: () => { Object.assign(film, { zoom: 1, x: 0, y: 0 }); renderPanel(); },
+  wallput: putWall, wallstop: () => { making = null; renderPanel(); }, wallclose: () => { closeFilm(); renderPanel(); },
+  wall: (what, id) => tellWall(what, what === 'settings' ? { on: !wall.on, idle_seconds: wall.idle_seconds, change_seconds: wall.change_seconds } : { id: Number(id) }),
+  way: way => { closeCut(); Object.assign(ui, { way, picking: false, pending: null, step: null, swap: null, query: '' }); renderPanel(); renderTest(); $('dynamic').querySelector(`[data-do="way:${way}"]`)?.focus(); }, module: model => { ui.module = model; if (layout.shown.includes(model)) goTo('module'); else DO.place(model); },
   place: model => { ui.module = model; goTo('module'); ui.placing = model; place = startPlace(model); refresh(); renderPanel(true); $('placer')?.focus({ preventScroll: true }); },
   room: () => { const model = ui.ask?.model || ui.placing, near = ui.ask?.at || place; ui.ask = null; putDown(model, freePlace(layout, model, near)); },
   exchange: () => { const { model, at } = ui.ask, { off } = exchange(layout, model, at, connectedModels()); if (ui.placing === model) ui.placing = null; layoutChanged(`${MODULES[model].name}放好了${off.length ? `，${names(off)}收在旁邊` : ''}`); focusModule(model); },
@@ -1138,26 +1528,28 @@ const DO = {
   level: level => { ui.adv = level === 'adv'; if (!ui.adv && ['links', 'share', 'plugin', 'computer', 'later', 'about'].includes(ui.view)) ui.view = 'home'; if (!ui.adv && ui.step !== null) ui.step = null; refresh(); renderPanel(); },
   choose: id => choose(ACTIONS[id]), repick: () => { ui.picking = true; ui.query = ''; renderPanel(true); }, unpick: () => { ui.picking = false; ui.step = null; renderPanel(true); }, unpend: () => { ui.pending = null; renderPanel(true); },
   accept: () => { const { action, adding } = ui.pending, wrong = problem(action, config); if (wrong) return void ($('field-error').textContent = wrong); accept(action, adding); },
-  allow: () => { change(next => { const b = next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel); b.awaiting_import_consent = false; if (b.action.steps) b.action.awaiting_import_consent = false; }); renderPanel(); },
+  allow: () => { change(next => editBinding(next, acting(), b => { b.awaiting_import_consent = false; if (b.action.steps) b.action.awaiting_import_consent = false; })); renderPanel(); },
   picture: () => $('picture-file').click(), centre: () => { Object.assign(cut, { zoom: 1, x: 0, y: 0 }); cutChanged(); },
   fit: how => { Object.assign(cut, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); cutChanged(); renderPanel(); },
-  usual: () => { clearTimeout(cutTimer); cut = null; change(next => { delete next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel).picture; }); renderPanel(); toast('換回預設圖示了，按「復原」可以拿回來'); },
+  usual: () => { clearTimeout(cutTimer); cut = null; change(next => editBinding(next, pictured(), b => { delete b[parseCid(pictured()).way ? 'moved_picture' : 'picture']; })); renderPanel(); toast('換回預設圖示了，按「復原」可以拿回來'); },
   resend: async () => { try { await api('pictures/resend', 'POST', {}); } catch (error) { return toast(error.message); } setTimeout(pollActivity, 350); },
-  once: () => { run++; pc = newComputer(); runBinding(ui.sel); },
+  once: () => { run++; pc = newComputer(); runBinding(acting()); },
   swap: i => { ui.swap = Number(i); ui.step = 'add'; ui.query = ''; renderPanel(true); },
   step: which => { ui.swap = null; ui.step = which === 'add' ? 'add' : ui.step === Number(which) ? null : Number(which); ui.query = ''; renderPanel(which === 'add'); },
   move: (i, by) => { const from = Number(i), to = from + Number(by); ui.step = null; editSteps(steps => { [steps[from], steps[to]] = [steps[to], steps[from]]; }); },
   drop: i => { ui.step = null; editSteps(steps => steps.splice(Number(i), 1)); }, delay: () => editSteps(steps => steps.push({ delay_ms: 500 })),
-  single: () => { const first = find(ui.sel).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(ui.sel)); bind(ui.sel, first); if (keep) { config.profiles.find(p => p.id === config.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel).awaiting_import_consent = true; } renderPanel(); },
+  single: () => { const first = find(acting()).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(acting())); bind(acting(), first); if (keep) editBinding(config, acting(), b => { b.awaiting_import_consent = true; }); renderPanel(); },
   set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; }); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
   put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
-  base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged('模組跟著底座一起轉了。想全部擺正，按「回到預設」'); } },
-  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) settle(layout, connectedModels()); layoutChanged(what === 'back' ? '已回到調整前的樣子' : '已回到預設的位置'); }
+  base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(`模組跟著底座一起轉了。${knowsPlaces() ? '' : '想全部擺正，按「回到預設」'}`); } },
+  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? '已回到調整前的樣子' : knowsPlaces() ? '已照實際的位置和方向擺好' : '已回到預設的位置'); }
 };
 document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (name !== 'reconnect' && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
 document.addEventListener('input', event => {
   if (event.target.id === 'find') { ui.query = event.target.value; filterTiles(); }
-  if (event.target.id === 'label') { const label = event.target.value, id = ui.sel; change(next => { next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === id).label = label; }, { typing: `label:${pageId()}:${id}`, delay: 400 }); touchHeader(); }
+  if (event.target.id === 'label') { const label = event.target.value, id = ui.sel; change(next => editBinding(next, id, b => { b.label = label; }), { typing: `label:${pageId()}:${id}`, delay: 400 }); touchHeader(); }
+  if (event.target.id === 'led-pick') { const { model, index } = parseCid(lightTarget()); setLight([index], coloured(rgbOf(event.target.value)), { typing: `led:${pageId()}:${model}:${index}`, delay: 250 }); }
+  if (event.target.id === 'show-name') { const show = event.target.checked, id = ui.sel; change(next => editBinding(next, id, b => { if (show) delete b.hide_name; else b.hide_name = true; })); touchHeader(); }
 });
 document.addEventListener('focusout', event => { if (event.target.id === 'label') typingKey = null; });
 document.addEventListener('keydown', event => {

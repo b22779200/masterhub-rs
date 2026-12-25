@@ -127,7 +127,7 @@ const single = turn => centres('M003K', turn, turn === 180).find(c => c[0] === `
 assert.ok(single(0)[1] < 100, 'the single knob is at the top'); assert.ok(single(90)[0] > 100); assert.ok(single(180)[1] > 100); assert.ok(single(270)[0] < 100);
 // One list says which knob has which index. The picture, the click areas and the names follow it, and
 // the second argument is a copy of the console in which that list is the other way round.
-assert.deepEqual([...KNOB_PLACES].sort(), ['lower-left', 'lower-right', 'top']);
+assert.deepEqual(KNOB_PLACES, ['lower-left', 'lower-right', 'top']);
 const other = { model: await import(pathToFileURL(`${process.argv[3]}/model.js`).href), deck: await import(pathToFileURL(`${process.argv[3]}/deck.js`).href) };
 assert.deepEqual(other.model.KNOB_PLACES, [...KNOB_PLACES].reverse());
 for (const [console, places, name] of [[deck, KNOB_PLACES, controlName], [other.deck, other.model.KNOB_PLACES, other.model.controlName]]) {
@@ -138,4 +138,28 @@ for (const [console, places, name] of [[deck, KNOB_PLACES, controlName], [other.
 }
 for (const turn of TURNS) { const [x, y] = point(`rotate(${turn})`, 0, -1); assert.deepEqual(upOf(turn).map(n => n + 0), [x + 0, y + 0]); }
 assert.ok(MODELS.every(m => !/[左右上下]/.test(controlName(`${m}:0`) + controlName(`${m}:1`))), 'names hold in every direction');
+/* The engine says where the modules sit: the arrangement follows, until the user moves something and the module does not. */
+{
+  const all = new Set(['M4315', 'M032LE', 'M003K', 'M131E']), real = { M4315: [0, 0, 0], M032LE: [0, 3, 0], M003K: [4, 2, 0], M131E: [4, 0, 90] };
+  const layout = deck.defaultLayout(); deck.settle(layout, all);
+  assert.deepEqual(deck.followBase(layout, {}, undefined, all), { moved: [], outside: [], changed: false });
+  assert.deepEqual(deck.followBase(layout, real, false, all).outside, []); deck.settle(layout, all);
+  for (const model of all) assert.deepEqual(layout.at[model], real[model]);
+  assert.deepEqual([...layout.shown].sort(), [...all].sort());
+  assert.equal(deck.followBase(layout, real, false, all).changed, false);
+  // The user's own change stays, also in the next visit.
+  deck.takeOffBase(layout, 'M131E', all); deck.saveLayout(layout);
+  const again = deck.loadLayout().layout; assert.equal(deck.followBase(again, real, false, all).changed, false); assert.ok(!again.shown.includes('M131E'));
+  // Really moved: it is back. What it lands on makes room.
+  const swapped = { ...real, M003K: [4, 0, 0], M131E: [4, 2, 0] };
+  assert.deepEqual(deck.followBase(again, swapped, false, all).moved.sort(), ['M003K', 'M131E']); deck.settle(again, all);
+  for (const model of all) assert.deepEqual(again.at[model], swapped[model]);
+  // Standing up turns everything; a module that moves then lands where it is seen.
+  assert.ok(deck.followBase(again, swapped, true, all).changed); assert.ok(again.standing);
+  const direct = { ...deck.defaultLayout(true) }; deck.followBase(direct, swapped, true, all); assert.deepEqual(direct.at.M131E, again.at.M131E); assert.deepEqual(direct.at.M4315, again.at.M4315);
+  assert.ok(deck.followBase(again, swapped, false, all).changed); for (const model of all) assert.deepEqual(again.at[model], swapped[model]);
+  // Over the edge: the nearest place on the base. A module that was away is looked at anew.
+  assert.deepEqual(deck.followBase(again, { ...swapped, M032LE: [-1, 3, 0] }, false, all).outside, ['M032LE']); assert.ok(deck.allowed(again, 'M032LE', again.at.M032LE));
+  deck.followBase(again, {}, false, new Set(['M4315'])); assert.ok(!('M003K' in again.seen));
+}
 console.log(`places ok; ${old} old arrangements, ${moved} repaired, slowest ${slowest.toFixed(1)} ms`);

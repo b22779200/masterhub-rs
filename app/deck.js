@@ -2,7 +2,7 @@
 // (MIT, see THIRD_PARTY_NOTICES.md). Colours and positions go in SVG attributes: the page's content security
 // policy allows no inline styles.
 import { ICONS } from './icons.js';
-import { MODULES, KNOB_PLACES, cid, blockOf } from './model.js';
+import { MODULES, KNOB_PLACES, cid, blockOf, nameOn } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
 
 export const COLORS = {
@@ -17,6 +17,8 @@ export const icon = (name, size = 20) => `<svg class="ui" width="${size}" height
 export function definitions() {
   const stops = Object.entries(COLORS).map(([name, [light, main, dark, back]]) => `<linearGradient id="g-${name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${light}"/><stop offset=".45" stop-color="${main}"/><stop offset="1" stop-color="${dark}"/></linearGradient><linearGradient id="b-${name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${back}"/><stop offset="1" stop-color="#0f0e13"/></linearGradient>`).join('');
   return `<svg class="defs" width="0" height="0" aria-hidden="true"><defs>${stops}
+<linearGradient id="g-rainbow"><stop stop-color="#ff3030"/><stop offset=".2" stop-color="#ffb000"/><stop offset=".4" stop-color="#30e050"/><stop offset=".6" stop-color="#20c8ff"/><stop offset=".8" stop-color="#6040ff"/><stop offset="1" stop-color="#ff30b0"/></linearGradient>
+<linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-opacity=".6"/><stop offset="1" stop-opacity=".8"/></linearGradient>
 <linearGradient id="board" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2b2a32"/><stop offset="1" stop-color="#121116"/></linearGradient>
 <filter id="f-glow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="17"/></filter>
 <filter id="f-shadow" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="18" stdDeviation="16" flood-opacity=".6"/></filter>
@@ -37,12 +39,24 @@ export function labelOnFace(label) {
   const units = [...label].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
   return { shown: units > 8 ? `${[...label].slice(0, 7).join('')}…` : label, size: Math.min(13, 62 / Math.max(1, Math.min(units, 8))).toFixed(1) };
 }
+const nameSvg = label => { const { shown, size } = labelOnFace(label); return label ? `<text x="36" y="62" text-anchor="middle" font-size="${size}" class="face-label">${esc(shown)}</text>` : ''; };
+// The screen of the dial is round: what is drawn on it is smaller, so that the edge cuts nothing off.
+const within = (binding, html) => binding.model === 'M131E' ? `<g transform="translate(7.2 7.2) scale(.8)">${html}</g>` : html;
 /** 72 × 72. `pc` is the simulated computer while trying. `picture`: the id of an uploaded picture. */
-export function face(binding, pc, picture) {
+export function face(binding, pc, picture, timer) {
   if (!binding) return '<rect width="72" height="72" fill="#111015"/>';
-  if (picture) return `<rect width="72" height="72" fill="#000"/><foreignObject width="72" height="72" data-picture="${esc(picture)}"></foreignObject>`;
+  if (timer) {
+    const tone = timer.phase === 'flashing' ? 'red' : timer.phase === 'paused' ? 'white' : 'amber';
+    const accent = timer.phase === 'flashing' ? '#ff5d55' : timer.phase === 'paused' ? '#ffa92e' : '#ffb057';
+    const sub = timer.phase === 'flashing' ? '時間到' : timer.phase === 'paused' ? '已暫停' : '倒數中';
+    const mark = timer.phase === 'paused'
+      ? `<rect x="31" y="9" width="3.5" height="9" rx="1" fill="${accent}"/><rect x="37.5" y="9" width="3.5" height="9" rx="1" fill="${accent}"/>`
+      : `<circle cx="36" cy="13.5" r="3.8" fill="${accent}"/>`;
+    return `<rect width="72" height="72" fill="url(#b-${tone})"/><rect x="1.5" y="1.5" width="69" height="69" fill="none" stroke="${accent}" stroke-width="${timer.phase === 'flashing' ? 3 : 1.5}" opacity=".85"/>${within(binding, `${mark}<text x="36" y="42" text-anchor="middle" font-size="18" font-weight="700" fill="#f4f1ec">${esc(timer.display)}</text><text x="36" y="60" text-anchor="middle" font-size="11.5" class="face-label">${sub}</text>`)}`;
+  }
+  if (picture) return `<rect width="72" height="72" fill="#000"/><foreignObject width="72" height="72" data-picture="${esc(picture)}"></foreignObject>${nameOn(binding) ? `<rect y="42" width="72" height="30" fill="url(#shade)"/>${within(binding, nameSvg(nameOn(binding)))}` : ''}`;
   const block = blockOf(binding.action), { action } = binding;
-  let { icon: name, color } = block, label = binding.label, on = false;
+  let { icon: name, color } = block, label = nameOn(binding), on = false;
   if (pc) {
     if (block.id === 'play' && pc.playing) { name = 'pause'; on = true; }
     if (block.id === 'mute' && pc.muted['電腦']) { color = 'red'; on = true; }
@@ -50,26 +64,55 @@ export function face(binding, pc, picture) {
     if (/-(start|toggle)_stream$/.test(block.id) && pc.live || /-(start|toggle)_record$/.test(block.id) && pc.record) on = true;
     if (action.payload?.scene && action.payload.scene === pc.scene) on = true;
   }
-  const { shown, size } = labelOnFace(label);
-  return `<rect width="72" height="72" fill="url(#b-${color})"/>${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}<g filter="url(#f-pop)"><g transform="translate(${label ? '19 10) scale(1.42' : '14 14) scale(1.85'})">${glyph(name, color)}</g></g>${label ? `<text x="36" y="62" text-anchor="middle" font-size="${size}" class="face-label">${esc(shown)}</text>` : ''}`;
+  return `<rect width="72" height="72" fill="url(#b-${color})"/>${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}${within(binding, `<g filter="url(#f-pop)"><g transform="translate(${label ? '19 10) scale(1.42' : '14 14) scale(1.85'})">${glyph(name, color)}</g></g>${nameSvg(label)}`)}`;
 }
 export const chip = (binding, size, pc, picture) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true">${face(binding, pc, picture)}</svg>`;
 export const blockChip = (block, size) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" fill="url(#b-${block.color})"/><g transform="translate(14 14) scale(1.85)">${glyph(block.icon, block.color)}</g></svg>`;
+/** What the screen dial shows by itself, 240 × 240, laid out as gauges.rs does it. `reading`: from `readingOf` in model.js. */
+export function dialFace(reading) {
+  const TONES = { soft: '#b4b0bd', cyan: '#2fc4d6', green: '#3fce78', amber: '#ffa92e', red: '#ff5d55' }, text = (x, y, size, words, fill = '#f4f1ec', anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" font-weight="600" fill="${fill}">${esc(words)}</text>`;
+  const point = turn => { const a = (turn - 135) * Math.PI / 180; return `${(120 + 106 * Math.sin(a)).toFixed(1)} ${(120 - 106 * Math.cos(a)).toFixed(1)}`; }, arc = (percent, color) => `<path d="M${point(0)}A106 106 0 ${percent * 2.7 > 180 ? 1 : 0} 1 ${point(percent * 2.7)}" fill="none" stroke="${color}" stroke-width="12" stroke-linecap="round"/>`;
+  let inside;
+  if (reading.nowPlaying) {
+    const mime = reading.cover?.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+    const units = [...String(reading.title || '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
+    const speed = reading.marqueeSpeed || 'normal';
+    const longTitle = speed !== 'off' && units > 7.5;
+    const titleEl = longTitle
+      ? `<g class="dial-marquee-${esc(speed)}"><text x="30" y="182" text-anchor="start" font-size="22" font-weight="600" fill="#f4f1ec">${esc(reading.title)}　　${esc(reading.title)}</text></g>`
+      : text(120, 182, 22, units > 8.5 ? `${[...reading.title].slice(0, 8).join('')}…` : reading.title);
+    const artistUnits = [...String(reading.artist || '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
+    const artistShown = artistUnits > 10 ? `${[...reading.artist].slice(0, 9).join('')}…` : reading.artist;
+    const ring = reading.playing ? TONES.green : TONES.amber;
+    const art = reading.cover
+      ? `<image href="data:${mime};base64,${reading.cover}" x="36" y="20" width="168" height="168" preserveAspectRatio="xMidYMid meet"/>`
+      : `<circle cx="120" cy="96" r="36" fill="#23222d"/>${text(120, 108, 34, reading.playing ? '▶' : '❚❚', ring)}`;
+    inside = `${art}<rect y="142" width="240" height="98" fill="url(#shade)"/><g clip-path="url(#dial-text-clip)">${titleEl}${artistShown ? text(120, 206, 16, artistShown, TONES.soft) : ''}</g><circle cx="120" cy="120" r="112" fill="none" stroke="${ring}" stroke-width="8"/>`;
+  } else {
+    const singleSize = String(reading.text ?? '').length > 6 ? 28 : String(reading.text ?? '').length > 4 ? 52 : 76;
+    inside = reading.time ? text(120, 68, 26, reading.day, TONES.soft) + text(120, 146, 74, reading.time) + text(120, 198, 30, reading.date, TONES.soft)
+      : reading.two ? reading.two.map(({ word, text: words, color }, i) => text(36, 92 + i * 74, 22, word, TONES.soft, 'start') + text(148, 104 + i * 74, 56, words, TONES[color])).join('')
+        : arc(100, '#33313c') + (reading.level > 0 ? arc(Math.min(100, reading.level), TONES[reading.color]) : '') + text(120, 142, singleSize, reading.text) + text(120, 191, 26, reading.word, TONES.soft);
+  }
+  return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath><clipPath id="dial-text-clip"><rect x="26" y="146" width="188" height="76"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
+}
 const KEY = i => [50.5 + (i % 5) * 61.5, 53.5 + Math.floor(i / 5) * 62];
 export function miniDeck(bindings) {
   return `<svg class="mini" viewBox="0 0 299 177" aria-hidden="true"><rect width="299" height="177" fill="#08080a"/>${range(15).map(i => { const [x, y] = KEY(i); return `<svg x="${x - 50.5}" y="${y - 53.5}" width="53" height="53" viewBox="0 0 72 72">${face(bindings.find(b => b.model === 'M4315' && b.control_index === i))}</svg>`; }).join('')}</svg>`;
 }
 
 /* ---------- where the modules sit: one base, 6 × 4 cells lying down or 4 × 6 standing ---------- */
-// The engine knows which modules are connected, not where they sit, so the user arranges them.
+// The engine knows which modules are connected and, on a real base, where they sit. The user can arrange them
+// as well; that holds until the module is really moved.
 //   at: the last place of every module as the user sees it, [column, row, degrees clockwise], kept while it is away
 //   shown: what is on the base now
 //   preview: put on the base by the user although it is not connected
 //   off: connected, but taken off by the user
+//   seen: where the engine last said that a module sits, and whether the base stands
 // Only places where the contacts meet (mount.js) are ever used.
 const STORE = 'masterhub.layout.v1';
 export const grid = layout => layout.standing ? [4, 6] : [6, 4];
-export const defaultLayout = (standing = false) => ({ standing, at: standing ? { M4315: [0, 0, 0], M032LE: [0, 3, 0], M003K: [0, 4, 0], M131E: [2, 4, 0] } : { M032LE: [0, 0, 0], M4315: [0, 1, 0], M003K: [4, 0, 0], M131E: [4, 2, 0] }, shown: [], preview: [], off: [] });
+export const defaultLayout = (standing = false) => ({ standing, at: standing ? { M4315: [0, 0, 0], M032LE: [0, 3, 0], M003K: [0, 4, 0], M131E: [2, 4, 0] } : { M032LE: [0, 0, 0], M4315: [0, 1, 0], M003K: [4, 0, 0], M131E: [4, 2, 0] }, shown: [], preview: [], off: [], seen: {} });
 /** Every place where a module can sit, one direction or all of them. */
 export const placesFor = (layout, model, turn) => placesOf(model, layout.standing).filter(p => turn === undefined || p.turn === turn).map(p => [p.x, p.y, p.turn]);
 export const allowed = (layout, model, at) => !!at && placesFor(layout, model).some(p => p.every((n, i) => n === at[i]));
@@ -109,6 +152,28 @@ export function exchange(layout, model, at, connected) {
     const own = layout.at[other], place = freePlace(layout, other, from ? [from[0], from[1], own[2]] : own);
     if (place) { layout.at[other] = place; layout.shown.push(other); result.moved.push(other); } else { takeOffBase(layout, other, connected); result.off.push(other); }
   }
+  return result;
+}
+/**
+ * Puts the modules where the engine says they are, whenever that has changed. `places`: [column, row, degrees] by
+ * model, seen on the base lying down; `standing`: whether it stands, if that is known.
+ */
+export function followBase(layout, places, standing, connected) {
+  const { seen } = layout, before = JSON.stringify([layout.at, layout.shown, layout.standing]), result = { moved: [], outside: [], changed: false }, away = [];
+  if (typeof standing === 'boolean' && seen.standing !== standing) { seen.standing = standing; if (layout.standing !== standing) turnBase(layout); }
+  for (const model of Object.keys(MODULES)) if (!connected.has(model)) delete seen[model];
+  const fresh = Object.keys(places).filter(model => MODULES[model] && connected.has(model) && seen[model] !== String(places[model]));
+  layout.shown = layout.shown.filter(model => !fresh.includes(model));
+  for (const model of fresh) {
+    const [x, y, turn] = places[model]; seen[model] = String(places[model]);
+    let at = layout.standing ? [y, 6 - x - sizeOf(model, turn).w, (turn + 270) % 360] : [x, y, turn];
+    // A module can hang over the edge; the console shows only what is fully on the base.
+    if (!allowed(layout, model, at)) { result.outside.push(model); at = best(model, placesFor(layout, model), at); }
+    const others = inTheWay(layout, model, at); away.push(...others); layout.shown = layout.shown.filter(m => !others.includes(m));
+    putOnBase(layout, model, at, connected); result.moved.push(model);
+  }
+  for (const model of away) { const at = freePlace(layout, model); if (at) { layout.at[model] = at; layout.shown.push(model); } else layout.preview = drop(layout.preview, model); }
+  result.changed = JSON.stringify([layout.at, layout.shown, layout.standing]) !== before;
   return result;
 }
 /** Follows what is connected without moving what the user has arranged. */
@@ -153,6 +218,7 @@ export function loadLayout() {
   // Before modules could be turned, a place was only [column, row].
   for (const model of Object.keys(MODULES)) { const at = saved?.at?.[model]; if (Array.isArray(at) && (at.length === 2 || at.length === 3) && at.every(Number.isInteger)) layout.at[model] = [at[0], at[1], [90, 180, 270].includes(at[2]) ? at[2] : 0]; }
   for (const name of ['shown', 'preview', 'off']) layout[name] = list(name);
+  if (saved?.seen && typeof saved.seen === 'object') for (const key of ['standing', ...Object.keys(MODULES)]) if (key in saved.seen) layout.seen[key] = saved.seen[key];
   for (const model of layout.shown) layout.at[model] ||= [0, 0, 0];
   for (const model of Object.keys(layout.at)) if (!layout.shown.includes(model) && !allowed(layout, model, layout.at[model])) layout.at[model] = best(model, placesFor(layout, model), layout.at[model]);
   const before = structuredClone(layout.at), left = repair(layout);
@@ -209,27 +275,27 @@ export function drawLanding(layout, model, at) {
 /** A small picture for a module that is not on the base. */
 export const moduleThumb = (model, turn = 0) => { const { w, h } = sizeOf(model, turn), k = 26; return `<svg class="thumb" width="${w * k}" height="${h * k}" viewBox="0 0 ${w * 100} ${h * 100}" aria-hidden="true">${still(model, turn)}</svg>`; };
 
-/** Redraws only what changes. `view`: { find, pc, turns, faders, pictureOf, editing, turnOf } */
+/** Redraws only what changes. `view`: { find, pc, turns, faders, pictureOf, lightOf, editing, turnOf, reading }. `lightOf` gives a colour or the rainbow, `reading` what the dial shows by itself. */
 export function paint(root, view) {
   const put = (model, part, html) => { const e = root.querySelector(`#m-${model} .${part}`); if (e && e.drawn !== html) { e.innerHTML = html; e.drawn = html; } };
   const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : view.editing ? '還沒設定' : '';
   const spin = id => (view.turns[id] || 0) * 14;
   // `html` is drawn around 0, 0 and stays upright; x, y are on the upright module.
   const upright = (model, x, y, html) => `<g transform="translate(${x} ${y}) rotate(${-view.turnOf(model)})">${html}</g>`;
-  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id))}</svg>`); }).join(''));
+  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id))}</svg>`); }).join(''));
   put('M4315', 'over', view.editing ? range(15).filter(i => !view.find(cid('M4315', i))).map(i => { const [x, y] = KEY(i); return `<g class="addkey" transform="translate(${x + 17.5} ${y + 17.5}) scale(.75)">${ICONS.plus}</g>`; }).join('') : '');
   const dial = cid('M131E', 0), db = view.find(dial);
-  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial)).replaceAll('y="62"', 'y="58"')}</svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
+  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${view.reading ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102">${dialFace(view.reading)}</svg>`) : db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial), view.timerOf?.(dial))}</svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
   put('M131E', 'over', upright('M131E', 100, 100, `<rect x="-1.5" y="-82" width="3" height="8" rx="1.5" fill="#fff" opacity=".85" transform="rotate(${spin(dial)})"/>`));
   put('M003K', 'over', KNOBS.map(([x, y], i) => {
-    const id = cid('M003K', i), b = view.find(id), turn = view.turnOf('M003K'), low = { 0: y, 90: x, 180: 200 - y, 270: 200 - x }[turn];
-    return `<g transform="translate(${x - 50} ${y - 50})" mask="url(#knobled)" opacity="${b ? 1 : .35}"><rect width="100" height="100" fill="${light(b)[1]}"/></g>${upright('M003K', x, y, `<line y1="-8" y2="-16" stroke="#fff" stroke-width="2.2" stroke-linecap="round" transform="rotate(${spin(id)})"/>${caption(0, Math.min(45, 184 - low), text(b), light(b)[0])}`)}`;
+    const id = cid('M003K', i), b = view.find(id), lit = view.lightOf('M003K', i), turn = view.turnOf('M003K'), low = { 0: y, 90: x, 180: 200 - y, 270: 200 - x }[turn];
+    return `<g transform="translate(${x - 50} ${y - 50})" mask="url(#knobled)" opacity="${lit || b ? 1 : .35}"><rect width="100" height="100" fill="${lit || light(b)[1]}"/></g>${upright('M003K', x, y, `<line y1="-8" y2="-16" stroke="#fff" stroke-width="2.2" stroke-linecap="round" transform="rotate(${spin(id)})"/>${caption(0, Math.min(45, 184 - low), text(b), light(b)[0])}`)}`;
   }).join(''));
   put('M032LE', 'over', [45, 217].map((x, i) => { const id = cid('M032LE', i), phase = (((view.turns[id] || 0) * .2) % 1 + 1) % 1; return `<path stroke="#fff" stroke-opacity=".13" d="${range(14).map(n => 50 + 18 * Math.sin(-Math.PI / 2 + (n + phase) * Math.PI / 14)).filter(y => y > 33 && y < 67).map(y => `M${x + 1} ${y.toFixed(1)}h136`).join('')}"/>${upright('M032LE', x + 69, 50, caption(0, 5, text(view.find(id)), '#e9e6ee', view.turnOf('M032LE') % 180 ? 12 : 14))}`; }).join(''));
   put('M005S', 'over', range(5).map(i => {
-    const id = cid('M005S', i), b = view.find(id), x = 56 + i * 72, y = 156 - 1.14 * (view.faders[id] ?? 50);
+    const id = cid('M005S', i), b = view.find(id), lit = view.lightOf('M005S', i), x = 56 + i * 72, y = 156 - 1.14 * (view.faders[id] ?? 50);
     // Below the track; the middle of it when it lies on its side, so that the text does not run over the next one.
     const [from, below] = { 0: [182, 4], 180: [14, 0] }[view.turnOf('M005S')] || [100, 39], words = upright('M005S', x, from, caption(0, below, text(b), light(b)[0], 12.5));
-    return `<clipPath id="fc${i}"><rect x="${x - 30}" y="${y}" width="60" height="${200 - y}"/></clipPath><g clip-path="url(#fc${i})" opacity="${b ? 1 : .35}"><g transform="translate(${x - 30} 0)" mask="url(#faderled)"><rect width="60" height="200" fill="${light(b)[1]}"/></g></g><rect x="${x - 22}" y="${y - 11}" width="44" height="28" rx="10" fill="#000" opacity=".35"/><g transform="translate(${x - 25} ${y - 18.5})">${picture('fadercap-0', 50, 36)}</g>${words}`;
+    return `<clipPath id="fc${i}"><rect x="${x - 30}" y="${y}" width="60" height="${200 - y}"/></clipPath><g clip-path="url(#fc${i})" opacity="${lit || b ? 1 : .35}"><g transform="translate(${x - 30} 0)" mask="url(#faderled)"><rect width="60" height="200" fill="${lit || light(b)[1]}"/></g></g><rect x="${x - 22}" y="${y - 11}" width="44" height="28" rx="10" fill="#000" opacity=".35"/><g transform="translate(${x - 25} ${y - 18.5})">${picture('fadercap-0', 50, 36)}</g>${words}`;
   }).join(''));
 }

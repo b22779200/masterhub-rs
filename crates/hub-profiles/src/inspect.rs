@@ -7,7 +7,7 @@ use crate::schema::read_profiles;
 use crate::text::{plain, LocalizedText};
 use crate::ImportError;
 use hub_actions::ActionKind;
-use hub_flow::{Binding, BindingAction, Profile};
+use hub_flow::{Binding, BindingAction, Light, Profile};
 use hub_integrations::IntegrationAction;
 use hub_macros::MacroError;
 use serde::{Deserialize, Serialize};
@@ -44,10 +44,14 @@ impl ProfileImportInspector {
         };
         let mut risky = HashSet::new();
         for (page, profile) in profiles.iter_mut().enumerate() {
+            if !Light::all_exist(&profile.lights) {
+                profile.lights.clear();
+            }
             let mut used = HashSet::new();
             for mut binding in std::mem::take(&mut profile.bindings) {
                 // It names a file of the computer that the profile comes from.
                 binding.picture = None;
+                binding.moved_picture = None;
                 let place = Place {
                     profile_name: report.profile_names[page].clone(),
                     position: position(&binding),
@@ -55,7 +59,11 @@ impl ProfileImportInspector {
                 };
                 let reason = if !control_exists(&binding) {
                     Some(IgnoredReason::UnknownControl)
-                } else if !used.insert((binding.model.clone(), binding.control_index)) {
+                } else if !used.insert((
+                    binding.model.clone(),
+                    binding.control_index,
+                    binding.gesture,
+                )) {
                     Some(IgnoredReason::DuplicateControl)
                 } else {
                     None

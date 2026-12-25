@@ -28,10 +28,12 @@ baseline JPEG; the transport cuts it into reports.
 
 ## Direction / 圖片方向
 
-`correction(model)` in `display_sync.rs` says how many quarter turns a picture needs. It is applied
-in one place: after fitting, before the comparison and the JPEG. It is 0 for both models today.
+The screens show pictures upright as seen on the module. A module that is mounted turned would show
+them turned as well, so `DisplaySyncPipeline::turn_pictures(logical_id, quarter_turns)` takes what
+`ModulePlacement::turns_to_upright` works out from the placement and from whether the base stands.
+It is applied in one place: after fitting, before the comparison and the JPEG.
 
-`display_sync.rs` 的 `correction(model)` 決定圖片要轉幾個 90 度，是唯一的插入點：在裁切縮放之後、比對與 JPEG 編碼之前套用，所以「同一張圖不重送」比對的是轉過之後的結果。目前兩款都是 0。
+螢幕顯示的圖是以模組本身為準。模組轉了方向裝，圖也會跟著歪，所以引擎依 `placement` 的旋轉角度與底座是否直放，由 `turns_to_upright` 算出要轉幾個 90 度，再以 `turn_pictures` 交給同步管線。套用點只有一個：在裁切縮放之後、比對與 JPEG 編碼之前，所以「同一張圖不重送」比對的是轉過之後的結果。兩款螢幕都適用。
 
 ## Picture format / 圖片格式
 
@@ -53,13 +55,14 @@ Preflight validation errors write nothing. Only the affected slot is invalidated
 
 The format comes from `cmh-sdk`, whose author observed it on their own modules. Pictures on
 the M4315 passed our test on hardware on 2026-12-25. On the M131E plain colour pictures
-passed as well; **the direction of pictures is not confirmed yet**: one with digits
-appeared turned 90 degrees clockwise, while the orientation of the module was not certain.
+passed as well. One with digits appeared turned 90 degrees clockwise there. On 2026-12-26 the
+placement of the same dial read 90 degrees clockwise, which explains it; that the pictures
+are upright now was confirmed on it the same day.
 A successful `send_command` means that Windows
 took the reports; the modules do not acknowledge a picture. The daemon therefore answers
 `verified: false`, see [daemon-ipc.md](daemon-ipc.md).
 
-格式來自 `cmh-sdk`，由其作者在自己的模組上觀察而得。M4315 的圖片已於 2026-12-25 通過我們的實機測試，M131E 的顏色圖也通過，**圖片方向還沒確認**：數字圖有顯示，但整張順時針轉了 90 度，當時模組的擺放方向不確定。`send_command` 成功只表示 Windows 已接受，模組不會回報圖片是否顯示，所以 daemon 固定回覆 `verified: false`，見 [daemon-ipc.md](daemon-ipc.md)。
+格式來自 `cmh-sdk`，由其作者在自己的模組上觀察而得。M4315 的圖片已於 2026-12-25 通過我們的實機測試，M131E 的顏色圖也通過，當時數字圖整張順時針轉了 90 度。2026-12-26 讀到同一顆旋鈕的 `placement` 正是順時針 90 度，原因吻合；轉正後的結果也在同一天實機確認。`send_command` 成功只表示 Windows 已接受，模組不會回報圖片是否顯示，所以 daemon 固定回覆 `verified: false`，見 [daemon-ipc.md](daemon-ipc.md)。
 
 Tests cover both models, frame timing, independent slots and devices, disconnect redraw,
 refused requests, rebinding and full retries after a failure.

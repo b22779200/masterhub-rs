@@ -196,6 +196,48 @@ pub fn apply_audio_action(_target: &AudioTarget, _op: &AudioOp) -> Result<String
     ))
 }
 
+/// The names of the programs that Windows has a volume for right now, sorted. Only looks.
+#[cfg(windows)]
+pub fn programs_with_sound() -> Vec<String> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{
+        eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+        MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    let mut names = std::collections::BTreeSet::new();
+    let mut look = || -> Option<()> {
+        let _com = crate::audio_endpoints::native::ComGuard::new().ok()?;
+        // SAFETY: COM is initialized, and the interfaces are dropped before the guard.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE);
+            let devices = devices.ok()?;
+            for index in 0..devices.GetCount().ok()? {
+                let manager = devices.Item(index).ok()?;
+                let manager: IAudioSessionManager2 = manager.Activate(CLSCTX_ALL, None).ok()?;
+                let sessions = manager.GetSessionEnumerator().ok()?;
+                for index in 0..sessions.GetCount().ok()? {
+                    // One can end between counting and looking.
+                    let session = sessions.GetSession(index).ok();
+                    let session = session.and_then(|s| s.cast::<IAudioSessionControl2>().ok());
+                    let id = session.and_then(|s| s.GetProcessId().ok());
+                    let id = id.filter(|id| *id != 0);
+                    names.extend(id.and_then(crate::foreground::process_name_for_pid));
+                }
+            }
+        }
+        Some(())
+    };
+    look();
+    names.into_iter().collect()
+}
+#[cfg(not(windows))]
+pub fn programs_with_sound() -> Vec<String> {
+    Vec::new()
+}
+
 /// Compare executable basenames, case-insensitively, with an optional `.exe` suffix.
 /// Paths are rejected rather than accidentally selecting another application.
 pub fn matches_process_name(actual: &str, requested: &str) -> bool {

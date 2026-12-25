@@ -52,6 +52,18 @@ pub enum AudioOp {
     SwitchDefaultOutput(String),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerMode {
+    #[default]
+    Countdown,
+    Pomodoro,
+}
+
+fn default_flash_seconds() -> u8 {
+    6
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ActionKind {
@@ -76,8 +88,24 @@ pub enum ActionKind {
     SwitchProfile {
         profile_id: String,
     },
+    /// Of the screens of the computer, in percent.
     SetBrightness {
         level: u8,
+    },
+    StepBrightness {
+        step: i8,
+    },
+    /// Types frequently used text directly via Unicode keyboard input.
+    TypeText {
+        text: String,
+    },
+    /// Starts, pauses, or resets a countdown or Pomodoro timer that flashes lights when done.
+    Timer {
+        seconds: u32,
+        #[serde(default)]
+        mode: TimerMode,
+        #[serde(default = "default_flash_seconds")]
+        flash_seconds: u8,
     },
     /// Reserved Phase 2 extension point (e.g., OBS / Stream Deck compatible plugins).
     ExternalPlugin {
@@ -99,7 +127,10 @@ impl ActionKind {
             | Self::Audio { .. }
             | Self::OpenUrl { .. }
             | Self::SwitchProfile { .. }
-            | Self::SetBrightness { .. } => ActionSafetyClass::EverydayDirect,
+            | Self::SetBrightness { .. }
+            | Self::StepBrightness { .. }
+            | Self::TypeText { .. }
+            | Self::Timer { .. } => ActionSafetyClass::EverydayDirect,
         }
     }
 
@@ -109,6 +140,9 @@ impl ActionKind {
             Self::LaunchApp { program, args } => Self::LaunchApp {
                 program: scrub_user_path(program),
                 args: args.iter().map(|a| scrub_user_path(a)).collect(),
+            },
+            Self::TypeText { text } => Self::TypeText {
+                text: scrub_user_path(text),
             },
             other => other.clone(),
         }
@@ -134,6 +168,7 @@ pub struct ActionOutcome {
 
 /// Pluggable OS backend trait (Windows native implementation vs in-memory test double).
 pub trait ActionBackend: Send {
+    fn set_active_control(&mut self, _model: &str, _control_index: u8) {}
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError>;
     fn release_held_keys(&mut self, keys: &[String]);
 }

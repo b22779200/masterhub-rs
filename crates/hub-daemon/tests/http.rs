@@ -511,7 +511,10 @@ fn native_with(hub: &PluggableHub, path: &Path) -> Fixture {
 }
 
 fn panel_state(f: &mut Fixture) -> Value {
-    f.request("GET", "/api/pictures", Value::Null).1["panels"][0]["state"].clone()
+    let list = f.request("GET", "/api/pictures", Value::Null).1;
+    let panels = list["panels"].as_array().unwrap();
+    let panel = panels.iter().find(|p| p["model"] == "M4315");
+    panel.map_or(Value::Null, |p| p["state"].clone())
 }
 
 #[test]
@@ -524,7 +527,7 @@ fn keys_show_their_pictures_by_themselves_and_again_after_every_interruption() {
     assert_eq!(drawn(&hub, 0), all);
     wait_until("it says so", || panel_state(&mut f) == "sent");
     let dial = || hub.hub.lock().unwrap().sent_commands("sim-m131e-0").len();
-    assert_eq!(dial(), 0, "the direction of its pictures is not known");
+    wait_until("the dial as well", || dial() == 1);
 
     // A new action, with the picture that the page drew for it.
     let mut config = f.config();
@@ -534,6 +537,7 @@ fn keys_show_their_pictures_by_themselves_and_again_after_every_interruption() {
     assert_eq!(status, 200, "{saved}");
     wait_until("the key changes", || hub.pictures() == 16);
     assert_eq!(drawn(&hub, 15), [3]);
+    assert_eq!(dial(), 1, "nothing changed there");
 
     // Out and in again, noticed by whoever looks first.
     let before = hub.pictures();
@@ -571,6 +575,251 @@ fn keys_show_their_pictures_by_themselves_and_again_after_every_interruption() {
     let end = hub.pictures();
     std::thread::sleep(std::time::Duration::from_millis(400));
     assert_eq!(hub.pictures(), end, "nothing is sent after the end");
+}
+
+#[test]
+fn a_knob_does_something_else_for_every_movement() {
+    let mut f = Fixture::new(false);
+    let mut config = f.config();
+    let one = |model: &str, gesture: &str, label: &str, step: i8| {
+        json!({"model":model,"control_index":0,"label":label,"gesture":gesture,
+            "action":{"type":"audio","target":"DefaultOutput","op":{"StepPercent":step}}})
+    };
+    let good = json!([
+        one("M003K", "increase", "大", 5),
+        one("M003K", "decrease", "小", -5)
+    ]);
+    config["profiles"][0]["bindings"] = good.clone();
+    let (status, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200, "{saved}");
+    let turn = |f: &mut Fixture, kind: &str, value: i8| {
+        let body = json!({"model":"M003K","control_index":0,"kind":kind,"value":value});
+        let (status, result) = f.request("POST", "/api/simulate/event", body);
+        assert_eq!(status, 200, "{result}");
+        let done = result["outcomes"].as_array().unwrap().len();
+        let log = f.request("GET", "/api/activity", Value::Null).1;
+        (done, log["events"][0]["label"].clone())
+    };
+    assert_eq!(turn(&mut f, "rotate", 1), (1, json!("大")));
+    assert_eq!(turn(&mut f, "rotate", -1), (1, json!("小")));
+    assert_eq!(turn(&mut f, "press", 1), (0, Value::Null));
+
+    for bad in [
+        json!([
+            one("M003K", "increase", "", 5),
+            one("M003K", "increase", "", 5)
+        ]),
+        json!([one("M032LE", "press", "", 5)]),
+        json!([one("M4315", "press", "", 5)]),
+        json!([one("M005S", "increase", "", 5)]),
+    ] {
+        let mut config = f.config();
+        config["profiles"][0]["bindings"] = bad;
+        assert_eq!(f.request("PUT", "/api/config", config).0, 400);
+    }
+}
+
+#[test]
+fn lights_and_the_pictures_of_a_movement_are_checked() {
+    let mut f = Fixture::new(false);
+    let light = |model: &str, zone: u8| json!({"model":model,"zone":zone,"color":[255,0,9]});
+    let own = "0123456789abcdef0123456789abcdef";
+    let dial = |model: &str, gesture: Value, picture: &str| {
+        json!({"model":model,"control_index":0,"label":"","gesture":gesture,
+            "moved_picture":picture,"action":{"type":"media","command":"PlayPause"}})
+    };
+    let mut put = |lights: Value, bindings: Value| {
+        let mut config = f.config();
+        config["profiles"][0]["lights"] = lights;
+        config["profiles"][0]["bindings"] = bindings;
+        f.request("PUT", "/api/config", config)
+    };
+    let (status, saved) = put(
+        json!([light("M003K", 2), light("M005S", 4)]),
+        json!([dial("M131E", json!("press"), own)]),
+    );
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(
+        saved["profiles"][0]["lights"][0]["color"],
+        json!([255, 0, 9])
+    );
+    for bad in [
+        json!([light("M003K", 3)]),
+        json!([light("M4315", 0)]),
+        json!([light("M003K", 1), light("M003K", 1)]),
+    ] {
+        assert_eq!(put(bad, json!([])).0, 400);
+    }
+    for bad in [
+        dial("M131E", Value::Null, own),
+        dial("M003K", json!("press"), own),
+        dial("M131E", json!("press"), "../a"),
+    ] {
+        assert_eq!(put(json!([]), json!([bad])).0, 400);
+    }
+    // The colours can be shared, the file of a picture cannot.
+    let shared = f.request("GET", "/api/config/export", Value::Null).1;
+    let page = &shared["config"]["profiles"][0];
+    assert_eq!(page["lights"].as_array().unwrap().len(), 2);
+    assert!(!shared.to_string().contains(own));
+}
+
+#[test]
+fn the_first_press_takes_the_wall_away_and_the_second_acts() {
+    let mut f = Fixture::new(false);
+    let mut config = f.config();
+    config["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,"label":"歌",
+        "action":{"type":"media","command":"PlayPause"}}]);
+    assert_eq!(f.request("PUT", "/api/config", config.clone()).0, 200);
+    let mut post = |what: &str, body: Value| f.request("POST", &format!("/api/wall/{what}"), body);
+    assert_eq!(post("show", json!({})).0, 404);
+    // As much of a JPEG as the engine looks at.
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 72, 0, 72, 3];
+    jpeg.extend([1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+    let head = json!({"name":"a.png","frames":1,"delay_ms":60000,"turns":0});
+    let upload = post("begin", head).1["upload"].clone();
+    let tiles = |tile: &[u8], n| json!({"upload":upload,"tiles":vec![base64(tile); n]});
+    assert_eq!(post("tiles", tiles(b"no picture", 1)).0, 400);
+    assert_eq!(post("tiles", tiles(&jpeg, 14)).0, 200);
+    assert_eq!(
+        post("finish", json!({"upload":upload})).0,
+        400,
+        "one is missing"
+    );
+    assert_eq!(post("tiles", tiles(&jpeg, 2)).0, 400, "one too many");
+    let (status, wall) = post("finish", json!({"upload":upload}));
+    assert_eq!((status, &wall["showing"]), (200, &json!(1)), "{wall}");
+    assert_eq!(wall["walls"][0]["name"], "a.png");
+    let cover = f.request("GET", "/api/wall/cover/1", Value::Null).1;
+    assert_eq!(f.request("GET", "/api/wall/cover/2", Value::Null).0, 404);
+    assert_eq!(cover["tiles"][14], json!(base64(&jpeg)));
+    wait_until("the wall", || panel_state(&mut f) == "wall");
+
+    let event = |f: &mut Fixture, model: &str, kind: &str| {
+        let body = json!({"model":model,"control_index":0,"kind":kind,"value":1});
+        let (status, result) = f.request("POST", "/api/simulate/event", body);
+        assert_eq!(status, 200, "{result}");
+        result["outcomes"].as_array().unwrap().len()
+    };
+    let showing = |f: &mut Fixture| f.request("GET", "/api/wall", Value::Null).1["showing"] == 1;
+    event(&mut f, "M003K", "rotate");
+    assert!(showing(&mut f), "knobs go on working under it");
+    assert_eq!(event(&mut f, "M4315", "press"), 0);
+    assert!(!showing(&mut f));
+    assert_eq!(event(&mut f, "M4315", "press"), 1);
+    wait_until("the icons", || panel_state(&mut f) == "sent");
+
+    // Whoever changes the keys wants to see them.
+    assert_eq!(f.request("POST", "/api/wall/show", json!({"id":1})).0, 200);
+    let config = f.config();
+    assert_eq!(f.request("PUT", "/api/config", config).0, 200);
+    assert!(!showing(&mut f));
+
+    let page = json!({"id":1,"page":"default"});
+    let wall = f.request("POST", "/api/wall/page", page).1;
+    assert_eq!(wall["walls"][0]["page"], "default");
+    let times = json!({"on":true,"idle_seconds":30,"change_seconds":60});
+    let wall = f.request("POST", "/api/wall/settings", times).1;
+    assert_eq!(
+        (&wall["idle_seconds"], &wall["change_seconds"]),
+        (&json!(30), &json!(60))
+    );
+    let wall = f.request("POST", "/api/wall/remove", json!({"id":1})).1;
+    assert_eq!((&wall["walls"], &wall["on"]), (&json!([]), &json!(false)));
+}
+
+#[test]
+fn a_page_says_what_the_dial_shows_and_how_the_lights_shine() {
+    let mut f = Fixture::new(false);
+    let mut config = f.config();
+    assert_eq!(config["profiles"][0].get("dial"), None);
+    let activity = |f: &mut Fixture| f.request("GET", "/api/activity", Value::Null).1;
+    assert_eq!(activity(&mut f)["readings"], Value::Null);
+    config["profiles"][0]["dial"] = json!("temperatures");
+    config["profiles"][0]["lights"] =
+        json!([{"model":"M003K","zone":0,"color":[1,2,3],"effect":"rainbow"}]);
+    let (status, mut saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["profiles"][0]["dial"], "temperatures");
+    assert_eq!(saved["profiles"][0]["lights"][0]["effect"], "rainbow");
+    assert_eq!(activity(&mut f)["readings"]["cpu_temperature"], 62);
+    saved["profiles"][0]["dial"] = json!("weather");
+    assert_eq!(f.request("PUT", "/api/config", saved).0, 400);
+}
+
+#[test]
+fn brightness_and_programs_never_touch_this_computer_in_a_test() {
+    let level = |level: Value| json!({"level":level});
+    let modules = json!({"keys":80,"dial":60,"dim_after_seconds":300,"dim_to":5});
+    let mut f = Fixture::new(false);
+    let (status, now) = f.request("GET", "/api/brightness", Value::Null);
+    assert_eq!(
+        (status, now),
+        (200, json!({"modules":null,"computer":[50]}))
+    );
+    let put = |f: &mut Fixture, body: Value| f.request("PUT", "/api/brightness/modules", body);
+    assert_eq!(put(&mut f, modules.clone()), (200, modules.clone()));
+    assert_eq!(put(&mut f, json!({"keys":0,"dial":60,"dim_to":5})).0, 400);
+    let now = f.request("GET", "/api/brightness", Value::Null).1;
+    assert_eq!(now["modules"], modules);
+    let computer = "/api/brightness/computer";
+    assert_eq!(f.request("POST", computer, level(json!(70))).0, 200);
+    assert_eq!(f.request("POST", computer, level(json!(101))).0, 400);
+    let apps = f.request("GET", "/api/apps", Value::Null).1;
+    assert!(!apps["apps"].as_array().unwrap().is_empty());
+    let programs = f.request("GET", "/api/audio/programs", Value::Null).1;
+    assert!(!programs["programs"].as_array().unwrap().is_empty());
+
+    // A native engine that may not ask this computer.
+    let mut f = Fixture::new(true);
+    let now = f.request("GET", "/api/brightness", Value::Null).1;
+    assert_eq!(now["computer"], json!([]));
+    assert_eq!(f.request("POST", computer, level(json!(70))).0, 422);
+    let apps = f.request("GET", "/api/apps", Value::Null).1;
+    assert_eq!(apps, json!({"apps":[]}));
+}
+
+#[test]
+fn a_film_for_windows_comes_in_pieces_and_leaves_nothing_behind() {
+    let mut f = Fixture::new(false);
+    let host = f.server.local_addr().unwrap();
+    let begin = |f: &mut Fixture, name: &str, size: u64| {
+        let body = json!({"name":name,"size":size});
+        f.request("POST", "/api/wall/source", body)
+    };
+    assert_eq!(begin(&mut f, "a.exe", 5).0, 415);
+    assert_eq!(begin(&mut f, "a.wmv", 0).0, 400);
+    assert_eq!(begin(&mut f, "a.wmv", 2 << 30).0, 413);
+    let id = begin(&mut f, "../../a.WMV", 6).1["source"].clone();
+    let put = |f: &mut Fixture, at: u64, kind: &str, body: &str| {
+        let size = body.len();
+        let answer = f.raw(format!(
+            "PUT /api/wall/source/{id}/{at} HTTP/1.1\r\nHost: {host}\r\nContent-Type: {kind}\r\nContent-Length: {size}\r\n\r\n{body}"
+        ));
+        answer.split(' ').nth(1).unwrap().to_owned()
+    };
+    const BYTES: &str = "application/octet-stream";
+    assert_eq!(put(&mut f, 0, "text/plain", "abc"), "415");
+    assert_eq!(put(&mut f, 3, BYTES, "abc"), "409");
+    assert_eq!(put(&mut f, 0, BYTES, "abc"), "200");
+    assert_eq!(put(&mut f, 3, BYTES, "abcd"), "409");
+    let state = format!("/api/wall/source/{id}");
+    assert_eq!(
+        f.request("GET", &state, Value::Null).1["state"],
+        "receiving"
+    );
+    assert_eq!(put(&mut f, 3, BYTES, "abc"), "200");
+    wait_until("the conversion", || {
+        f.request("GET", &state, Value::Null).1["state"] == "failed"
+    });
+    assert_eq!(
+        f.request("GET", &format!("{state}/film"), Value::Null).0,
+        404
+    );
+    let done = f.request("POST", "/api/wall/source/done", json!({}));
+    assert_eq!(done.0, 200);
+    let left = std::fs::read_dir(f.path.with_file_name("wall")).unwrap();
+    assert_eq!(left.count(), 0);
 }
 
 #[test]
@@ -766,7 +1015,7 @@ fn modules_come_and_go_and_their_screens_are_given_back() {
 
     let usual = || keys.pictures().len();
     wait_until("the usual pictures", || usual() == 15);
-    assert!(dial.pictures().is_empty());
+    wait_until("one on the dial", || dial.pictures().len() == 1);
     for (module, model, slot) in [(&keys, "M4315", 14), (&dial, "M131E", 0)] {
         let before = module.pictures().len();
         let devices = list["devices"].as_array().unwrap();
@@ -1187,6 +1436,10 @@ fn export_uses_verified_clean_and_does_not_mutate_config() {
         .into(),
         awaiting_import_consent: false,
         picture: None,
+        active_picture: None,
+        hide_name: false,
+        gesture: None,
+        moved_picture: None,
     });
     assert_eq!(f.request("PUT", "/api/config", json!(cfg)).0, 200);
     let (_, exported) = f.request("GET", "/api/config/export", Value::Null);
@@ -2447,4 +2700,81 @@ fn recorded_keys_are_saved_replayed_in_order_and_bounded() {
     }
     let kept = &f.config()["profiles"][0]["bindings"][0]["action"]["steps"];
     assert_eq!(kept, &recorded);
+}
+
+#[test]
+fn ten_new_features_http_contract_and_round_trip() {
+    let mut f = Fixture::new(false);
+
+    // 1. Real program icon extraction (virtual demo PNG).
+    let (status, icon) = f.request(
+        "POST",
+        "/api/apps/icon",
+        json!({"program": "shell:AppsFolder\\sample.notepad", "side": 72}),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(icon["available"], true);
+    assert!(icon["png"].as_str().is_some_and(|s| !s.is_empty()));
+
+    // 2. Dial Now Playing & Live State.
+    let (status, np) = f.request("GET", "/api/media/now-playing", Value::Null);
+    assert_eq!(status, 200);
+    assert!(np["available"].is_boolean());
+    let (status, live) = f.request("GET", "/api/live-state", Value::Null);
+    assert_eq!(status, 200);
+    assert!(live["timers"].is_array());
+    assert!(live["now_playing"].is_object());
+
+    // 3, 4, 5, 6, 7, 9. Config with type_text, timer, long_press, double_press, M0064 base light, by_temperature, by_volume, now_playing dial.
+    let mut cfg = f.config();
+    cfg["profiles"][0]["dial"] = json!("now_playing");
+    cfg["profiles"][0]["lights"] = json!([
+        {"model": "M0064", "zone": 0, "color": [255, 90, 0], "effect": "by_temperature"},
+        {"model": "M003K", "zone": 0, "color": [0, 255, 48], "effect": "by_volume"}
+    ]);
+    cfg["profiles"][0]["bindings"] = json!([
+        {"model":"M4315","control_index":0,"label":"常用問候","awaiting_import_consent":false,"action":{"type":"type_text","text":"您好，這是常用文字。"}},
+        {"model":"M4315","control_index":0,"gesture":"long_press","label":"番茄鐘","awaiting_import_consent":false,"action":{"type":"timer","seconds":1500,"mode":"pomodoro","flash_seconds":6}},
+        {"model":"M4315","control_index":0,"gesture":"double_press","label":"靜音","awaiting_import_consent":false,"action":{"type":"media","command":"VolumeMute"}}
+    ]);
+    let (status, saved) = f.request("PUT", "/api/config", cfg);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["profiles"][0]["dial"], "now_playing");
+    assert_eq!(saved["profiles"][0]["lights"][0]["model"], "M0064");
+
+    // 5. Timer toggle & reset endpoints.
+    let (status, toggled) = f.request(
+        "POST",
+        "/api/timers/toggle",
+        json!({"model":"M4315","control_index":0,"seconds":120,"mode":"countdown","flash_seconds":5}),
+    );
+    assert_eq!(status, 200, "{toggled}");
+    assert_eq!(toggled["state"]["timers"].as_array().unwrap().len(), 1);
+    let (status, reset) = f.request(
+        "POST",
+        "/api/timers/reset",
+        json!({"model":"M4315","control_index":0}),
+    );
+    assert_eq!(status, 200, "{reset}");
+    assert_eq!(reset["reset"], true);
+
+    // 8. Single-key animated GIF upload.
+    // Minimal valid 1x1 GIF89a (35 bytes).
+    const TINY_GIF_B64: &str = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    let (status, uploaded) = f.request("PUT", "/api/pictures", json!({"images": [TINY_GIF_B64]}));
+    assert_eq!(status, 200, "{uploaded}");
+    assert_eq!(uploaded["images"].as_array().unwrap().len(), 1);
+
+    // 10. Full backup export & restore round-trip.
+    let (status, exported) = f.request("GET", "/api/backup/export", Value::Null);
+    assert_eq!(status, 200, "{exported}");
+    let bundle = exported["bundle"].clone();
+    assert_eq!(bundle["schema_version"], 1);
+    assert!(bundle["sha256"].as_str().is_some_and(|s| s.len() == 64));
+    assert_eq!(exported["summary"]["pictures"], 1);
+
+    let (status, restored) = f.request("POST", "/api/backup/restore", bundle);
+    assert_eq!(status, 200, "{restored}");
+    assert_eq!(restored["summary"]["pictures"], 1);
+    assert_eq!(restored["config"]["profiles"][0]["dial"], "now_playing");
 }

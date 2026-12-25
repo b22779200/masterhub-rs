@@ -1,0 +1,295 @@
+//! Temperatures and load of this computer, as far as Windows tells them without administrator
+//! rights and without a driver, and the time of day.
+
+/// In °C and percent; `None` for what this computer does not tell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Readings {
+    /// Of the thermal zone of the mainboard, which follows the processor but is not one of its cores.
+    pub cpu_temperature: Option<u8>,
+    pub gpu_temperature: Option<u8>,
+    pub cpu_load: Option<u8>,
+    pub gpu_load: Option<u8>,
+    pub memory: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub month: u8,
+    pub day: u8,
+    /// 0 is Sunday.
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+}
+
+#[cfg(windows)]
+pub use native::{clock, Sensors};
+
+#[cfg(not(windows))]
+pub fn clock() -> Clock {
+    Clock {
+        month: 1,
+        day: 1,
+        weekday: 0,
+        hour: 0,
+        minute: 0,
+    }
+}
+#[cfg(not(windows))]
+#[derive(Default)]
+pub struct Sensors;
+#[cfg(not(windows))]
+impl Sensors {
+    pub fn open() -> Self {
+        Self
+    }
+    pub fn read(&mut self, _: bool) -> Readings {
+        Readings::default()
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use super::{Clock, Readings};
+    use std::ffi::c_void;
+    use windows::core::{s, w, PCSTR, PCWSTR};
+    use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+    use windows::Win32::System::LibraryLoader::{
+        GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
+        PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    };
+    use windows::Win32::System::SystemInformation::{
+        GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
+
+    pub fn clock() -> Clock {
+        // SAFETY: Takes nothing and returns a value.
+        let now = unsafe { GetLocalTime() };
+        Clock {
+            month: now.wMonth as u8,
+            day: now.wDay as u8,
+            weekday: now.wDayOfWeek as u8,
+            hour: now.wHour as u8,
+            minute: now.wMinute as u8,
+        }
+    }
+
+    struct Counters {
+        query: PDH_HQUERY,
+        zones: Option<PDH_HCOUNTER>,
+        load: Option<PDH_HCOUNTER>,
+    }
+    impl Counters {
+        fn open() -> Option<Self> {
+            let mut query = PDH_HQUERY::default();
+            // SAFETY: The handle is written to a local variable and closed on drop.
+            if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut query) } != 0 {
+                return None;
+            }
+            let add = |path| {
+                let mut counter = PDH_HCOUNTER::default();
+                // SAFETY: The query is open and the path is a constant.
+                let status = unsafe { PdhAddEnglishCounterW(query, path, 0, &mut counter) };
+                (status == 0).then_some(counter)
+            };
+            let counters = Self {
+                query,
+                zones: add(w!(
+                    "\\Thermal Zone Information(*)\\High Precision Temperature"
+                )),
+                load: add(w!("\\Processor Information(_Total)\\% Processor Utility")),
+            };
+            // The load is the difference between two looks.
+            unsafe { PdhCollectQueryData(query) };
+            Some(counters)
+        }
+        fn values(counter: Option<PDH_HCOUNTER>) -> Vec<f64> {
+            let Some(counter) = counter else {
+                return Vec::new();
+            };
+            let (mut bytes, mut count) = (0, 0);
+            // SAFETY: The first call only asks for the size. The buffer of the second one is that
+            // large, aligned for its items, and lives until the values are copied.
+            unsafe {
+                PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &mut bytes, &mut count, None);
+                let items = bytes as usize / size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() + 1;
+                let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); items];
+                bytes = (items * size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()) as u32;
+                let status = PdhGetFormattedCounterArrayW(
+                    counter,
+                    PDH_FMT_DOUBLE,
+                    &mut bytes,
+                    &mut count,
+                    Some(buffer.as_mut_ptr()),
+                );
+                if status != 0 {
+                    return Vec::new();
+                }
+                let valid = buffer.iter().take(count as usize);
+                let valid = valid.filter(|item| item.FmtValue.CStatus <= 1);
+                valid
+                    .map(|item| item.FmtValue.Anonymous.doubleValue)
+                    .collect()
+            }
+        }
+    }
+    impl Drop for Counters {
+        fn drop(&mut self) {
+            // SAFETY: It was opened by this type.
+            unsafe { PdhCloseQuery(self.query) };
+        }
+    }
+
+    /// NVIDIA's own library, which comes with the driver.
+    struct Nvidia {
+        library: HMODULE,
+        card: *mut c_void,
+        temperature: unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32,
+        load: unsafe extern "C" fn(*mut c_void, *mut [u32; 2]) -> i32,
+        shutdown: unsafe extern "C" fn() -> i32,
+    }
+    // SAFETY: The library may be used from every thread, and the card is only its handle.
+    unsafe impl Send for Nvidia {}
+    impl Nvidia {
+        fn open() -> Option<Self> {
+            // SAFETY: Only the folder of Windows is searched. The types are those of nvml.h.
+            unsafe {
+                let library =
+                    LoadLibraryExW(w!("nvml.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+                let opened = (|| {
+                    let find = |name: PCSTR| GetProcAddress(library, name);
+                    type Call = unsafe extern "system" fn() -> isize;
+                    let init = std::mem::transmute::<Call, unsafe extern "C" fn() -> i32>(find(
+                        s!("nvmlInit_v2"),
+                    )?);
+                    let first = std::mem::transmute::<
+                        Call,
+                        unsafe extern "C" fn(u32, *mut *mut c_void) -> i32,
+                    >(find(s!("nvmlDeviceGetHandleByIndex_v2"))?);
+                    let mut nvidia = std::mem::ManuallyDrop::new(Self {
+                        library,
+                        card: std::ptr::null_mut(),
+                        temperature: std::mem::transmute::<
+                            Call,
+                            unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> i32,
+                        >(find(s!(
+                            "nvmlDeviceGetTemperature"
+                        ))?),
+                        load: std::mem::transmute::<
+                            Call,
+                            unsafe extern "C" fn(*mut c_void, *mut [u32; 2]) -> i32,
+                        >(find(s!("nvmlDeviceGetUtilizationRates"))?),
+                        shutdown: std::mem::transmute::<Call, unsafe extern "C" fn() -> i32>(find(
+                            s!("nvmlShutdown"),
+                        )?),
+                    });
+                    if init() != 0 {
+                        return None;
+                    }
+                    if first(0, &mut nvidia.card) != 0 {
+                        (nvidia.shutdown)();
+                        return None;
+                    }
+                    Some(nvidia)
+                })();
+                if opened.is_none() {
+                    let _ = FreeLibrary(library);
+                }
+                opened.map(std::mem::ManuallyDrop::into_inner)
+            }
+        }
+        fn read(&self) -> (Option<u8>, Option<u8>) {
+            let (mut degrees, mut load) = (0, [0; 2]);
+            // SAFETY: The card is valid until the shutdown, and the results are local.
+            let (warm, busy) = unsafe {
+                (
+                    (self.temperature)(self.card, 0, &mut degrees),
+                    (self.load)(self.card, &mut load),
+                )
+            };
+            let small = |n: u32| u8::try_from(n).ok();
+            (
+                (warm == 0).then(|| small(degrees)).flatten(),
+                (busy == 0).then(|| small(load[0])).flatten(),
+            )
+        }
+    }
+    impl Drop for Nvidia {
+        fn drop(&mut self) {
+            // SAFETY: Nothing of the library is used afterwards.
+            unsafe {
+                (self.shutdown)();
+                let _ = FreeLibrary(self.library);
+            }
+        }
+    }
+
+    /// Keeps open what is needed for reading. Dropped, it lets the graphics card sleep again.
+    #[derive(Default)]
+    pub struct Sensors {
+        counters: Option<Counters>,
+        nvidia: Option<Option<Nvidia>>,
+    }
+    // SAFETY: The handles are used by one thread at a time.
+    unsafe impl Send for Sensors {}
+    impl Sensors {
+        pub fn open() -> Self {
+            Self {
+                counters: Counters::open(),
+                nvidia: None,
+            }
+        }
+        /// `graphics`: only then is the graphics card asked, which can wake it up.
+        pub fn read(&mut self, graphics: bool) -> Readings {
+            let mut readings = Readings::default();
+            if let Some(counters) = &self.counters {
+                // SAFETY: The query is open.
+                unsafe { PdhCollectQueryData(counters.query) };
+                // In tenths of a kelvin. Zones without a sensor say zero or something impossible.
+                let zones = Counters::values(counters.zones);
+                let zones = zones.into_iter().map(|t| t / 10.0 - 273.15);
+                let zones = zones.filter(|t| (5.0..=125.0).contains(t));
+                readings.cpu_temperature = zones.reduce(f64::max).map(|t| t.round() as u8);
+                let load = Counters::values(counters.load).first().copied();
+                readings.cpu_load = load.map(|n| n.clamp(0.0, 100.0).round() as u8);
+            }
+            if graphics {
+                let nvidia = self.nvidia.get_or_insert_with(Nvidia::open);
+                if let Some(nvidia) = nvidia {
+                    (readings.gpu_temperature, readings.gpu_load) = nvidia.read();
+                }
+            } else {
+                self.nvidia = None;
+            }
+            let mut memory = MEMORYSTATUSEX {
+                dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: The structure is local and says its own size.
+            if unsafe { GlobalMemoryStatusEx(&mut memory) }.is_ok() {
+                readings.memory = u8::try_from(memory.dwMemoryLoad).ok();
+            }
+            readings
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn what_this_computer_tells_is_possible() {
+            let mut sensors = Sensors::open();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let now = sensors.read(true);
+            println!("{now:?} {:?}", clock());
+            for percent in [now.cpu_load, now.gpu_load, now.memory] {
+                assert!(percent.is_none_or(|n| n <= 100));
+            }
+            assert!(now.memory.is_some_and(|n| n > 0));
+            assert!(clock().hour < 24 && clock().weekday < 7 && clock().month > 0);
+        }
+    }
+}
