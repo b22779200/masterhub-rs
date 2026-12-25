@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod coexistence;
+pub mod foreground;
 pub mod hid;
 pub mod keys;
 pub mod privacy;

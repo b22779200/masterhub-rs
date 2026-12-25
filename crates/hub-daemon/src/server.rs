@@ -1,3 +1,4 @@
+use crate::foreground_watcher::ForegroundWatcher;
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
@@ -7,6 +8,10 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 const MAX_BODY: usize = 262_144;
@@ -41,7 +46,8 @@ pub struct Server {
     native: bool,
     store: AtomicProfileStore,
     config: AppConfig,
-    dispatcher: FlowDispatcher<SimulationBackend>,
+    dispatcher: Arc<Mutex<FlowDispatcher<SimulationBackend>>>,
+    foreground_watcher: Option<ForegroundWatcher>,
     preview: bool,
     native_transport: Win32HidTransport,
 }
@@ -57,11 +63,25 @@ impl Server {
         let store = AtomicProfileStore::new(path);
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
+        let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
+            config.clone(),
+            SimulationBackend::default(),
+        )));
+        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+        let foreground_watcher = if native && cfg!(windows) {
+            Some(start_foreground_watcher(
+                Arc::clone(&dispatcher),
+                hub_win32::foreground::foreground_process_name,
+            )?)
+        } else {
+            None
+        };
         Ok(Self {
-            listener: TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?,
+            listener,
             native,
             store,
-            dispatcher: FlowDispatcher::new(config.clone(), SimulationBackend::default()),
+            dispatcher,
+            foreground_watcher,
             config,
             preview: false,
             native_transport: Win32HidTransport::default(),
@@ -72,9 +92,45 @@ impl Server {
         self.listener.local_addr()
     }
 
-    /// Processes one connection, keeping all state serialized without locks or workers.
+    /// Whether a native foreground polling thread is running.
+    pub fn foreground_watcher_active(&self) -> bool {
+        self.foreground_watcher
+            .as_ref()
+            .is_some_and(ForegroundWatcher::is_active)
+    }
+
+    /// Stop polling, join its thread, and release any keys retained by the dispatcher.
+    pub fn shutdown(&mut self) {
+        self.foreground_watcher.take();
+        self.dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .release_all_held();
+    }
+
+    /// Serve until the caller requests shutdown; idle listeners are checked every 20ms.
+    pub fn serve_until(&mut self, stop: &AtomicBool) -> io::Result<()> {
+        self.listener.set_nonblocking(true)?;
+        while !stop.load(Ordering::Acquire) {
+            match self.serve_one() {
+                Ok(()) => (),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => {
+                    // A client disconnect must not terminate the settings service.
+                    eprintln!("connection failed: {}", e.kind());
+                }
+            }
+        }
+        self.shutdown();
+        Ok(())
+    }
+
+    /// Processes one connection; dispatcher changes are serialized with foreground polling.
     pub fn serve_one(&mut self) -> io::Result<()> {
         let (mut stream, _) = self.listener.accept()?;
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let request = match read_request(&mut stream) {
@@ -154,9 +210,15 @@ impl Server {
     }
 
     fn route(&mut self, req: &Request) -> ApiResult {
+        if req.method == "POST" && req.path == "/api/simulate/event" {
+            return self.simulate(&req.body);
+        }
+        let shared = Arc::clone(&self.dispatcher);
+        let mut dispatcher = shared.lock().unwrap_or_else(|e| e.into_inner());
+        self.config.active_profile_id = dispatcher.active_profile_id().into();
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", "/api/health") => Ok(
-                json!({"version":env!("CARGO_PKG_VERSION"), "mode":if self.native {"native"} else {"virtual"}, "dispatch_mode":if self.preview {"editing_preview"} else {"active"}, "official_software":OfficialSoftwareProbe::scan(), "active_profile_id":self.dispatcher.active_profile_id(), "native_input_available":false}),
+                json!({"version":env!("CARGO_PKG_VERSION"), "mode":if self.native {"native"} else {"virtual"}, "dispatch_mode":if self.preview {"editing_preview"} else {"active"}, "official_software":OfficialSoftwareProbe::scan(), "active_profile_id":dispatcher.active_profile_id(), "native_input_available":false, "foreground_watcher_active":self.foreground_watcher_active()}),
             ),
             ("GET", "/api/devices") => {
                 let devices = if self.native {
@@ -195,9 +257,8 @@ impl Server {
                     || serde_json::from_slice::<Value>(&req.body)
                         .ok()
                         .is_some_and(|body| body["manual_profile_selection"] == true);
-                self.dispatcher
-                    .replace_config(config.clone(), manual_selection);
-                self.dispatcher.set_mode(if self.preview {
+                dispatcher.replace_config(config.clone(), manual_selection);
+                dispatcher.set_mode(if self.preview {
                     DispatchMode::EditingPreview
                 } else {
                     DispatchMode::Active
@@ -213,7 +274,7 @@ impl Server {
                     Some("editing_preview") => true,
                     _ => return Err((400, "invalid mode")),
                 };
-                self.dispatcher.set_mode(if self.preview {
+                dispatcher.set_mode(if self.preview {
                     DispatchMode::EditingPreview
                 } else {
                     DispatchMode::Active
@@ -222,7 +283,6 @@ impl Server {
                     json!({"mode":if self.preview {"editing_preview"} else {"active"},"held_keys_released":true}),
                 )
             }
-            ("POST", "/api/simulate/event") => self.simulate(&req.body),
             ("POST", "/api/simulate/foreground") => {
                 if self.native {
                     return Err((409, "simulation is available only in virtual mode"));
@@ -240,10 +300,10 @@ impl Server {
                 } else {
                     return Err((400, "expected object or null"));
                 };
-                let switched = self.dispatcher.on_foreground_process_changed(process);
-                self.config.active_profile_id = self.dispatcher.active_profile_id().into();
+                let switched = dispatcher.on_foreground_process_changed(process);
+                self.config.active_profile_id = dispatcher.active_profile_id().into();
                 Ok(
-                    json!({"active_profile_id":self.dispatcher.active_profile_id(), "switched":switched.is_some()}),
+                    json!({"active_profile_id":dispatcher.active_profile_id(), "switched":switched.is_some()}),
                 )
             }
             _ => Err((404, "route not found")),
@@ -251,6 +311,8 @@ impl Server {
     }
 
     fn simulate(&mut self, raw: &[u8]) -> ApiResult {
+        let shared = Arc::clone(&self.dispatcher);
+        let mut dispatcher = shared.lock().unwrap_or_else(|e| e.into_inner());
         if self.native {
             return Err((409, "simulation is available only in virtual mode"));
         }
@@ -302,21 +364,21 @@ impl Server {
         let mut steps = Vec::new();
         let mut failure = false;
         for event in events {
-            match self.dispatcher.handle_event(&event) {
+            match dispatcher.handle_event(&event) {
                 Ok(Some(outcome)) => outcomes.push(outcome),
                 Ok(None) => (),
                 Err(_) => failure = true,
             }
-            steps.extend_from_slice(self.dispatcher.last_steps());
+            steps.extend_from_slice(dispatcher.last_steps());
         }
         // Every test is a complete gesture, including release on failed actions.
-        self.dispatcher.release_all_held();
+        dispatcher.release_all_held();
         if failure {
             return Err((422, "action blocked or failed; held keys released"));
         }
-        self.config.active_profile_id = self.dispatcher.active_profile_id().into();
+        self.config.active_profile_id = dispatcher.active_profile_id().into();
         Ok(
-            json!({"outcomes":outcomes,"steps":steps,"preview":self.preview,"held_keys_released":true,"released_key_count":self.dispatcher.backend().released_key_count,"active_profile_id":self.dispatcher.active_profile_id()}),
+            json!({"outcomes":outcomes,"steps":steps,"preview":self.preview,"held_keys_released":true,"released_key_count":dispatcher.backend().released_key_count,"active_profile_id":dispatcher.active_profile_id()}),
         )
     }
 }
@@ -478,33 +540,145 @@ fn respond(
     stream.write_all(body)
 }
 
-pub fn serve_args(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let mut port = 17890;
-    let mut native = false;
-    let mut path = PathBuf::from("profiles.json");
-    let (options, remainder) = args.as_chunks::<2>();
-    for pair in options {
-        match pair[0].as_str() {
-            "--port" => port = pair[1].parse()?,
-            "--mode" => {
-                native = match pair[1].as_str() {
-                    "native" => true,
-                    "virtual" => false,
-                    _ => return Err("mode must be virtual or native".into()),
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn start_foreground_watcher(
+    dispatcher: Arc<Mutex<FlowDispatcher<SimulationBackend>>>,
+    probe: impl FnMut() -> Option<String> + Send + 'static,
+) -> io::Result<ForegroundWatcher> {
+    ForegroundWatcher::start(probe, move |process| {
+        dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .on_foreground_process_changed(process);
+    })
+}
+
+/// Validated command-line options; native mode enables polling automatically on Windows.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ServeOptions {
+    pub port: u16,
+    pub native: bool,
+    pub path: PathBuf,
+}
+impl ServeOptions {
+    pub fn parse(args: &[String]) -> Result<Self, Box<dyn std::error::Error>> {
+        let mut options = Self {
+            port: 17890,
+            native: false,
+            path: PathBuf::from("profiles.json"),
+        };
+        let mut args = args.iter();
+        while let Some(key) = args.next() {
+            let value = args.next().ok_or("server option requires a value")?;
+            match key.as_str() {
+                "--port" => options.port = value.parse()?,
+                "--mode" => {
+                    options.native = match value.as_str() {
+                        "native" => true,
+                        "virtual" => false,
+                        _ => return Err("mode must be virtual or native".into()),
+                    }
                 }
+                "--config" => options.path = PathBuf::from(value),
+                _ => return Err("unknown server option".into()),
             }
-            "--config" => path = PathBuf::from(&pair[1]),
-            _ => return Err("unknown server option".into()),
         }
+        Ok(options)
     }
-    if !remainder.is_empty() {
-        return Err("server option requires a value".into());
-    }
-    let mut server = Server::bind(port, native, path)?;
+}
+
+pub fn serve_args(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let options = ServeOptions::parse(args)?;
+    let mut server = Server::bind(options.port, options.native, options.path)?;
+    let _shutdown = crate::shutdown::ConsoleShutdown::install()?;
     println!("Settings: http://{}", server.local_addr()?);
-    loop {
-        if let Err(error) = server.serve_one() {
-            eprintln!("connection failed: {}", error.kind());
+    server.serve_until(&crate::shutdown::STOP)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hub_flow::{Binding, Profile};
+    use hub_modules::{ControlEvent, ControlId};
+
+    #[test]
+    fn watcher_switches_idle_dispatcher_and_shutdown_releases_held_keys() {
+        let path = std::env::temp_dir()
+            .join(format!("masterhub-watcher-{}", std::process::id()))
+            .join("profiles.json");
+        let mut server = Server::bind(0, false, path.clone()).unwrap();
+        let mut config = AppConfig::default_starter();
+        config.profiles[0].bindings = vec![Binding {
+            model: ModuleModel::M4315,
+            control_index: 0,
+            label: "test".into(),
+            action: ActionKind::Hotkey {
+                keys: vec!["CTRL".into()],
+            }
+            .into(),
+            awaiting_import_consent: false,
+        }];
+        config.profiles.push(Profile {
+            id: "test-app".into(),
+            name: "Test App".into(),
+            match_process: Some("test-app.exe".into()),
+            bindings: config.profiles[0].bindings.clone(),
+        });
+        server
+            .dispatcher
+            .lock()
+            .unwrap()
+            .replace_config(config, true);
+        let (send, receive) = std::sync::mpsc::channel();
+        server.foreground_watcher = Some(
+            start_foreground_watcher(Arc::clone(&server.dispatcher), move || {
+                send.send(()).unwrap();
+                Some("test-app.exe".into())
+            })
+            .unwrap(),
+        );
+        receive.recv_timeout(Duration::from_secs(3)).unwrap();
+        // The next probe proves the prior callback finished while no HTTP requests arrived.
+        receive.recv_timeout(Duration::from_secs(3)).unwrap();
+        {
+            let mut dispatcher = server.dispatcher.lock().unwrap();
+            assert_eq!(dispatcher.active_profile_id(), "test-app");
+            dispatcher
+                .handle_event(&ControlEvent::KeyPress(ControlId {
+                    device_id: "test-device".into(),
+                    model: ModuleModel::M4315,
+                    index: 0,
+                }))
+                .unwrap();
+            assert_eq!(dispatcher.backend().released_key_count, 0);
         }
+        server.shutdown();
+        assert!(!server.foreground_watcher_active());
+        assert_eq!(
+            server
+                .dispatcher
+                .lock()
+                .unwrap()
+                .backend()
+                .released_key_count,
+            1
+        );
+        server.shutdown();
+        assert_eq!(
+            server
+                .dispatcher
+                .lock()
+                .unwrap()
+                .backend()
+                .released_key_count,
+            1
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 }
