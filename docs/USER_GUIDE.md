@@ -32,8 +32,13 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 - **改設定／試按看看**：圖上方的大開關。改設定時，點一顆只會打開它的設定；試按時可以直接按、轉、推，結果依你的設定模擬，只在網頁裡發生，不會執行動作，也不會寫入裝置。按 Esc 離開。
 - **簡易／進階**：右上角切換。簡易只留常用的；連線、分享、診斷、一次做好幾件事都在進階。
 - **復原**：改錯、清空、刪除一組或匯入後都能按。關掉或重新整理網頁後，就不能再復原之前的步驟。
-- **現成的一組**：日常、直播、開會，會換掉目前這組的 15 顆鍵，可以復原。
+- **現成的一組**：日常、直播、開會、剪輯影片、寫程式、簡報、看影片，會換掉目前這組的 15 顆鍵，可以復原。
 - **按鍵組**：可以有好幾組按鍵。在「跟著程式換」填入程式檔名，打開那個程式就自動換過去。
+- **互換和複製按鍵**：把一顆鍵拖到另一顆上，兩顆就互換；放開時按著 Ctrl 就變成複製。也可以選一顆鍵按「複製這顆」（或 Ctrl+C），再到另一顆按「貼上」（或 Ctrl+V）。動作、名字、圖片和外觀會一起過去。
+
+### 15 顆不夠用：分頁
+
+一組按鍵最多 10 頁。在「這組按鍵 → 分頁」加頁，每一頁有自己的 15 顆鍵；旋鈕、滾輪、推桿和燈光每一頁都一樣。在裝置上換頁，要把「上一頁」「下一頁」「回第一頁」放到按鍵上。可以設定「在別頁按完一顆鍵，就自動回第 1 頁」，也可以讓一顆鍵顯示現在是第幾頁。
 
 圖上的圖示和名字會自動出現在 15 鍵螢幕上，見[把圖示放到積木螢幕](#把圖示放到積木螢幕)。燈色只是示意。
 
@@ -70,7 +75,8 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 選一顆按鍵，在「聲音」選擇動作：
 
-- **換耳機或喇叭**：選好裝置，按「用這個」。一顆按鍵固定換到一個裝置，想在耳機與喇叭之間來回，請用兩顆按鍵各選一個。
+- **換耳機或喇叭**：選好裝置，按「用這個」。一顆按鍵固定換到一個裝置。
+- **喇叭和耳機來回換**：選好兩個裝置，每按一次就換到另一個。會先看現在用的是哪一個，在別的地方換過也不會亂；沒接上的裝置會告訴你。
 - **大聲一點、小聲一點、調整指定的音量**：可以改成調整電腦、麥克風、目前使用中視窗的程式、指定的程式，或某一個耳機、喇叭、麥克風，再選調大、調小、固定音量或靜音。指定程式時只填檔名，例如 `Spotify.exe`。
 
 剛接上的裝置沒有出現時，按「重新整理裝置清單」。兩個裝置名稱相同時無法分辨，選單會停用它們，請先到 Windows 的聲音設定改名。虛擬模式顯示的是示範裝置，不會改動電腦的聲音。
@@ -80,6 +86,20 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 點一顆旋鈕，右邊會出現「右轉」「左轉」「按下」，各自選一個動作；滾輪是「往上滾」和「往下滾」。只想調音量的話，按「整顆用來調音量」一次設好：右轉變大聲、左轉變小聲、按下靜音。把「大聲一點」或「小聲一點」拖到旋鈕上也是一樣。
 
 以前設定的旋鈕不用重設：調大或調小音量的，現在右轉一律變大聲、左轉一律變小聲；其他動作維持每個方向都做同一件事，直到你分開設定。一顆旋鈕只有一個名字和一張平常顯示的圖。
+
+### 一顆旋鈕好幾種用途
+
+三旋鈕和螢幕旋鈕，每一顆最多可以有 4 種用途，例如音量、螢幕亮度、切歌。點一顆旋鈕，在「用途」加一種，之後**按一下旋鈕就換下一種**，螢幕旋鈕會顯示現在是哪一種。左轉、右轉每種用途分開設定，其他動作共用。有兩種以上的用途時，「按下」就固定用來換用途，想做別的事請用「長按」或「連按兩下」。
+
+也可以替「按住再轉」設定另一個動作，例如平常轉是音量，按著轉是切歌。
+
+### 長按、連按兩下、輪流
+
+按鍵和旋鈕可以分開設定「按一下」「長按」「連按兩下」。只設「按一下」時，按下立刻執行；有設長按或連按兩下，就要等一下才分得出來。
+
+「兩個動作輪流做」讓同一顆鍵第一次做一件事、第二次做另一件。沒有成功的，下一次會再試同一件。
+
+動作沒有成功時，那一顆鍵會閃紅色兩秒，網頁也會說明原因。
 
 ### 旋鈕和推桿的燈光
 
@@ -98,17 +118,39 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 ### 螢幕旋鈕平常顯示什麼
 
-點螢幕旋鈕，最上面的「平常顯示什麼？」可以選動作的圖示、自己的圖片、時鐘、目前音量、CPU 和 GPU 的溫度或使用率、記憶體用量。每一組按鍵可以不同，也可以按「每一組按鍵都這樣顯示」。調音量或亮度時會直接顯示數字，停手 1.5 秒就回來；替那個動作選了自己的圖片時，改成顯示那張圖。
+點螢幕旋鈕，最上面的「平常顯示什麼？」可以選動作的圖示、自己的圖片、時鐘、目前音量、CPU 和 GPU 的溫度或使用率、記憶體用量、網路速度、正在播放的歌、日期、天氣，以及 Claude Code 和 Codex 的狀態與用量。每一組按鍵可以不同，也可以按「每一組按鍵都這樣顯示」。調音量或亮度時會直接顯示數字，停手 1.5 秒就回來；替那個動作選了自己的圖片時，改成顯示那張圖。
 
 CPU 溫度讀的是 Windows 提供的主機板溫度區，不是每個核心；顯示卡只讀得到 NVIDIA 的。讀不到就顯示「--」。
 
+- **正在播放的歌**：顯示封面和歌名，長的歌名會捲動，速度可以調。沒有在播歌時，顯示動作的圖示。
+- **天氣**：要先選地點，選了才會連網。只有畫面正在顯示天氣時，大約每 20 分鐘問一次，只送出那個地點的大約座標，資料來源是 Open-Meteo.com（CC BY 4.0）。想停止連網，選「不查天氣」就好。
+- **Claude Code、Codex 的狀態**：執行中、等您確認、已完成、閒置或沒有開。只讀這兩個程式自己留在電腦上的狀態，不讀對話內容，也不改它們的設定。用量要裝了 Orca 才有。
+
+### 按鍵上直接看數值、待機畫面
+
+任何一顆按鍵也能顯示上面那些數值：點那一顆，在「這顆平常顯示什麼？」選一個。按下去還是做原本設定的事。
+
+首頁的「待機畫面」可以選一段時間沒按時，15 顆鍵各顯示什麼，沒選的就全黑。待機時按任一顆鍵，**第一下只叫回圖示**，再按一次才執行；旋鈕、滾輪、推桿不受影響。
+
+### 計時
+
+「倒數計時或番茄鐘」：按一下開始，剩下的時間會顯示在那顆鍵上，時間到會閃燈。「碼表」：按一下開始或暫停，長按歸零。
+
 ### 打開程式
 
-替按鍵選「打開程式」，從清單找開始功能表裡的程式，或貼上程式、檔案、資料夾的完整路徑。匯入別人的設定時，這種按鍵要你同意才會執行。
+替按鍵選「打開程式」，從清單找開始功能表裡的程式，或貼上程式、檔案、資料夾的完整路徑。按鍵會自動換上那個程式自己的圖示，也可以改成別的。匯入別人的設定時，這種按鍵要你同意才會執行。
+
+### 打出常用文字
+
+選「打出常用文字」，填好內容，按一下就會打進目前的視窗，不會動到剪貼簿。最多 500 個字，換行會按 Enter。匯出乾淨設定檔時會清空內容。**請不要放密碼。**
 
 ### 螢幕亮度
 
-首頁的「螢幕亮度」可以調 15 鍵螢幕、螢幕旋鈕，以及太久沒用時多久變暗、暗到多少。碰任何一顆就會亮回來，那一下也照樣有作用。同一頁也能調電腦的螢幕，所有螢幕一起調；外接螢幕要支援 DDC/CI（有些要先在螢幕選單裡打開）。旋鈕、滾輪、推桿和按鍵也能調電腦螢幕亮度。
+首頁的「螢幕亮度和方向」可以調 15 鍵螢幕、螢幕旋鈕，以及太久沒用時多久變暗、暗到多少。碰任何一顆就會亮回來，那一下也照樣有作用。同一頁也能調電腦的螢幕，所有螢幕一起調；外接螢幕要支援 DDC/CI（有些要先在螢幕選單裡打開）。旋鈕、滾輪、推桿和按鍵也能調電腦螢幕亮度。
+
+電腦鎖定、螢幕關掉或睡眠時，裝置的螢幕和燈會一起關，回來就自動恢復；不想要的話可以在同一頁關掉。也可以把「關掉裝置的螢幕和燈」放到一顆按鍵上，碰任何一顆就回來。
+
+圖片平常會照模組裝的方向自動轉正。實際看到的還是歪的，就在同一頁按「圖片轉 90 度」，按「回到自動」可以回復。只會改裝置上的圖，網頁的預覽一直是正的。
 
 按鍵記住的是裝置名稱，匯出設定檔時會一起帶出去。名稱含有你的姓名時（例如「某某的耳機」），分享前請先改名或移除該按鍵；別人的電腦沒有同名裝置時，也需要重新選擇。
 
@@ -122,6 +164,7 @@ CPU 溫度讀的是 Windows 提供的主機板溫度區，不是每個核心；�
 - 「填滿裁切」讓圖占滿整顆鍵，超出的部分裁掉；「完整放入」會看到整張圖，空的地方補底色。
 - 在圖上拖曳可以移動，滾輪可以縮放。鍵盤也行：方向鍵移動，＋、－縮放。
 - 圖上會有「顯示的名字」。不想要的話，取消勾選「在按鍵的圖上顯示名字」。預設圖示也能這樣設定。
+- 沒有放自己的圖時，可以在「圖示、底色和文字」改：換一個圖示、換底色、調文字大小，或讓文字在上面、下面、只留文字或只留圖示。按「這一頁每顆都用這個底色和字」可以套用到整頁。
 - 調整後會自動保存並送到螢幕。想改回來，按「換回預設圖示」。
 - 會動的圖只用第一張畫面。透明的地方會補上底色。整面要放影片，請用下面的「十五屏拼圖牆」。
 - 螢幕旋鈕右轉、左轉、按下時，會換成那個動作的圖示，停 1.5 秒再回到平常的圖。想換成自己的圖，先選動作，再按「右轉的時候」（或左轉、按下）選圖片。
@@ -159,18 +202,47 @@ CPU 溫度讀的是 Windows 提供的主機板溫度區，不是每個核心；�
 
 網頁開著時，裝置圖下方會寫剛才收到哪個按鍵或旋鈕、做了什麼，以及目前的音量。
 
-## 錄製按鍵巨集
+## 一次做好幾件事：錄製和自己編
 
-1. 切到「進階」，選一顆按鍵，再選「一次做好幾件事」。原本的動作會變成第一步。
-2. 按「開始錄製」，直接在鍵盤上照順序按一遍，例如 Ctrl+Shift+M，停一下，再按另一個鍵。
-3. 按「停止錄製並儲存」。每一步與中間停頓的毫秒數都會列出來，可以修改、移動或移除，修改後自動儲存。
+切到「進階」，選一顆按鍵，再選「一次做好幾件事」。原本的動作會變成第一步。步驟可以用錄的，也可以自己加，兩種可以混用。
 
-錄製時，按鍵不會觸發控制台的功能；切換到別的視窗會自動停止並儲存已錄到的部分。請注意：
+### 錄一段
 
-- Ctrl+W、Ctrl+T、Ctrl+N、Alt+Tab、Alt+F4、Windows 鍵與 PrintScreen 等，會由瀏覽器或 Windows 先收走，無法錄製，也可能真的關閉分頁。需要它們時，請改加「自己指定快捷鍵」，自己輸入按鍵名稱。
-- 可以錄英文字母、數字列、F1–F24、方向鍵與常用編輯鍵；標點符號與右側數字鍵盤目前不支援，會提示已略過。
-- 只記錄按鍵的順序與間隔，不記錄按住多久。一次最多 256 組按鍵，等待合計最多五分鐘。
-- 巨集會以文字存在設定檔裡，**請不要錄製密碼**。
+1. 按「開始錄製」。螢幕最上面會出現紅色的「● 正在錄製」，在它消失之前，鍵盤和滑鼠做的事都會記下來，換到別的程式也一樣。
+2. 照平常那樣操作一遍。
+3. 按 **Ctrl+F12**，或點那塊紅色牌子。回到網頁，步驟已經加好了。
+
+- 只要鍵盤的話，先取消勾選「連滑鼠一起錄」。
+- 平常會整理成「按 Ctrl + C」「點兩下左鍵」這種看得懂的步驟。要連每個鍵按住多久都照做（玩遊戲、畫圖），請勾選「照實記下」。
+- 步驟之間的等待，可以照你停的時間、一律 0.1 秒，或完全不等。
+- 滑鼠點的是**螢幕上的固定位置**。視窗移動、換大小或換螢幕後，就會點錯地方。能用快捷鍵做的事，用快捷鍵比較可靠。
+- 一次最多五分鐘或 1,000 個動作，到了會自動停。
+- 用系統管理員身分開的視窗，Windows 不讓一般程式錄製或操作。
+- 錄到的內容會以文字存在設定檔裡，**請不要錄密碼**。
+
+### 自己編
+
+- **加步驟**：加一件事（任何動作）、等一下、按住或放開鍵、滑鼠、重複一段。先點開某一步，新的就會加在它後面。
+- **改步驟**：點一下就能改內容。拖左邊的點點換順序，也可以用 ↑ ↓。每一步都能複製或移除。
+- **滑鼠的位置**：選「每次都在同一個位置」後，按「3 秒後，用滑鼠停的位置」，把滑鼠移過去等著就好，不必自己量。
+- **重複**：整組可以做一次、做幾次，或一直重複。只想重複其中幾步時，加「重複一段」，再把步驟拖進去；裡面還可以再有重複，最多四層。
+
+### 停下來
+
+做到一半時**再按同一顆鍵就會馬上停**，按住的鍵和滑鼠鍵會全部放開。網頁上的「停止」、系統匣的「暫停」、拔掉裝置，也都會停。比較長的組合在執行時，其他按鍵照樣能用；一次只會執行一個長的組合，啟動另一個時，前一個會先停。
+
+### 片段庫
+
+把常用的幾步存成片段、取個名字，就能放進別顆鍵的組合裡。之後改片段的內容，用到它的地方全部跟著變。刪除片段時，用到它的組合會保留原本的步驟。片段裡不能再放片段。
+
+一個組合最多 512 步，等待合計最多五分鐘（重複的次數不算在內），片段最多 100 個。用「試按看看」時只在畫面上示範，不會真的動鍵盤或滑鼠。這裡不做找圖、找顏色的功能。
+
+## 備份與退回以前的設定
+
+在「進階 → 分享與備份」：
+
+- **完整備份**：把按鍵設定、放上去的圖片和拼圖牆存成一個檔案，換電腦或重裝時可以一次還原。備份檔是給自己用的，**不要分享給別人**；要分享請用乾淨匯出。
+- **退回以前的設定**：每次開始改設定之前，會自動留下當時的樣子，保留最近 10 次。選一個時間就能回去，回去之前的樣子也會留著。只管按鍵設定和放上去的圖片，不含拼圖牆。
 
 ## 開機自動啟動
 
@@ -267,10 +339,10 @@ MasterHub 由 15 個元件組成，一般使用不需要認識它們。想進一
 
 1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from this project's Releases. Compare `Get-FileHash` output and extract the whole archive.
 2. In the extracted folder run `powershell -NoProfile -File .\scripts\start-masterhub.ps1`. The launcher waits for local health before opening your browser. No administrator rights or developer tools are required.
-3. Select a control in the picture and choose an action; it is saved when 已自動存好 appears. Switch to 試按看看 to try your settings: that happens only in the page and never runs an action. 進階 holds connections, sharing, diagnostics and multi-step keys. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; the key panel turns black when the engine takes over, until you send pictures. A normal exit gives it back; after a forced end, unplug the base and plug it in again. The dial, the faders, the numbering of the three knobs and the places on the base have not been tried on hardware yet.
+3. Select a control in the picture and choose an action; it is saved when 已自動存好 appears. Switch to 試按看看 to try your settings: that happens only in the page and never runs an action. 進階 holds connections, sharing, diagnostics and multi-step keys. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; the key panel turns black when the engine takes over, until you send pictures. A normal exit gives it back; after a forced end, unplug the base and plug it in again. A base that stands has not been tried on hardware yet.
 
 Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
 
-Own icons are not saved. In native mode they can be sent to one key of the M4315 at a time and have to be sent again after a replug or a restart; the dial is preview only until it was tried on hardware. Module positions are remembered only in the browser. Turning a knob either way, or moving a fader anywhere, runs the same action for now. Paste a plugin manifest into 檢查外掛清單 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
+Pictures of your own are kept on this computer and come back after a replug or a restart. Module positions are remembered only in the browser. A sequence can be recorded in any window (stop with Ctrl+F12) or built step by step, repeated, and share parts with other keys; pressing its key again stops it and lets go of everything. Recorded clicks go to fixed places on the screen. Never record passwords. Paste a plugin manifest into 檢查外掛清單 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
 
 Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. Only one copy runs per sign-in: starting the script again opens the console that is already there. Use `-Port 17891` when another program holds the port, and `-AllowMultipleInstances` only to run a second copy on purpose. Starting at sign-in is off until you switch it on in the console, and opens no console window. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.

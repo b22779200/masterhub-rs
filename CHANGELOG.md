@@ -33,6 +33,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
 
 ### Added
+- **Sequences can be built and not only recorded.** Steps can be added, copied, dragged and changed one by one: every action, waits, keys and buttons that stay down, clicks, moves and the wheel. The whole or a part of it repeats, so many times or until it is stopped (up to four parts inside each other). Pressing the key again stops it at once and lets go of everything. Longer sequences run on a thread of their own and keep no other key waiting.
+- Recording listens in every window, with the mouse if wanted, and shows a red sign at the top of the screen all the time. Ctrl+F12, a click on the sign, five minutes or 1000 events end it. The keyboard and mouse hooks exist only during a recording.
+- A library of parts: some steps under a name that several sequences use. Changing the part changes all of them.
+- **An older engine rejects a configuration that uses the new steps, `mode`, `style` or the new actions.** Keep a copy of the folder before going back.
+- Up to ten pages for a set of keys (`page_of`), with keys to turn them and a way back to the first one by itself.
+- A key can show a value of the computer all the time (`key_faces`), or all of them while nobody uses the keys (`resting`): clock, date, volume, temperatures, load, memory, network, weather, the number of the page, and what Claude Code and Codex do.
+- Weather from Open-Meteo, only after a place was chosen and while something shows it.
+- Up to four uses for one knob, changed by pressing it, and turning it while it is held.
+- Long press and double press. A key that switches between two outputs, or does two things in turn.
+- A key flashes red for two seconds when its action has failed.
+- Countdown, pomodoro and stopwatch on a key, and typing a stored text.
+- The song that is playing, with its cover, on the dial. The icon of a program on the key that opens it.
+- Screens and lights go off while the computer is locked, dark or asleep, and with a key.
+- The direction of the pictures can be corrected by hand for each model (`picture_turns`).
+- Keys change places by dragging them, and can be copied. Icon, colour, size and place of the name can be chosen (`style`). Four more ready-made sets.
+- A complete backup in one file, and the last ten states of the settings to go back to.
 - A wall across the fifteen keys: one picture or up to 30 seconds of film at 10, 15 (the usual) or 20 pictures a second, cropped in the browser and played by the engine until a key is pressed. That press only brings the icons back. Films that the browser cannot play are converted by Windows (`Windows.Media.Transcoding`), without extra programs.
 - The dial shows for 1.5 seconds what a turn or press did, with the usual icon or a picture of the user (`moved_picture` in a binding).
 - Colours for the lights of the knobs and faders, for each page of keys (`lights` in a profile). Lights without a colour are left alone. A light can also breathe, change slowly or show a rainbow (`effect`).

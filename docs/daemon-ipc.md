@@ -63,6 +63,16 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/brightness` | `modules`（`keys`、`dial`、`dim_after_seconds`、`dim_to`，沒設定過是 `null`）與 `computer`（每個調得動的電腦螢幕的亮度） |
 | `PUT /api/brightness/modules` | 欄位同上；亮度 1 到 100，`dim_after_seconds` 為 `null` 或 10 到 86,400。存在設定檔旁的 `backlight.json` |
 | `POST /api/brightness/computer` | `{"level":60}`，所有螢幕一起調，最低 5；沒有螢幕可調回傳 422 |
+| `PUT /api/brightness/away` | `{"on":true}`，電腦鎖定、關螢幕或睡眠時，裝置的螢幕和燈是否一起關 |
+| `GET /api/weather`、`PUT /api/weather` | 天氣的地點；`{"place":{"name","latitude","longitude"}}` 或 `{"place":null}`。沒有地點就不連網；存在設定檔旁的 `weather.json` |
+| `POST /api/weather/search` | `{"name":"…"}`，向 Open-Meteo 查地點 |
+| `GET /api/live-state` | 音量、最高溫度、計時器與正在播放的歌，供頁面預覽 |
+| `POST /api/timers/toggle`、`reset` | 頁面上操作計時器：`model`、`control_index`，`toggle` 另有 `seconds`、`mode`（`countdown`、`pomodoro`、`stopwatch`）、`flash_seconds` |
+| `POST /api/knob-mode` | `{"model","control_index","mode"}`，換旋鈕的用途；沒有這種用途是 `404` |
+| `GET /api/key-faces/<名稱,名稱>` | 按鍵數值的圖，和送到裝置的相同 |
+| `POST /api/apps/icon` | `{"program","side"}`，程式自己的圖示：`{"available","png"}` |
+| `GET /api/backup/export`、`POST /api/backup/restore` | 完整備份（設定、圖片、拼圖牆與 SHA-256）；還原會取代現在的設定，內容最大 36 MB |
+| `GET /api/history`、`POST /api/history/restore` | 自動留下的最近 10 份設定：`states`（`time`、`same` 等）；`{"time":…}` 退回。存在設定檔旁的 `history` 資料夾 |
 | `GET /api/apps` | 開始功能表的程式：`{"apps":[{"name","program"}]}`，`program` 可直接用在 `launch_app` |
 | `GET /api/audio/programs` | 正在使用聲音的程式檔名 |
 | `GET /api/activity` | 最近收到的操作、目前的電腦音量與面板送出狀態；詳見下方「剛才收到的操作」 |
@@ -191,6 +201,15 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 `readings` 是螢幕旋鈕正在用的電腦數值（`cpu_temperature`、`gpu_temperature`、`cpu_load`、`gpu_load`、`memory`，讀不到是 `null`）；這一組沒有設定 `dial` 時整個是 `null`。
 
+## 設定檔裡的其他欄位
+
+都可以省略，舊設定不必遷移。
+
+- 綁定：`mode`（旋鈕的第幾種用途，0 到 3）、`style`（`icon`、`back` 六位十六進位、`size`、`place`）、`picture`、`moved_picture`、`hide_name`；`gesture` 另有 `long_press`、`double_press`、`hold_increase`、`hold_decrease`。
+- 設定頁：`page_of`（是哪一組的後續頁面）、`back_to_first`、`key_faces`（`[{"slot","face"}]`）、`resting`（`{"seconds","faces"}`）、`dial`、`marquee_speed`、`lights`。
+- 最外層：`picture_turns`（`[{"model","turns"}]`，每個機型的圖片多轉幾個 90 度）、`snippets`。
+- 動作：`alternate`（`first`、`second`）、`key_page`（`go` 為 `next`、`previous`、`first`）、`timer`、`type_text`、`screens_off`，以及 `audio` 的 `SwapDefaultOutput`。
+
 ## 外掛清單檢查
 
 `POST /api/plugins/inspect` 的內容就是外掛清單本身，最多 65,536 bytes，在讀取內容前就檢查長度。格式見[外掛開發契約](plugin-sdk.md)。
@@ -203,7 +222,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 ## 獨立前端與輕量設計
 
-`app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`pictures.js`（按鍵圖片）、`wall.js`（拼圖牆）、`icons.js`，以及 `device/` 的外殼圖。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
+`app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`pictures.js`（按鍵圖片）、`wall.js`（拼圖牆）、`steps.js`（步驟與錄製的整理）、`icons.js`，以及 `device/` 的外殼圖。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
 
 「試按看看」只在頁面內模擬，期間只會讀取 `GET /api/devices`。頁面每 5 秒讀一次裝置清單，分頁在背景時停止；所有裝置欄位只在 `app.js` 的 `readDevices()` 解讀，缺少的欄位會用預設值。接上哪些模組以 `modules` 為準；沒有這個欄位時改由 `devices` 推測並標「無法確認」，讀取失敗時保留上次的結果，也標「無法確認」。`placement` 目前不採用。模組位置存在瀏覽器的 `localStorage`，不屬於設定檔。
 
@@ -231,9 +250,29 @@ cargo test --workspace
 
 ## 多動作與自動切換設定頁
 
-右側選擇「多動作（一鍵連發）」，點動作按鈕新增步驟，再點「加入等待」設定毫秒。每一步均可修改、上移、下移或移除，並自動儲存。「立即測試」顯示動作、等待與未執行步驟的結果；虛擬模式仍不會影響桌面。單一等待最多 60,000 毫秒、總等待最多 300,000 毫秒、最多 512 個步驟，沿用 `hub-macros` 的驗證限制。
+「一次做好幾件事」可以錄製，也可以自己加步驟，並自動儲存。虛擬模式不會影響桌面。單一等待最多 60,000 毫秒、總等待最多 300,000 毫秒、最多 512 個步驟，沿用 `hub-macros` 的驗證限制。
 
-「按鍵錄製」只在前端進行：按下「開始錄製」後以 `keydown`／`keyup` 記錄，停止時一次以 `PUT /api/config` 存入同一格式，daemon 沒有錄製用的 API，也不記錄按鍵。每組按鍵是一個 `hotkey` 步驟，兩組之間以 `delay_ms` 記下實際間隔。上限與 `hub-macros` 相同：一次錄製 256 組、整個序列 512 步、單一等待 60,000 毫秒（更久以此計）、總等待 300,000 毫秒，到達上限自動停止並儲存已錄到的部分；`tests/http.rs` 會比對前端與 `hub-macros` 的數值。按住不放只算一次，也不記錄按住多久。
+步驟除了 `action` 與 `delay_ms`，還有：
+
+| 步驟 | 內容 |
+| --- | --- |
+| `{"input":…}` | `{"key_down":"W"}`、`{"key_up":"W"}`、`{"click":{"button":"left","count":2,"at":[640,360]}}`、`{"button_down":{"button":"left"}}`、`{"button_up":…}`、`{"move_to":[x,y]}`、`{"wheel":-3}`。`button` 為 `left`、`right`、`middle`、`back`、`forward`；`at` 是以主螢幕左上角為 0 的實際像素，省略就是滑鼠現在的位置 |
+| `{"repeat":3}`、`{"repeat_end":{}}` | 中間的步驟重複幾次，`0` 是直到停止；要成對，最多四層 |
+| `{"snippet":"<id>"}` | 放入設定最外層 `snippets`（`[{"id","name","steps"}]`，最多 100 個）的步驟；片段內不能再有片段 |
+
+序列本身可加 `repeat`（預設 1，`0` 是直到停止，最多 9,999）。沒有用到新功能的序列，存檔格式和以前相同；**舊版引擎讀不懂新的步驟，會拒絕整份設定**，要換回舊版請用當時的設定資料夾。匯出與匯入時，片段會先展開成一般步驟。含 `input` 的匯入序列要使用者同意才執行。
+
+沒有任何等待的重複，每一輪會休息 10 毫秒。序列只有動作、等待合計不超過 1 秒且不重複時，照舊在事件執行緒直接做完；其他的由 `player.rs` 的執行緒執行，`handle_event` 立即返回「開始了」，不會擋住其他按鍵。結束、失敗或取消時，按住的鍵和滑鼠鍵都會放開。同一個控制項再按一次就取消，由 `QueuedTarget` 在排隊之前處理。
+
+| 路徑 | 說明 |
+| --- | --- |
+| `POST /api/record/start` | `{"mouse":true}`，開始用低階掛鉤聽鍵盤（與滑鼠）。螢幕上方同時出現置頂的紅色牌子，畫不出來就不錄。Ctrl+F12 或點牌子會停止；最多 300 秒或 1,000 筆。會先停止正在執行的序列；程式送出的按鍵不記 |
+| `GET /api/record` | `recording`、`count`、`ended`（`by_user`、`too_long`、`too_many` 或 `null`），不含內容 |
+| `POST /api/record/stop` | 結束並交出 `events`；沒有在錄製時是 `409`。內容只在記憶體，交出後就清掉。虛擬模式不聽鍵盤，固定回傳一段示範 |
+| `GET /api/pointer` | 滑鼠現在的 `x`、`y` |
+| `POST /api/play/stop` | 停止正在執行的序列 |
+
+`GET /api/activity` 的 `playing`（`name`、`model`、`control_index` 或 `null`）是正在獨立執行的序列，`ended`（`number`、`name`、`text`、`ok`）是上一個怎麼結束的。把事件整理成步驟在前端的 `app/steps.js`；`tests/http.rs` 會比對前端與 `hub-macros` 的上限。
 
 原本的單動作 `action` JSON 不需遷移。多動作使用同一欄位，內容如下：
 
@@ -269,4 +308,4 @@ Rust 呼叫端使用 `BindingAction::Single(ActionKind)` 或 `BindingAction::Seq
 
 `SequenceRunner` 在呼叫執行緒等待，請將 `handle_event` 放在播放執行緒，事先複製 `FlowDispatcher::playback_control()` 給輸入／介面監看器。斷線監看器立即呼叫 `PlaybackControl::on_device_disconnected(device_id)`；保護模式監看器呼叫 `PlaybackControl::set_mode(EditingPreview)`。兩者透過 `CancelToken` 喚醒等待，不必先取得 dispatcher 的鎖，尚未執行的步驟不會執行。其他裝置斷線不影響目前序列；保護模式也會阻擋之後的新事件。既有 `FlowDispatcher::set_mode` 與斷線事件同樣會送出取消訊號並釋放其追蹤按鍵。
 
-取消可打斷等待並阻止下一步，無法搶占正在執行的同步 `ActionBackend::execute`；backend 必須及時返回。HTTP 體驗服務維持單執行緒、循序處理請求，因此長等待會延後其他 HTTP 請求；它不是原生輸入或介面取消監看器。跨執行緒斷線／保護模式取消由流程層測試驗證，未將尚未接入的原生監看器當作已交付功能。
+取消可打斷等待並阻止下一步，無法搶占正在執行的同步 `ActionBackend::execute`；backend 必須及時返回。HTTP 體驗服務維持單執行緒、循序處理請求，等待合計 1 秒以內的短序列會延後其他 HTTP 請求；較長的在自己的執行緒，不影響請求。跨執行緒斷線／保護模式取消由流程層測試驗證，未將尚未接入的原生監看器當作已交付功能。
