@@ -611,6 +611,8 @@ enum Source {
     Blank,
     Reading(Reading),
     KeyReading(Reading),
+    /// Red for a moment, over what is there otherwise.
+    Failed(Box<Source>),
     TimerFace {
         label: String,
         phase: &'static str,
@@ -639,6 +641,13 @@ impl Artist {
         let target =
             DisplayTarget::new(side, side, ColorFormat::Rgba8, ByteOrder::BigEndian).ok()?;
         match source {
+            Source::Failed(under) => {
+                let icon = self.icon(under, store, side)?;
+                let frame = red(&icon.frames().first()?.frame, side)?;
+                let delay_ms = 100;
+                let frames = vec![AnimationFrame { frame, delay_ms }];
+                AnimatedIcon::new(frames, LoopMode::Forever).ok()
+            }
             Source::File {
                 name,
                 block,
@@ -798,6 +807,23 @@ impl Artist {
 }
 
 /// Draws a vivid red status frame + subtle red tint over an RGBA8 frame (for muted / alerting keys).
+/// The whole picture in red, with a cross that can be told without the colour.
+fn red(frame: &RenderedFrame, side: u32) -> Option<RenderedFrame> {
+    let mut bytes = frame.bytes().to_vec();
+    let half = side as f32 / 2.0;
+    for (at, pixel) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (at as u32 % side) as f32 + 0.5 - half;
+        let y = (at as u32 / side) as f32 + 0.5 - half;
+        let arm = (x.abs() - y.abs()).abs() < half / 7.0 && x.abs() < half / 2.2;
+        *pixel = if arm {
+            [255, 255, 255, 255]
+        } else {
+            [190 + pixel[0] / 4, pixel[1] / 5, pixel[2] / 5, 255]
+        };
+    }
+    fit(&SourceImage::from_rgba8(side, side, bytes).ok()?, side)
+}
+
 fn tint_red_border(frame: &RenderedFrame, side: u32) -> RenderedFrame {
     let mut bytes = frame.bytes().to_vec();
     let border = (side / 16).clamp(3, 8);
@@ -1124,7 +1150,12 @@ struct Keeper<T> {
     now_playing: Arc<NowPlayingReader>,
     started_at: Instant,
     scan: Option<Instant>,
+    /// The screens whose action did not work, and since when.
+    failed: HashMap<(ModuleModel, u8), Instant>,
 }
+/// How long a screen says so, and how long it is red or not meanwhile.
+const FAILED: Duration = Duration::from_millis(2000);
+const BLINK: Duration = Duration::from_millis(400);
 
 impl<T: HidTransport> Keeper<T> {
     fn look_for_panels(&mut self, now: Instant) {
@@ -1293,6 +1324,16 @@ impl<T: HidTransport> Keeper<T> {
         } else if let Some(reading) = reading {
             sources.insert(ModuleModel::M131E, vec![Source::Reading(reading)]);
         }
+        (self.failed).retain(|_, since| now.saturating_duration_since(*since) < FAILED);
+        for ((model, slot), since) in &self.failed {
+            let time = now.saturating_duration_since(*since).as_millis();
+            let red = (time / BLINK.as_millis()).is_multiple_of(2);
+            let sources = sources.get_mut(model);
+            let source = sources.and_then(|all| all.get_mut(usize::from(*slot)));
+            if let (true, Some(source)) = (red, source) {
+                *source = Source::Failed(source.clone().into());
+            }
+        }
         let mut any_animated = false;
         let mut artist = Artist::default();
         for (id, panel) in &mut self.panels {
@@ -1406,7 +1447,7 @@ impl<T: HidTransport> Keeper<T> {
         let film_wait = film
             .filter(|_| self.panels.values().any(|p| p.film.is_some()))
             .and_then(|(film, elapsed)| film.frame_at(elapsed).1);
-        if any_timer_active || any_animated {
+        if any_timer_active || any_animated || !self.failed.is_empty() {
             let anim_wait = Duration::from_millis(120);
             Some(film_wait.map_or(anim_wait, |d| d.min(anim_wait)))
         } else {
@@ -1460,6 +1501,8 @@ enum Message {
     Moved(Gesture),
     /// What the latest movement changed, in percent.
     Level(u8),
+    /// The action of this control did not work.
+    Failed(ModuleModel, u8),
 }
 
 /// The thread that keeps the panels up to date. Ends when it is dropped.
@@ -1519,6 +1562,7 @@ impl Pictures {
             started_at: now_playing.started(),
             now_playing,
             scan: None,
+            failed: HashMap::new(),
         };
         let ended = Arc::clone(&stop);
         let (asked, done) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
@@ -1564,6 +1608,9 @@ impl Pictures {
                             }
                             Message::Level(level) => {
                                 moved = moved.map(|(_, way, _)| (Instant::now(), way, Some(level)));
+                            }
+                            Message::Failed(model, slot) => {
+                                keeper.failed.insert((model, slot), Instant::now());
                             }
                             Message::Look => (),
                         }
@@ -1611,7 +1658,12 @@ impl Pictures {
     }
     pub fn after(&self) -> After {
         let messages = self.messages.clone();
-        Box::new(move |control, level| {
+        Box::new(move |control, level, failed| {
+            if let (true, true, Some(messages)) =
+                (failed, SCREENS.contains(&control.model), &messages)
+            {
+                let _ = messages.send(Message::Failed(control.model.clone(), control.index));
+            }
             if let (ModuleModel::M131E, Some(level)) = (&control.model, level) {
                 if let Some(messages) = &messages {
                     let _ = messages.send(Message::Level(level));
@@ -1796,6 +1848,7 @@ mod tests {
                 now_playing: Arc::new(NowPlayingReader::new(true)),
                 started_at: Instant::now(),
                 scan: None,
+                failed: HashMap::new(),
             };
             Self {
                 keeper,
@@ -2160,6 +2213,29 @@ mod tests {
         assert_eq!(shown(&mut bench, None, None).0, unknown);
         let (icon, _) = shown(&mut bench, Some(Gesture::Press), None);
         assert!(matches!(icon, Source::BuiltIn { .. }));
+    }
+
+    #[test]
+    fn a_key_whose_action_failed_is_red_for_two_seconds() {
+        let mut bench = Bench::new();
+        bench.bind(3, "播放", play());
+        assert_eq!(bench.after(0), ALL);
+        let key = (ModuleModel::M4315, 3);
+        bench.keeper.failed.insert(key, bench.now);
+        let is_red = |bench: &Bench| {
+            let bound = bench.keeper.panels[PANEL].bound[3].clone();
+            matches!(bound, Some(Source::Failed(_)))
+        };
+        assert_eq!(bench.after(0), [3]);
+        assert!(is_red(&bench));
+        bench.now += BLINK;
+        assert_eq!(bench.after(0), [3]);
+        assert!(!is_red(&bench));
+        bench.now += BLINK;
+        bench.after(0);
+        assert!(is_red(&bench));
+        assert_eq!(bench.after(2), [3]);
+        assert!(!is_red(&bench) && bench.keeper.failed.is_empty());
     }
 
     #[test]

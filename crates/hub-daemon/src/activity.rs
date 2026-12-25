@@ -17,10 +17,10 @@ pub(crate) struct Log {
     entries: VecDeque<Entry>,
     /// Hears of every movement first. Returns whether that is all that comes of it.
     pub(crate) first: Option<First>,
-    /// Hears what came of it: the level in percent, if it changed one.
+    /// Hears what came of it: the level in percent, if it changed one, and whether it failed.
     pub(crate) after: Option<After>,
 }
-pub(crate) type After = Box<dyn Fn(&ControlId, Option<u8>) + Send>;
+pub(crate) type After = Box<dyn Fn(&ControlId, Option<u8>, bool) + Send>;
 pub(crate) type First = Box<dyn Fn(&ControlId, Option<Gesture>) -> bool + Send>;
 struct Entry {
     number: u64,
@@ -47,18 +47,50 @@ pub(crate) fn handle<B: ActionBackend>(
         ControlEvent::FaderMove { control, percent } => (control, "slide", i16::from(*percent)),
         _ => return dispatcher.handle_event(event),
     };
+    let run = |dispatcher: &mut FlowDispatcher<B>| dispatcher.handle_event(event);
+    let gesture = Gesture::of(event);
+    remember(dispatcher, control, gesture, (kind, value), activity, run)
+}
+
+/// The same for a movement that is only known after some time, such as a long press.
+pub(crate) fn handle_gesture<B: ActionBackend>(
+    dispatcher: &mut FlowDispatcher<B>,
+    control: &ControlId,
+    gesture: Gesture,
+    activity: &Activity,
+) -> Result<Option<ActionOutcome>, FlowError> {
+    let kind = match gesture {
+        Gesture::LongPress => "long_press",
+        Gesture::DoublePress => "double_press",
+        _ => "press",
+    };
+    let run = |dispatcher: &mut FlowDispatcher<B>| dispatcher.handle_gesture(control, gesture);
+    let gesture = Some(gesture);
+    remember(dispatcher, control, gesture, (kind, 0), activity, run)
+}
+
+fn remember<B: ActionBackend>(
+    dispatcher: &mut FlowDispatcher<B>,
+    control: &ControlId,
+    gesture: Option<Gesture>,
+    (kind, value): (&'static str, i16),
+    activity: &Activity,
+    run: impl FnOnce(&mut FlowDispatcher<B>) -> Result<Option<ActionOutcome>, FlowError>,
+) -> Result<Option<ActionOutcome>, FlowError> {
     let taken = {
         let log = activity.lock().unwrap_or_else(PoisonError::into_inner);
-        (log.first.as_ref()).is_some_and(|first| first(control, Gesture::of(event)))
+        (log.first.as_ref()).is_some_and(|first| first(control, gesture))
     };
     // Before it runs, because it can change to another page of keys.
     let page = dispatcher.active_profile();
-    let binding = page.and_then(|p| p.binding_for(control, Gesture::of(event)));
+    let binding = page.and_then(|p| p.binding_for(control, gesture));
     let label = binding.map(|b| b.label.clone());
-    let result = if taken {
-        Ok(None)
-    } else {
-        dispatcher.handle_event(event)
+    let result = if taken { Ok(None) } else { run(dispatcher) };
+    // What the user stopped, or what does nothing for now, is no failure.
+    let failed = match &result {
+        Ok(Some(outcome)) => !outcome.executed && !outcome.summary.ends_with("（已停止）"),
+        Ok(None) => false,
+        Err(_) => true,
     };
     let (text, ok) = match &result {
         _ if taken => ("回到按鍵圖示了，再按一次才會執行".into(), true),
@@ -76,7 +108,7 @@ pub(crate) fn handle<B: ActionBackend>(
     };
     let mut log = activity.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(after) = &log.after {
-        after(control, level_in(&text));
+        after(control, level_in(&text), failed);
     }
     log.number += 1;
     let entry = Entry {
@@ -91,7 +123,7 @@ pub(crate) fn handle<B: ActionBackend>(
     };
     let entries = &mut log.entries;
     if entries.front().is_some_and(|last| {
-        kind != "press"
+        matches!(kind, "turn" | "slide")
             && last.kind == kind
             && last.control == entry.control
             && last.at.elapsed() < SAME_GESTURE

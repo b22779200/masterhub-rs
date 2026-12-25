@@ -252,6 +252,7 @@ function paintDeck() {
     const id = hit.dataset.c, { model, index } = parseCid(id), b = find(id), ways = WAYS[model], does = !b ? '還沒設定' : ways ? `${b.label}，${ways.map(way => { const own = find(`${id}:${way}`); return `${wayName(b.model, way)}${own ? describe(own.action, config) : '還沒設定'}`; }).join('，')}` : `${b.label}，${describe(b.action, config, b.model)}`, face = id === 'M131E:0' ? DIAL_FACES.find(([face]) => face === page().dial) : model === 'M4315' && KEY_FACES.find(([face]) => page().key_faces?.some(f => f.slot === index && f.face === face));
     const muteAlert = liveState.muted && (b?.action?.type === 'media' && b.action.command === 'VolumeMute' || b?.action?.type === 'audio' && b.action.op === 'ToggleMute' && b.action.target === 'DefaultOutput');
     const timerAlert = b?.action?.type === 'timer' && liveState.timers?.some(t => t.model === model && t.control_index === index && t.phase === 'flashing');
+    hit.classList.toggle('failed', !trying() && activity.events.some(e => !e.ok && e.model === model && e.control_index === index && e.ago_ms < 2500 && e.text !== '目前不執行動作'));
     hit.classList.toggle('alert-active', !trying() && !!(muteAlert || timerAlert));
     hit.classList.toggle('sel', !trying() && ui.sel === id && ui.view === 'control');
     hit.setAttribute('aria-label', `${trying() ? '試' : '改'} ${controlName(id)}，現在是：${face ? `平常顯示${face[1]}，` : ''}${does}`);
@@ -1010,7 +1011,7 @@ async function pollActivity() {
     if (ui.view === 'wall') await loadWall();
   } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
 }
-const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
+const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'long_press' ? '長按' : kind === 'double_press' ? '連按兩下' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
 function showHeard() {
   const last = activity.events[0], { volume } = activity, fresh = last && last.ago_ms < 20000, parts = [];
   if (fresh) {
