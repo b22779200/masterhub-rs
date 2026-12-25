@@ -33,6 +33,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $appFiles.Count -eq 0) { throw 'Tracked app files unavailable.' }
     $files = $appFiles + @('config/quirks.toml', 'scripts/start-masterhub.ps1',
         'README.md', 'docs/USER_GUIDE.md', 'LICENSE-MIT', 'LICENSE-APACHE')
+    $files += 'THIRD_PARTY_NOTICES.md'
     foreach ($file in $files) {
         $destination = Join-Path $stage $file
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null

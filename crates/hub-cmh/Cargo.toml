@@ -1,0 +1,19 @@
+[package]
+name = "hub-cmh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Modules without hardware, for tests and the practice mode of hub-probe.
+simulator = ["cmh-sdk/test-support"]
+
+[target.'cfg(windows)'.dependencies]
+hub-hal = { path = "../hub-hal" }
+hub-win32 = { path = "../hub-win32" }
+# Reviewed in docs/cmh-sdk-review.md. Another version needs another review.
+cmh-sdk = "=0.1.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+hub-cmh = { path = ".", features = ["simulator"] }

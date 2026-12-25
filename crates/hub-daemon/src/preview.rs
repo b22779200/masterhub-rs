@@ -5,11 +5,16 @@ use serde_json::{json, Value};
 pub(crate) const MAX_PREVIEW_BODY: usize = 90_000;
 const MAX_FILE: usize = 65_536;
 
-/// Bounded decoding shared by the preview and the screens: the request and its scaled picture.
-pub(crate) fn render_upload(
-    raw: &[u8],
-    format: ColorFormat,
-) -> Result<(Value, AnimatedIcon), (u16, &'static str)> {
+/// A checked request with a picture in it.
+pub(crate) struct Upload {
+    pub body: Value,
+    pub file: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
+/// Shared by the preview and the screens.
+pub(crate) fn parse_upload(raw: &[u8]) -> Result<Upload, (u16, &'static str)> {
     if raw.len() > MAX_PREVIEW_BODY {
         return Err((413, "preview body too large"));
     }
@@ -52,15 +57,28 @@ pub(crate) fn render_upload(
             .ok_or((400, "preview dimensions must be 1..144"))
     };
     let (width, height) = (side("width")?, side("height")?);
-    let target = DisplayTarget::new(width, height, format, ByteOrder::LittleEndian)
+    Ok(Upload {
+        body,
+        file,
+        width,
+        height,
+    })
+}
+
+pub(crate) fn render_upload(
+    file: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<AnimatedIcon, (u16, &'static str)> {
+    let target = DisplayTarget::new(width, height, ColorFormat::Rgba8, ByteOrder::LittleEndian)
         .map_err(|_| (400, "invalid target"))?;
-    let icon = render_icon(&file, &target, FitMode::Contain, [0; 3])
-        .map_err(|_| (400, "invalid or unsupported image"))?;
-    Ok((body, icon))
+    render_icon(file, &target, FitMode::Contain, [0; 3])
+        .map_err(|_| (400, "invalid or unsupported image"))
 }
 
 pub(crate) fn preview(raw: &[u8]) -> Result<Value, (u16, &'static str)> {
-    let (_, icon) = render_upload(raw, ColorFormat::Rgba8)?;
+    let upload = parse_upload(raw)?;
+    let icon = render_upload(&upload.file, upload.width, upload.height)?;
     let first = &icon.frames()[0].frame;
     let (width, height) = (first.target().width(), first.target().height());
     // Only the first frame crosses HTTP; animation metadata remains available without

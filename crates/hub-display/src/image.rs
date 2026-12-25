@@ -24,8 +24,7 @@ pub enum ByteOrder {
 
 /// What the device expects for one picture.
 ///
-/// There are no built-in presets for `M4315` or `M131E`: their picture size, colour format
-/// and byte order are not confirmed by the maker, so callers must supply measured values.
+/// The screens take JPEG, see [`encode_jpeg`](crate::encode_jpeg), which needs `Rgba8`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "TargetData")]
 pub struct DisplayTarget {

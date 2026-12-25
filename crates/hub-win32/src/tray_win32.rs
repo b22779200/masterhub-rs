@@ -48,6 +48,8 @@ pub fn tooltip(summary: &StatusSummary) -> [u16; 128] {
 
 #[cfg(windows)]
 pub use native::NativeTray;
+#[cfg(windows)]
+pub(crate) use native::{click, close_menu};
 
 #[cfg(not(windows))]
 pub struct NativeTray;
@@ -68,6 +70,7 @@ impl NativeTray {
 mod native {
     use super::*;
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -75,6 +78,28 @@ mod native {
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const CALLBACK: u32 = WM_APP + 1;
+    const CLOSE_MENU: u32 = WM_APP + 2;
+    /// The window of the tray icon, or zero.
+    static ICON: AtomicUsize = AtomicUsize::new(0);
+
+    /// Callable from any thread. Does nothing without an icon or an open menu.
+    pub(crate) fn close_menu() {
+        let hwnd = ICON.load(Ordering::Acquire);
+        if hwnd != 0 {
+            // SAFETY: A private message without pointers; a window that is gone is an error only.
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), CLOSE_MENU, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    /// The message of the shell for a right click on the icon.
+    pub(crate) fn click(hwnd: HWND) -> bool {
+        let event = LPARAM(WM_RBUTTONUP as isize);
+        // SAFETY: A private message without pointers.
+        unsafe { PostMessageW(Some(hwnd), CALLBACK, WPARAM(1), event) }.is_ok()
+    }
+
     thread_local! { static CLICK: Cell<u32> = const { Cell::new(0) }; }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -82,6 +107,13 @@ mod native {
             let event = lp.0 as u32;
             if matches!(event, WM_RBUTTONUP | WM_CONTEXTMENU | WM_LBUTTONDBLCLK) {
                 CLICK.set(event);
+            }
+            return LRESULT(0);
+        }
+        if msg == CLOSE_MENU {
+            // SAFETY: The menu loop of this thread delivers the message while a menu is open.
+            unsafe {
+                let _ = EndMenu();
             }
             return LRESULT(0);
         }
@@ -193,6 +225,7 @@ mod native {
                 if !Shell_NotifyIconW(NIM_ADD, &tray.data()).as_bool() {
                     return Err(io::Error::other("notification area unavailable"));
                 }
+                ICON.store(tray.hwnd, Ordering::Release);
                 Ok(tray)
             }
         }
@@ -257,6 +290,7 @@ mod native {
     }
     impl Drop for NativeTray {
         fn drop(&mut self) {
+            let _ = ICON.compare_exchange(self.hwnd, 0, Ordering::AcqRel, Ordering::Relaxed);
             if self.owner == std::thread::current().id() {
                 // SAFETY: Delete icon before releasing its owning window.
                 unsafe {

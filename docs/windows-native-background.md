@@ -36,18 +36,42 @@ still shows its console, and closing that ends the engine.
 
 Native mode starts two small Rust threads: HID polling and action execution.
 Discovery runs every two seconds, with no-device waits of 250 ms and active
-polling waits of 10 ms. The existing transport bounds each native read and
-owns/cancels its overlapped I/O. The engine retains at most 64 descriptors
+polling waits of 10 ms. `hub-cmh` reads the modules all the time on its own
+threads, so these waits lose nothing. The engine retains at most 64 descriptors
 and 64 queued events; overflow invalidates old gestures and releases held
 keys before accepting the next generation. No raw HID packets, identifiers,
 paths or transport error details are logged by the loop.
 
-Reports pass through the existing clean-room `ModuleRegistry`. The provided
-wire layouts are **normalized formats, not a claim of compatibility with any
-unverified physical firmware**. Unknown models and malformed reports are
-ignored safely. Firmware-specific codecs remain a separate hardware
-verification task; this change neither obtains nor incorporates proprietary
-software or device captures.
+The key panel and the dial send no input in their built-in mode. The engine
+switches them to software control, also after a replug, and back at a normal
+end: tray command, Ctrl+C, closing the console, signing out, shutting down. **The key panel
+turns black until pictures are applied, and pictures have to be applied again
+after a replug.** After a crash or a forced end the modules stay under software
+control until the base is unplugged. While the official software runs, the
+engine leaves every module alone. See [the review of cmh-sdk](cmh-sdk-review.md)
+for every command that is sent; none of this has been verified on hardware yet.
+
+Signing out and shutting down need a window: Windows does not send the console
+events for them to a program that has loaded `user32.dll`, as this one has for
+hotkeys. A hidden window on its own thread therefore answers `WM_ENDSESSION`,
+with or without a console and with or without `--tray`.
+`hub-daemon-background` has ended long before; it only starts `hub-daemon`. The
+answer waits until everything is cleaned up, 4.5 seconds at most, because
+Windows may end a program that needs about five. The modules are given back and
+the held keys released first and on another thread, so neither a slow HTTP
+request nor an open tray menu delays that. Nothing happens when another program
+cancels the sign-out.
+
+Known limits: nothing is given back when Windows is forced to shut down without
+asking programs, on a power loss, when the process is killed, or when a module
+does not take the command in that time. If Windows refuses the hidden window,
+signing out is not noticed either. Unplug the base and plug it in again then.
+Tested by sending the messages to the windows and with simulated modules, never
+with a real sign-out.
+
+When input may have been lost, everything that is held is released. As a last
+resort a key is also released when nothing has been heard from its module for
+60 seconds, so a hotkey cannot be held longer than that.
 
 `M005S` input passes through a separate `MultiFaderPickupManager` for each
 logical device. Pickup starts conservatively at 50% and resets after profile

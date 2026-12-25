@@ -143,3 +143,88 @@ fn invalid_arguments_do_not_echo_user_input() {
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("SYNTHETIC-PRIVATE"));
 }
+
+#[cfg(windows)]
+mod control {
+    use super::*;
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+
+    /// Neither a window nor a keyboard, like a scheduled task.
+    const DETACHED_PROCESS: u32 = 8;
+
+    /// Only ever with simulated modules.
+    fn control(extra: &[&str], input: &str) -> Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_hub-probe"))
+            .args(["--control", "--virtual"])
+            .args(extra)
+            .creation_flags(DETACHED_PROCESS)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // The modules need a moment before they take instructions.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = stdin.write_all(input.as_bytes());
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        drop(stdin);
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn a_program_without_a_window_cannot_confirm() {
+        let output = control(&["--confirm"], "1234\n");
+        assert!(!output.status.success() && output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            error.trim(),
+            "hub-probe: refused: nobody can confirm without a window"
+        );
+    }
+
+    #[test]
+    fn a_session_records_tests_and_gives_the_modules_back_when_stdin_ends() {
+        let input = "\u{feff}record M4315 1\n\nnonsense PRIVATE\nbacklight M131E 30\n";
+        let output = control(&[], input);
+        assert!(output.status.success());
+        let text = safe_text(&output);
+        assert!(!text.contains("PRIVATE"));
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let of =
+            |kind: &str| -> Vec<&Value> { lines.iter().filter(|l| l["type"] == kind).collect() };
+        assert_eq!(
+            of("devices").last().unwrap()["models"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        let reports = of("report");
+        assert_eq!(reports.len(), 30);
+        for (index, report) in reports.iter().enumerate() {
+            assert_eq!(report["model"], "M4315");
+            assert_eq!(report["semantic"]["status"], "decoded");
+            let kind = ["KeyPress", "KeyRelease"][index % 2];
+            let event = &report["semantic"]["events"][0][kind];
+            assert_eq!(event["index"], index / 2, "{report}");
+            assert!(
+                report["hex"].as_str().unwrap().starts_with("0134"),
+                "{index}"
+            );
+        }
+        assert_eq!(of("recorded")[0]["reports"], 30);
+        assert_eq!(of("recorded")[0]["lost"], false);
+        assert_eq!(of("done").len(), 2);
+        assert_eq!(of("refused")[0]["command"], "unknown");
+        let end = lines.last().unwrap();
+        assert_eq!(end["type"], "ended");
+        assert_eq!(end["restored"].as_array().unwrap().len(), 2);
+        assert!(end["failed"].as_array().unwrap().is_empty());
+    }
+}

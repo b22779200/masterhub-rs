@@ -149,6 +149,7 @@ mod windows {
                 .arg(self.0.join("scripts/start-masterhub.ps1"))
                 .args(["-NoBrowser", "-Port", &port.to_string()])
                 .args(more)
+                .env(hub_daemon::server::NO_HARDWARE, "1")
                 .output()
                 .unwrap();
             let shown = [stdout, stderr].concat();

@@ -7,6 +7,8 @@ repository.workspace = true
 
 [dependencies]
 gif = { version = "0.14", default-features = false, features = ["std"] }
+# Only the JPEG encoder: the one `cmh-sdk` showed to work on the real screens.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 png = "0.18"
 serde.workspace = true
 thiserror.workspace = true
