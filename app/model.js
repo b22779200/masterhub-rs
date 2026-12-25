@@ -14,12 +14,13 @@ export const cid = (model, index) => `${model}:${index}`;
 export const parseCid = id => { const [model, index] = id.split(':'); return { model, index: Number(index) }; };
 // Which knob on the picture answers to index 0, 1 and 2 of the three knobs, seen on the upright module.
 // This is the only place that says so: the picture, the click areas and the names all follow it.
-// NOT CONFIRMED on hardware. A short test from left to right reported 2, 1, 0, but nobody noted how the module was turned.
-export const KNOB_PLACES = ['lower-right', 'lower-left', 'top'];
+// Corrected after two tries on hardware (2026-12-25) that agree: from left to right the knobs reported 2, 1, 0,
+// and two knobs set to louder and quieter were the other way round than drawn. Not confirmed since the correction.
+export const KNOB_PLACES = ['lower-right', 'top', 'lower-left'];
 // What nobody has tried on real modules yet (as of 2026-12-25). Shown wherever the module is set up.
 export const UNTRIED = {
   M131E: '螢幕旋鈕的旋轉、按壓、顏色圖和亮度，在真的裝置上已通過；圖片方向還沒確認。',
-  M003K: '編號 1、2、3 各是真的哪一顆，還沒確認。設好後請轉轉看，不對就換一顆設。'
+  M003K: '三顆旋鈕的位置已依實機結果更正，請再試一次確認。'
 };
 // The names hold for every direction a module can be turned to, so they do not say left or right.
 export function controlName(id) {

@@ -7,7 +7,7 @@
 | 項目 | 實機結果 |
 | --- | --- |
 | M4315 按鍵、圖片、亮度 | 通過 |
-| M003K 旋轉、方向、按壓、燈光 | 通過；編號對應哪一顆旋鈕還沒確認 |
+| M003K 旋轉、方向、按壓、燈光 | 通過；單獨那顆朝上時，左下＝2、上＝1、右下＝0，依兩次實機結果更正，還要再試一次確認 |
 | M032LE 滾動 | 通過 |
 | M0064 燈光 | 通過 |
 | M005S 推桿、燈光 | 通過；索引 0 到 4 由左到右，最低 0、最高 100，彼此沒有串擾 |
@@ -96,4 +96,4 @@ SDK 能由 USB 連接埠的順序推算模組在底座 6×4 格上的欄、列�
 
 ## English summary
 
-Reviewed 2026-12-25 from source and with the SDK's simulator, then tried on real modules the same day. Passed: keys, pictures and backlight of the M4315; rotation, direction, presses and lights of the M003K; the rollers of the M032LE; the lights of the M0064; the faders of the M005S (index 0 to 4 from left to right, 0 to 100, no crosstalk) and their lights; rotation, presses, plain colour pictures and backlight of the M131E. Not confirmed yet: the direction of pictures on the M131E (one with digits appeared turned 90 degrees clockwise, while the orientation of the module was not certain), the places on the base, which knob has which index, and a real sign-out or shutdown. The published crate matches its public repository, opens no network connections, runs no programs and has no known advisories. It offers neither raw reports nor firmware, factory or storage commands, and `hub-cmh` narrows it further to the table above. Opening a key panel or a dial switches it to software control, and `hub-cmh` switches it back at the end because the SDK does not. The first recording on hardware lost key reports of the M4315 whenever it was asked for its USB strings, which both our own device list and the SDK's did on a timer. Neither does any more, and the keys passed the test on hardware after that.
+Reviewed 2026-12-25 from source and with the SDK's simulator, then tried on real modules the same day. Passed: keys, pictures and backlight of the M4315; rotation, direction, presses and lights of the M003K; the rollers of the M032LE; the lights of the M0064; the faders of the M005S (index 0 to 4 from left to right, 0 to 100, no crosstalk) and their lights; rotation, presses, plain colour pictures and backlight of the M131E. Not confirmed yet: the direction of pictures on the M131E (one with digits appeared turned 90 degrees clockwise, while the orientation of the module was not certain), the places on the base, the corrected places of the three knobs, and a real sign-out or shutdown. The published crate matches its public repository, opens no network connections, runs no programs and has no known advisories. It offers neither raw reports nor firmware, factory or storage commands, and `hub-cmh` narrows it further to the table above. Opening a key panel or a dial switches it to software control, and `hub-cmh` switches it back at the end because the SDK does not. The first recording on hardware lost key reports of the M4315 whenever it was asked for its USB strings, which both our own device list and the SDK's did on a timer. Neither does any more, and the keys passed the test on hardware after that.
