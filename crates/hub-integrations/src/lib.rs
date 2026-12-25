@@ -8,20 +8,29 @@
 //!   socket. It stays on this computer unless [`RemoteAccess::Allow`] is given.
 //! - [`SecretStore`]: where passwords and tokens live, apart from `profiles.json`.
 //!   [`OsSecretStore`] keeps them in Windows Credential Manager.
+//! - [`DiscordRpcClient`] in a [`DiscordIpc`], and [`StreamlabsClient`]: the same for the
+//!   desktop apps of Discord and Streamlabs. Nothing opens their pipes yet.
 //!
-//! Discord, Streamlabs and Twitch have action models only; no plugin connects to them yet.
+//! Twitch has an action model only.
 
 mod action;
 mod base64;
+mod discord;
 mod obs;
 mod os_secret;
 mod plugin;
 mod redact;
 mod secret;
 mod services;
+mod session;
+mod streamlabs;
 mod ws;
 
 pub use action::{IntegrationAction, IntegrationKind};
+pub use discord::{
+    DiscordFrame, DiscordFrameDecoder, DiscordIpc, DiscordOpcode, DiscordRpcClient,
+    MAX_DISCORD_PAYLOAD_BYTES,
+};
 pub use obs::{
     KeyModifiers, ObsAction, ObsClient, ObsEndpoint, ObsTimeouts, ObsWebSocketRunner, RemoteAccess,
     Visibility, DEFAULT_OBS_PORT, MAX_QUEUED_ACTIONS, MAX_VOLUME_DB, MIN_VOLUME_DB,
@@ -34,6 +43,9 @@ pub use plugin::{
 pub use redact::REDACTED;
 pub use secret::{MemorySecretStore, Secret, SecretKey, SecretStore, SecretStoreError};
 pub use services::{DiscordAction, StreamlabsAction, TwitchAction, VoiceMode};
+pub use streamlabs::{
+    encode_streamlabs_line, StreamlabsClient, StreamlabsLineDecoder, MAX_STREAMLABS_LINE_BYTES,
+};
 
 use thiserror::Error;
 
@@ -58,12 +70,18 @@ pub enum IntegrationError {
     MalformedMessage,
     #[error("message from the service came at the wrong time")]
     UnexpectedMessage,
-    #[error("a password is needed or was refused")]
+    #[error("a password or token is needed or was refused")]
     AuthFailed,
     #[error("the service does not support protocol version {OBS_RPC_VERSION}")]
     UnsupportedVersion,
     #[error("the service refused the request with code {0}")]
     Rejected(u16),
+    #[error("the service refused the request with JSON-RPC code {0}")]
+    RpcRejected(i64),
+    #[error("the service has no {0} with this name")]
+    NotFound(&'static str),
+    #[error("the service could not carry out the action")]
+    Failed,
     #[error("the connection closed before the action finished")]
     ConnectionLost,
 }
