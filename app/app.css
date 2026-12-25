@@ -31,6 +31,7 @@ select,input:not([type=checkbox]),textarea{background:var(--well);border:1px sol
 .glow{fill:none;stroke:var(--lamp);stroke-width:16;opacity:.5}.rim{fill:none;stroke:var(--lamp);stroke-width:3}.cell{fill:none;stroke:#fff;stroke-opacity:.07;stroke-width:1.5}
 .down .glow,.down .rim{opacity:0}.down #deckbox,.down #spare{opacity:.3;filter:grayscale(1);pointer-events:none}
 #stage footer{width:100%;display:flex;justify-content:space-between;gap:4px 20px;padding:10px 4px 12px;color:var(--sub);font-size:13px;flex-wrap:wrap}
+#heard{max-width:100%;margin-top:8px;padding:7px 16px;border-radius:11px;background:#141317;color:var(--text);font-size:14px;overflow-wrap:anywhere;z-index:2}#heard.bad{color:var(--bad)}
 #cut{display:block;width:240px;height:240px;margin:14px 0;border-radius:42px;touch-action:none;cursor:grab;box-shadow:0 0 0 1px var(--line)}#cut.moving{cursor:grabbing}#zoom{padding:0;accent-color:var(--lamp)}#picture .seg{max-width:260px}#panel #sent{color:var(--text);font-weight:500}
 text{font-family:var(--font)}.face-label{fill:#fff;font-weight:600;paint-order:stroke;stroke:#0009;stroke-width:2.4px;stroke-linejoin:round}.cap{font-weight:700;paint-order:stroke;stroke:#060608;stroke-width:4px;stroke-linejoin:round}
 foreignObject canvas{display:block;width:72px;height:72px}

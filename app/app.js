@@ -603,9 +603,20 @@ function wireCut(canvas) {
 /* ---------- what the real keys do ---------- */
 async function pollActivity() {
   if (pollActivity.running || document.hidden || !connected) return; pollActivity.running = true;
-  const before = saves; try { activity = { ...await api('activity'), saves: before }; showSent(); } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
+  const before = saves; try { activity = { ...await api('activity'), saves: before }; showSent(); showHeard(); } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
 }
 const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
+function showHeard() {
+  const last = activity.events[0], { volume } = activity, fresh = last && last.ago_ms < 20000, parts = [];
+  if (fresh) {
+    const id = cid(last.model, last.control_index), text = last.text.startsWith('switched profile to ') ? `已換到「${pageName(config.profiles.find(p => p.id === config.active_profile_id))}」` : last.text;
+    parts.push(`${native ? '剛才收到' : '虛擬引擎剛才收到'}：${MODULES[last.model]?.name || ''}${controlName(id) === MODULES[last.model]?.name ? '' : `的${controlName(id)}`}${heardAt(last)}。${last.label ? `${last.label}：` : ''}${text}`);
+  }
+  if (volume && !(fresh && last.text.includes(`電腦音量 ${volume.percent}%`))) parts.push(`電腦音量 ${volume.percent}%${volume.muted ? '（靜音）' : ''}`);
+  const text = parts.join('　｜　'), box = $('heard'); if (box.textContent !== text) box.textContent = text;
+  box.hidden = !text; box.classList.toggle('bad', !!fresh && !last.ok);
+  if (fresh && last.number !== showHeard.last) { showHeard.last = last.number; if (last.text.startsWith('switched profile to ')) look(false); }
+}
 setInterval(pollActivity, 1000);
 
 /* ---------- trying: happens in this page only and never calls the engine ---------- */
