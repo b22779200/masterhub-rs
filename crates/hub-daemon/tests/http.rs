@@ -120,6 +120,9 @@ impl Fixture {
         }
     }
     fn raw(&mut self, request: String) -> String {
+        String::from_utf8(self.raw_bytes(request)).unwrap()
+    }
+    fn raw_bytes(&mut self, request: String) -> Vec<u8> {
         let address = self.server.local_addr().unwrap();
         assert_eq!(address.ip().to_string(), "127.0.0.1");
         std::thread::scope(|scope| {
@@ -129,8 +132,8 @@ impl Fixture {
                 .set_read_timeout(Some(std::time::Duration::from_secs(10)))
                 .unwrap();
             stream.write_all(request.as_bytes()).unwrap();
-            let mut response = String::new();
-            stream.read_to_string(&mut response).unwrap();
+            let mut response = Vec::new();
+            stream.read_to_end(&mut response).unwrap();
             worker.join().unwrap();
             response
         })
@@ -708,7 +711,15 @@ fn health_devices_and_embedded_app_are_available() {
     let (status, devices) = f.request("GET", "/api/devices", Value::Null);
     assert_eq!(status, 200);
     assert_eq!(devices["devices"].as_array().unwrap().len(), 6);
-    for path in ["/", "/app.js", "/app.css"] {
+    for path in [
+        "/",
+        "/app.js",
+        "/app.css",
+        "/deck.js",
+        "/model.js",
+        "/icons.js",
+        "/notice.txt",
+    ] {
         let response = f.raw(format!(
             "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
             f.server.local_addr().unwrap()
@@ -723,6 +734,51 @@ fn health_devices_and_embedded_app_are_available() {
     ));
     assert!(page.contains("開機自動啟動") && page.contains("下載去敏診斷報告"));
     assert!(page.contains("已自動移除所有個人路徑、密碼與硬體序號，可安心回報問題"));
+}
+
+/// Everything the console asks for has to be built into the program.
+#[test]
+fn every_file_of_the_console_is_served_with_its_type_and_licence() {
+    let mut f = Fixture::new(false);
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
+    let mut paths = vec!["notice.txt".to_owned()];
+    for entry in std::fs::read_dir(&app)
+        .unwrap()
+        .chain(std::fs::read_dir(app.join("device")).unwrap())
+    {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let relative = path.strip_prefix(&app).unwrap().to_str().unwrap();
+            paths.push(relative.replace('\\', "/"));
+        }
+    }
+    assert!(paths.len() > 12, "{paths:?}");
+    for path in paths {
+        // Pictures are not text, so this reads bytes.
+        let response = f.raw_bytes(format!(
+            "GET /{path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+            f.server.local_addr().unwrap()
+        ));
+        let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8(response[..end].to_vec()).unwrap();
+        let kind = match path.rsplit('.').next().unwrap() {
+            "html" => "text/html",
+            "css" => "text/css",
+            "js" => "text/javascript",
+            "webp" => "image/webp",
+            _ => "text/plain",
+        };
+        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+        assert!(head.contains(&format!("Content-Type: {kind}")), "{path}");
+        assert!(head.contains("default-src 'self'"), "{path}");
+        if kind == "image/webp" {
+            assert_eq!(&response[end + 12..end + 16], b"WEBP", "{path}");
+        }
+    }
+    let notice = include_str!("../../../NOTICE.md");
+    for part in ["HubDeck", "Lucide", "MIT License", "ISC License"] {
+        assert!(notice.contains(part), "{part}");
+    }
 }
 
 #[test]

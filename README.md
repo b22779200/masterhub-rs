@@ -33,7 +33,7 @@ Lightweight background daemon decoupled from the browser console — zero Electr
 | Aspect / 面向 | `masterhub-rs` Design / 本專案設計 |
 | --- | --- |
 | **Background Footprint / 背景佔用** | Pure Rust daemon without embedded WebView; closing the browser console frees UI memory completely (design budget ~6–15 MiB; portable release build tested at ~1.61 MiB EXE / ~6.03 MiB working set on a dev machine — not a universal benchmark). |
-| **Zero-Friction Setup / 傻瓜化防呆** | Portable Windows x64 ZIP, zero installer, zero UAC, zero cloud login; visual 6-module console with auto-save, multi-action sequences, key macro recorder, and one-click speaker/headset switching. |
+| **Zero-Friction Setup / 傻瓜化防呆** | Portable Windows x64 ZIP, zero installer, zero UAC, zero cloud login; visual console (easy and advanced) with auto-save, undo, in-page try-out, multi-action sequences, key macro recorder, and one-click speaker/headset switching. |
 | **Fault-Tolerant Hardware / 韌體容錯** | Never hardcodes HID report lengths or demands vendor usage pages; dynamically probes Windows `HidP_GetCaps` layered with external `config/quirks.toml`. |
 | **Balanced Security / 資安與體感平衡** | Everyday media/volume/hotkey controls work immediately out of the box; imported community profiles show a one-time plain-language risk review before enabling external apps or plugins. |
 | **Creator Integrations / 實況整合** | Zero-async-runtime local OBS WebSocket v5, Discord Local RPC & Streamlabs Desktop named pipes, Twitch Helix offline client, and Windows Credential Manager secret storage. |
@@ -183,4 +183,4 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_
 
 ## License / 授權
 
-Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Dual-licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Third-party artwork (HubDeck module pictures, Lucide icons) keeps its own licence: see [NOTICE.md](NOTICE.md).

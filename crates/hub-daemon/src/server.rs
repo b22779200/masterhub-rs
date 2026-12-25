@@ -409,23 +409,8 @@ impl Server {
             return respond(&mut stream, 204, "application/json", b"", origin);
         }
         if request.method == "GET" {
-            let asset = match request.path.as_str() {
-                "/" | "/index.html" => Some((
-                    "text/html; charset=utf-8",
-                    include_str!("../../../app/index.html"),
-                )),
-                "/app.css" => Some((
-                    "text/css; charset=utf-8",
-                    include_str!("../../../app/app.css"),
-                )),
-                "/app.js" => Some((
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../../app/app.js"),
-                )),
-                _ => None,
-            };
-            if let Some((kind, body)) = asset {
-                return respond(&mut stream, 200, kind, body.as_bytes(), origin);
+            if let Some((kind, body)) = asset(&request.path) {
+                return respond(&mut stream, 200, kind, body, origin);
             }
         }
         let result = if matches!(request.method.as_str(), "POST" | "PUT")
@@ -1083,6 +1068,45 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         }
     }
     Ok(())
+}
+
+/// The console and what it shows, built into the program.
+fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    const SCRIPT: &str = "text/javascript; charset=utf-8";
+    const WEBP: &str = "image/webp";
+    Some(match path {
+        "/" | "/index.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../../../app/index.html"),
+        ),
+        "/app.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../app/app.css"),
+        ),
+        "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
+        "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
+        "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
+        "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
+        "/notice.txt" => (
+            "text/plain; charset=utf-8",
+            include_bytes!("../../../NOTICE.md"),
+        ),
+        "/device/dial-0.webp" => (WEBP, include_bytes!("../../../app/device/dial-0.webp")),
+        "/device/fadercap-0.webp" => (WEBP, include_bytes!("../../../app/device/fadercap-0.webp")),
+        "/device/faderled-light.webp" => (
+            WEBP,
+            include_bytes!("../../../app/device/faderled-light.webp"),
+        ),
+        "/device/faders-0.webp" => (WEBP, include_bytes!("../../../app/device/faders-0.webp")),
+        "/device/keys-0.webp" => (WEBP, include_bytes!("../../../app/device/keys-0.webp")),
+        "/device/knobled-light.webp" => (
+            WEBP,
+            include_bytes!("../../../app/device/knobled-light.webp"),
+        ),
+        "/device/knobs-0.webp" => (WEBP, include_bytes!("../../../app/device/knobs-0.webp")),
+        "/device/rollers-0.webp" => (WEBP, include_bytes!("../../../app/device/rollers-0.webp")),
+        _ => return None,
+    })
 }
 
 fn allowed_origin(origin: &str) -> bool {

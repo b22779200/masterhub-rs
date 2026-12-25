@@ -17,7 +17,7 @@
    powershell -NoProfile -File .\scripts\start-masterhub.ps1
    ```
 
-3. 點一塊積木上的按鍵或旋鈕，選一個想做的動作，再按「立即測試」。設定會自動保存。預設虛擬體驗只顯示模擬結果，不會真的改動電腦。
+3. 點圖上的一顆按鍵或旋鈕，選一個想做的動作，看到「已自動存好」就完成了。想看效果，切到上方的「試按看看」。
 
 關閉網頁後，背景引擎仍在運作。啟動視窗會顯示 PID（這次執行的編號）及停止指令。建議用系統匣模式啟動，在圖示選單按「結束」正常退出：
 
@@ -27,6 +27,22 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 
 同一次登入只會執行一份 MasterHub。已在執行時再跑一次啟動指令，會直接打開原本的控制台，不會多開一份。想換成另一種模式，請先從系統匣選「結束」，再重新啟動。無系統匣時，可使用啟動器顯示的 `Stop-Process -Id <PID>`，將 `<PID>` 換成該次數字；強制停止僅用於無法正常退出時。
 
+## 認識畫面
+
+- **改設定／試按看看**：圖上方的大開關。改設定時，點一顆只會打開它的設定；試按時可以直接按、轉、推，結果依你的設定模擬，只在網頁裡發生，不會執行動作，也不會寫入裝置。按 Esc 離開。
+- **簡易／進階**：右上角切換。簡易只留常用的；連線、分享、診斷、一次做好幾件事都在進階。
+- **復原**：改錯、清空、刪除一組或匯入後都能按。關掉或重新整理網頁後，就不能再復原之前的步驟。
+- **現成的一組**：日常、直播、開會，會換掉目前這組的 15 顆鍵，可以復原。
+- **按鍵組**：可以有好幾組按鍵。在「跟著程式換」填入程式檔名，打開那個程式就自動換過去。
+
+圖上的圖示和燈色只是示意，還不會出現在真的裝置上。
+
+### 讓圖和桌上的一樣
+
+在「排模組位置」拖動模組換位置，拖出底座就是拿下來；也可以用方向鍵移動、按 Delete 拿下來。一個底座放不下全部六種模組，把推桿放上去時，擋住的模組會先拿下來。底座可以選橫放或直放。
+
+位置只記在這個瀏覽器裡，不會寫進設定檔。還沒接上的模組會收在底座旁邊，也可以先設定好。
+
 ## 接上實體積木
 
 先儲存工作並退出原廠控制程式，接上裝置，再執行：
@@ -35,62 +51,57 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 ```
 
-實體模式會真的執行動作，請先用無風險的按鍵測試；編輯時可勾選「編輯保護」。六種積木都有模擬測試，但不同韌體的顯示、燈光、旋轉方向與推桿校正仍需實機驗證，請勿視為原廠完整替代品。退出本引擎後才能切回原廠軟體。一般操作不要求系統管理員權限，也不會自動提權。
+實體模式會真的執行動作，請先用無風險的按鍵測試；編輯時可在「進階 → 電腦與引擎」打開「編輯保護」。六種積木都有模擬測試，但不同韌體的顯示、燈光、旋轉方向與推桿校正仍需實機驗證，請勿視為原廠完整替代品。退出本引擎後才能切回原廠軟體。一般操作不要求系統管理員權限，也不會自動提權。
 
 ## 切換耳機與喇叭、調整指定的聲音
 
-選一顆按鍵，在「音量與音訊」選擇動作：
+選一顆按鍵，在「聲音」選擇動作：
 
-- **一鍵切換預設輸出（耳機／喇叭）**：從選單點選裝置名稱就會儲存。一顆按鍵固定換到一個裝置，想在耳機與喇叭之間來回，請用兩顆按鍵各選一個。
-- **調整音量**：先選要調整哪個聲音（預設輸出、預設麥克風、目前使用中視窗的 App、指定 App，或直接選一個耳機、喇叭、麥克風），再選調大調小、固定音量或靜音。指定 App 時只填檔名，例如 `Spotify.exe`。
+- **換耳機或喇叭**：選好裝置，按「用這個」。一顆按鍵固定換到一個裝置，想在耳機與喇叭之間來回，請用兩顆按鍵各選一個。
+- **大聲一點、小聲一點、調整指定的音量**：可以改成調整電腦、麥克風、目前使用中視窗的程式、指定的程式，或某一個耳機、喇叭、麥克風，再選調大、調小、固定音量或靜音。指定程式時只填檔名，例如 `Spotify.exe`。
 
 剛接上的裝置沒有出現時，按「重新整理裝置清單」。兩個裝置名稱相同時無法分辨，選單會停用它們，請先到 Windows 的聲音設定改名。虛擬模式顯示的是示範裝置，不會改動電腦的聲音。
 
-按鍵記住的是裝置名稱，匯出設定檔時會一起帶出去。名稱含有您的姓名時（例如「某某的耳機」），分享前請先改名或移除該按鍵；別人的電腦沒有同名裝置時，也需要重新選擇。
+旋鈕、滾輪和推桿目前不分方向與位置：左轉、右轉、按下或推到哪裡，都會做同一件事。
+
+按鍵記住的是裝置名稱，匯出設定檔時會一起帶出去。名稱含有你的姓名時（例如「某某的耳機」），分享前請先改名或移除該按鍵；別人的電腦沒有同名裝置時，也需要重新選擇。
 
 ## 把圖示放到積木螢幕
 
-適用 15 鍵面板（M4315）與螢幕旋鈕（M131E）：
+**還不能用。** 引擎還不能保存圖示，傳送到真的螢幕的格式也沒有經過實機驗證，所以實機模式不提供送出按鈕。
 
-1. 選一顆按鍵，按「上傳按鍵圖示」，選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。畫面上的積木會先顯示預覽。
-2. 按「套用到硬體螢幕」。成功時會顯示「已同步 1 幀至螢幕」與送出的封包數；圖示沒有改變時會顯示「畫面未變，命中快取略過重傳」。接了多個同款螢幕時，會先請您選擇要用哪一個。
-
-請注意：
-
-- **實機螢幕顯示未經實機驗證**，顯示已同步也可能看不到圖示。請先用不重要的按鍵試，並歡迎去識別化後回報結果。虛擬模式只模擬傳送。
-- GIF 目前只會顯示第一幀。
-- 積木拔除後再接上，請重新套用一次。圖示只在本次開啟控制台期間保留，不會寫進設定檔。
+想先看看樣子，可以切到「進階」，選 15 鍵螢幕的一顆鍵或螢幕旋鈕，在「預覽自己的圖示」選一張 64 KB 以內、256 × 256 以內的 PNG 或 GIF。預覽只在這個分頁裡看得到，關掉或重新整理就消失；GIF 只顯示第一張。虛擬模式可以按「送到模擬螢幕」，不會寫入任何裝置。
 
 ## 錄製按鍵巨集
 
-1. 選一顆按鍵，把「按一下要做幾件事？」改成「多動作（一鍵連發）」。
+1. 切到「進階」，選一顆按鍵，再選「一次做好幾件事」。原本的動作會變成第一步。
 2. 按「開始錄製」，直接在鍵盤上照順序按一遍，例如 Ctrl+Shift+M，停一下，再按另一個鍵。
 3. 按「停止錄製並儲存」。每一步與中間停頓的毫秒數都會列出來，可以修改、移動或移除，修改後自動儲存。
 
 錄製時，按鍵不會觸發控制台的功能；切換到別的視窗會自動停止並儲存已錄到的部分。請注意：
 
-- Ctrl+W、Ctrl+T、Ctrl+N、Alt+Tab、Alt+F4、Windows 鍵與 PrintScreen 等，會由瀏覽器或 Windows 先收走，無法錄製，也可能真的關閉分頁。需要它們時，請改加「快捷鍵」動作，自己輸入按鍵名稱。
+- Ctrl+W、Ctrl+T、Ctrl+N、Alt+Tab、Alt+F4、Windows 鍵與 PrintScreen 等，會由瀏覽器或 Windows 先收走，無法錄製，也可能真的關閉分頁。需要它們時，請改加「自己指定快捷鍵」，自己輸入按鍵名稱。
 - 可以錄英文字母、數字列、F1–F24、方向鍵與常用編輯鍵；標點符號與右側數字鍵盤目前不支援，會提示已略過。
 - 只記錄按鍵的順序與間隔，不記錄按住多久。一次最多 256 組按鍵，等待合計最多五分鐘。
 - 巨集會以文字存在設定檔裡，**請不要錄製密碼**。
 
 ## 開機自動啟動
 
-在控制台打開「登入電腦後自動準備好按鍵」。下次登入時，MasterHub 會以實機模式在背景啟動，不會留下黑色視窗；操作與結束都用右下角的系統匣圖示。這項設定預設關閉，不需要系統管理員權限。
+在「進階 → 電腦與引擎」打開「登入電腦後自動準備好按鍵」。下次登入時，MasterHub 會以實機模式在背景啟動，不會留下黑色視窗；操作與結束都用右下角的系統匣圖示。這項設定預設關閉，不需要系統管理員權限。
 
-更新程式或搬移資料夾後，開關會提醒您重新打開一次。在工作管理員的「啟動應用程式」停用它時，Windows 不會通知 MasterHub，控制台仍會顯示已開啟。
+更新程式或搬移資料夾後，開關會提醒你重新打開一次。在工作管理員的「啟動應用程式」停用它時，Windows 不會通知 MasterHub，控制台仍會顯示已開啟。
 
 ## 安全使用社群設定檔
 
-向可信任來源取得本程式支援的 JSON 設定檔（小於 256 KB）。先用「匯出乾淨設定檔」備份自己的配置，再按「安全匯入設定檔」選擇檔案。
+向可信任來源取得本程式支援的 JSON 設定檔（小於 256 KB）。到「進階 → 分享與備份」，先用「匯出乾淨設定檔」備份自己的配置，再按「安全匯入設定檔」選擇檔案。
 
-畫面會列出安全按鍵、需確認的動作與無法使用的項目。第一次建議選「只匯入安全按鍵」。出現開啟程式、命令或控制其他軟體的動作時，只有看懂並信任內容才選「全部確認匯入」。不確定就關閉視窗；選檔本身不會讓設定生效。檢查結果有效十分鐘，逾時請重新選檔。
+畫面會列出安全按鍵、需確認的動作與無法使用的項目。第一次建議選「僅匯入安全按鍵」。出現開啟程式、命令或控制其他軟體的動作時，只有看懂並信任內容才選「全部確認匯入」。不確定就關閉視窗；選檔本身不會讓設定生效。檢查結果有效十分鐘，逾時請重新選檔。
 
-匯入會新增設定頁，同名項目會改名避免覆蓋，原設定頁保留。分享只用「匯出乾淨設定檔」，不要傳整個本機資料夾、OBS 密碼、Discord 或 Streamlabs 權杖、私人檔案路徑、裝置序號或含個資的截圖。乾淨匯出可能省略不能分享的動作，收件者需自己補上。
+匯入會新增按鍵組，同名的會改名避免覆蓋，原本的都保留。分享只用「匯出乾淨設定檔」，不要傳整個本機資料夾、OBS 密碼、Discord 或 Streamlabs 權杖、私人檔案路徑、裝置序號或含個資的截圖。乾淨匯出可能省略不能分享的動作，收件者需自己補上。
 
 ## 第三方外掛安全預覽
 
-拿到別人做的外掛時，可以先看看它想要哪些權限。打開外掛的清單檔（JSON），把全部內容貼到控制台的「第三方外掛安全預覽」，按「檢查這份清單」。
+拿到別人做的外掛時，可以先看看它想要哪些權限。打開外掛的清單檔（JSON），把全部內容貼到「進階 → 檢查外掛清單」，按「檢查這份清單」。
 
 畫面會列出外掛名稱、動作數量、要求的權限，以及是否屬於高風險。能使用網路、啟動程式、讀取或寫入檔案的外掛都算高風險。格式不對、想存取其他資料夾，或隱瞞風險的清單會被擋下。
 
@@ -100,16 +111,16 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 在 OBS 的「工具 → WebSocket 伺服器設定」開啟伺服器並啟用密碼。使用支援 WebSocket v5 的 OBS，記下顯示的連接埠（通常是 `4455`）與密碼；不用開放路由器或防火牆外部存取。
 
-在 MasterHub 的「OBS 本機連線設定」填入相同連接埠與密碼，按「保存並連接」，稍候按「查看連線狀態」。顯示已連接後，選一顆按鍵並指定 OBS 動作；切換場景或靜音時，請填寫與 OBS 完全相同的場景或聲音來源名稱。
+在「進階 → 連線服務」的「OBS 本機連線設定」填入相同連接埠與密碼，按「保存並連線」，稍候按「查看連線狀態」。顯示已連接後，選一顆按鍵並指定 OBS 動作；切換場景或靜音時，請填寫與 OBS 完全相同的場景或聲音來源名稱。
 
 虛擬模式只模擬按鍵動作；實際操作 OBS 請使用實體模式，先以測試場景驗證。OBS 的連接埠與控制台的 `17890` 是不同設定。
 
-密碼存於這個 Windows 帳號的憑證保管庫，與分享設定分離。密碼欄留白會保留原密碼；移除時勾選「清除已保存密碼」再保存。只連接本機 `127.0.0.1`，不能填遠端主機。
+密碼存於這個 Windows 帳號的憑證保管庫，與分享設定分離。密碼欄留白會保留原密碼；移除時勾選「清除已保存的密碼」再保存。只連接本機 `127.0.0.1`，不能填遠端主機。
 
 ## 連接這台電腦的 Streamlabs Desktop
 
 1. 開啟 Streamlabs Desktop。
-2. 在「Streamlabs 本機連線設定」直接按「保存並連線」。通常不需要權杖，欄位留空即可。
+2. 在「進階 → 連線服務」的「Streamlabs 本機連線設定」直接按「保存並連線」。通常不需要權杖，欄位留空即可。
 3. 顯示已連接後，選一顆按鍵並指定 Streamlabs 動作：切換場景、開始／停止直播、開始／停止錄影、來源靜音。場景與聲音來源的名稱要與 Streamlabs 裡完全相同。
 
 Streamlabs 之後才開啟，或中途關閉，MasterHub 會每 10 秒自動再試。不想使用時按「停止連線」。
@@ -118,13 +129,13 @@ Streamlabs 之後才開啟，或中途關閉，MasterHub 會每 10 秒自動再�
 
 Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定：
 
-- 需要您自己在 Discord 開發者網站建立的應用程式編號，以及有 `rpc`、`rpc.voice.read`、`rpc.voice.write` 三項授權的權杖。MasterHub 不會代為取得權杖。
+- 需要你自己在 Discord 開發者網站建立的應用程式編號，以及有 `rpc`、`rpc.voice.read`、`rpc.voice.write` 三項授權的權杖。MasterHub 不會代為取得權杖。
 - 只有 Discord 核准的夥伴能提供給所有人使用。未核准的應用程式，只有加入它測試名單的帳號能用。
 - 權杖會過期。過期後控制台會顯示 Discord 不接受這組權杖，需要換一組再保存。
 
-準備好後，在「Discord 語音連線設定」填入應用程式編號與權杖，按「保存並連線」。連接後可以指定麥克風靜音、拒聽與切換語音模式（按鍵發話或語音感應）。
+準備好後，在「進階 → 連線服務」的「Discord 語音連線設定」填入應用程式編號與權杖，按「保存並連線」。連接後可以指定麥克風靜音、拒聽與切換語音模式（按鍵發話或語音感應）。
 
-**沒有權杖時的替代做法：** 在 Discord 的「使用者設定 → 按鍵綁定」為靜音或拒聽設一組快捷鍵，再到 MasterHub 為積木選「快捷鍵」動作，填入同一組按鍵。這個做法不需要連線設定。
+**沒有權杖時的替代做法：** 在 Discord 的「使用者設定 → 按鍵綁定」為靜音或拒聽設一組快捷鍵，再到 MasterHub 為按鍵選「自己指定快捷鍵」，填入同一組按鍵。這個做法不需要連線設定。
 
 兩種連線都只使用這台電腦上的程式，權杖存於 Windows 憑證保管庫，不會寫進設定檔或匯出檔，控制台也不會再顯示內容。虛擬模式只模擬按鍵動作；實際操作請使用實體模式。這兩項連線目前以模擬程式測試，尚未用真正的 Discord 與 Streamlabs 驗證，歡迎去識別化後回報結果。
 
@@ -143,6 +154,8 @@ Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定
 | OBS 未連接／密碼不符 | 確認 OBS 已開啟、連接埠及密碼相同，再保存並查看狀態；不要將密碼貼到問題回報。 |
 | Streamlabs 未連接 | 確認已開啟 Streamlabs Desktop，兩邊都用一般身分執行，不要用系統管理員身分。填過權杖而被拒絕時，勾選「清除已保存的權杖」再保存。 |
 | Discord 不接受編號或權杖 | 確認應用程式編號正確、權杖沒有過期且有三項語音授權，登入的帳號也在該應用程式的測試名單內。不能取得時改用快捷鍵。 |
+| 網頁顯示引擎沒有在執行 | 重新執行啟動指令，網頁會在十秒內自己接上。最後一步若沒有存到，畫面會提醒你。 |
+| 模組位置跑掉 | 位置只記在瀏覽器裡。換瀏覽器、換連接埠或清除瀏覽資料後，需要重新排一次。 |
 | 積木沒有實際動作 | 預設是虛擬體驗；實機用 `-Mode native -Tray`。檢查是否暫停、勾選編輯保護或與原廠軟體衝突。控制已提權程式可能受 Windows 限制。 |
 | 燈光、顯示或方向異常 | 退出引擎，保留原設定；回報公開型號與韌體版本，不附序號或完整裝置識別路徑。實機支援仍在驗證。 |
 
@@ -167,10 +180,10 @@ MasterHub 由 14 個元件組成，一般使用不需要認識它們。想進一
 
 1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from this project's Releases. Compare `Get-FileHash` output and extract the whole archive.
 2. In the extracted folder run `powershell -NoProfile -File .\scripts\start-masterhub.ps1`. The launcher waits for local health before opening your browser. No administrator rights or developer tools are required.
-3. Select a virtual control, choose an action and test it. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; firmware behavior still needs physical validation.
+3. Select a control in the picture and choose an action; it is saved when 已自動存好 appears. Switch to 試按看看 to try your settings: that happens only in the page and never runs an action. 進階 holds connections, sharing, diagnostics and multi-step keys. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; firmware behavior still needs physical validation.
 
 Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
 
-For M4315 and M131E, upload a PNG or GIF and choose 套用到硬體螢幕 to send it to the screen. Only the first GIF frame is sent, and hardware display has not been verified. Apply it again after reconnecting a module. Paste a plugin manifest into 第三方外掛安全預覽 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
+Own icons can only be previewed in the open tab: the engine cannot save them yet, and sending them to a real screen is not offered until the format has been verified on hardware. Module positions are remembered only in the browser. Turning a knob either way, or moving a fader anywhere, runs the same action for now. Paste a plugin manifest into 檢查外掛清單 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
 
 Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. Only one copy runs per sign-in: starting the script again opens the console that is already there. Use `-Port 17891` when another program holds the port, and `-AllowMultipleInstances` only to run a second copy on purpose. Starting at sign-in is off until you switch it on in the console, and opens no console window. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.

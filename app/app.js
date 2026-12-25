@@ -1,252 +1,340 @@
+import { MODULES, BASE, HAS_SCREEN, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, defaultLayout, loadLayout, saveLayout, putAt, putAnywhere, turnBase } from './deck.js';
+
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
 // A string is sent as it is: it holds JSON that the service has to see unchanged.
 const api = async (path, method = 'GET', body) => {
-  const response = await fetch(`${API_BASE}/api/${path}`, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body) });
+  let response;
+  try { response = await fetch(`${API_BASE}/api/${path}`, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body) }); }
+  catch { engineDown(); throw Object.assign(new Error('連不到背景引擎。'), { offline: true }); }
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(response.status === 409 ? '設定已更新，請按「重新連線」再試一次。' : response.status === 422 ? '此動作尚待允許，請先確認匯入的設定。' : '無法完成操作，請確認背景服務仍在執行。'), { detail: result.error });
+  if (!response.ok) throw Object.assign(new Error('引擎沒有接受這次的操作。'), { detail: result.error, status: response.status });
   return result;
 };
 const $ = id => document.getElementById(id);
-const paths = {
-  play: '<path d="m7 4 12 8-12 8Z"/><path d="M3 5v14"/>', next: '<path d="m5 4 12 8-12 8ZM20 4v16"/>', mute: '<path d="M10 4 5 8H2v8h3l5 4ZM16 8l6 8m0-8-6 8"/>', volume: '<path d="M10 4 5 8H2v8h3l5 4ZM15 8a6 6 0 0 1 0 8m4-12a11 11 0 0 1 0 16"/>', keyboard: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 9h2m3 0h2m3 0h2m2 0h1M5 13h2m3 0h2m3 0h4M7 16h10"/>', web: '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/>', page: '<rect x="3" y="3" width="14" height="14" rx="2"/><path d="M7 21h12a2 2 0 0 0 2-2V7M7 8h6m-6 4h4"/>', empty: '<path d="M12 5v14M5 12h14"/>'
-};
-const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.empty}</svg>`;
-paths.obs = '<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M6 10h6m-6 4h4"/>';
-paths.output = '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>';
-paths.discord = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/>';
-paths.streamlabs = '<circle cx="12" cy="12" r="2.5"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>';
-// Keys that act in another app: the id of the app, its heading, and [action, label, payload].
-const services = [
-  ['obs', 'OBS 直播控制', [
-    ['set_program_scene', '切換場景', { scene: '我的場景' }],
-    ['start_stream', '開始直播', {}], ['stop_stream', '停止直播', {}],
-    ['start_record', '開始錄影', {}], ['stop_record', '停止錄影', {}],
-    ['save_replay_buffer', '儲存重播', {}], ['toggle_input_mute', '來源靜音／取消', { input: '麥克風' }]
-  ]],
-  ['discord', 'Discord 語音控制', [
-    ['toggle_mute', '麥克風靜音／取消', {}], ['toggle_deafen', '拒聽／取消', {}],
-    ['toggle_voice_mode', '切換語音模式', {}]
-  ]],
-  ['streamlabs', 'Streamlabs 控制', [
-    ['switch_scene', '切換場景', { scene: '我的場景' }],
-    ['toggle_stream', '開始／停止直播', {}], ['toggle_record', '開始／停止錄影', {}],
-    ['toggle_source_mute', '來源靜音／取消', { source: '麥克風' }]
-  ]]
-].map(([app, heading, list]) => ({ app, heading, actions: list.map(([name, label, payload]) => ({ id: `${app}-${name}`, label, action: () => ({ type: 'external_plugin', plugin_id: app, action: name, payload: { ...payload } }) })) }));
-// Names that have to match the other app: [field, label].
-const nameFields = {
-  'obs-set_program_scene': ['scene', 'OBS 裡的場景名稱'], 'obs-toggle_input_mute': ['input', 'OBS 裡的聲音來源名稱'],
-  'streamlabs-switch_scene': ['scene', 'Streamlabs 裡的場景名稱'], 'streamlabs-toggle_source_mute': ['source', 'Streamlabs 裡的聲音來源名稱']
-};
-const iconName = id => services.find(service => id.startsWith(`${service.app}-`))?.app || id;
-const actions = [
-  { id: 'play', label: '播放／暫停', action: () => ({ type: 'media', command: 'PlayPause' }) },
-  { id: 'next', label: '下一首', action: () => ({ type: 'media', command: 'NextTrack' }) },
-  { id: 'keyboard', label: '快捷鍵', action: () => ({ type: 'hotkey', keys: ['Ctrl', 'Shift', 'M'] }) },
-  { id: 'web', label: '開啟網頁', action: () => ({ type: 'open_url', url: 'https://example.com' }) },
-  { id: 'page', label: '切換設定頁', action: () => ({ type: 'switch_profile', profile_id: config.active_profile_id }) },
-  { id: 'mute', label: '靜音', heading: '音量與音訊', action: () => ({ type: 'media', command: 'VolumeMute' }) },
-  { id: 'volume', label: '調整音量', action: () => ({ type: 'audio', target: 'DefaultOutput', op: { StepPercent: 5 } }) },
-  { id: 'output', label: '一鍵切換預設輸出（耳機／喇叭）', action: () => {
-    const device = audioDevices.outputs.find(item => !item.ambiguous);
-    if (!device) { status('找不到可以切換的喇叭或耳機。請接上裝置，再按「重新連線」。', true); return null; }
-    return { type: 'audio', target: 'DefaultOutput', op: { SwitchDefaultOutput: device.name } };
-  } }
-];
-const modules = [
-  ['M4315', '15 鍵面板', 15, 'keypad', '按鍵'], ['M003K', '3 旋鈕', 3, 'knobs', '旋鈕'],
-  ['M032LE', '雙滾輪', 2, 'rollers', '滾輪'], ['M131E', '螢幕旋鈕', 1, 'screen', '旋鈕'],
-  ['M005S', '5 推桿', 5, 'faders', '推桿'], ['M0064', '連接底座', 0, 'base', '']
-];
-actions.push(...services.flatMap(service => service.actions));
-let config, selected = { model: 'M4315', index: 0 }, connected = false, busy = false, native = false;
-let trayPaused = false;
-let audioDevices = { outputs: [], inputs: [], all: [], failed: false };
-const secrets = [['obs', 'password'], ['discord', 'token'], ['streamlabs', 'token']];
+const make = (tag, properties = {}, ...children) => { const element = Object.assign(document.createElement(tag), properties); element.append(...children); return element; };
+const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
+
+/* ---------- state ---------- */
+// `config` is what the page shows; `confirmed` is what the engine last said it saved.
+let config = null, confirmed = null, native = false, connected = false, busy = false, version = '';
+let devices = [], devicesKnown = false, trayPaused = false, protectedMode = false, recording = false;
+let layout = loadLayout(), layoutBefore = null, layoutStored = true;
+const ui = { adv: false, mode: 'edit', view: 'home', sel: null, picking: false, pending: null, step: null, swap: null, query: '', module: null, tryPage: null };
+let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
+let pc = newComputer(), turns = {}, faders = {}, log = [];
 // Session-only previews: bounded to 32 keys, never written into shared profiles.
 const iconPreviews = new Map();
-// Shown only when there is more than one screen of a model to choose from.
-let screens = [], chosenScreen = '';
-const previewId = () => JSON.stringify([config?.active_profile_id, selected.model, selected.index]);
-const profile = () => config.profiles.find(p => p.id === config.active_profile_id);
-const binding = () => profile()?.bindings.find(b => b.model === selected.model && b.control_index === selected.index);
-function actionId(b) {
-  if (!b || !b.action.type) return '';
-  if (b.action.type === 'external_plugin' && services.some(service => service.app === b.action.plugin_id)) return `${b.action.plugin_id}-${b.action.action}`;
-  if (b.action.type === 'media') return ({ PlayPause: 'play', NextTrack: 'next', VolumeMute: 'mute' })[b.action.command] || '';
-  if (b.action.type === 'audio' && b.action.op.SwitchDefaultOutput !== undefined) return 'output';
-  return ({ audio: 'volume', hotkey: 'keyboard', open_url: 'web', switch_profile: 'page' })[b.action.type] || '';
+let chosenScreen = '';
+
+const trying = () => ui.mode === 'try';
+const pageId = () => trying() ? ui.tryPage : config.active_profile_id;
+const page = () => config?.profiles.find(p => p.id === pageId());
+const find = id => { const { model, index } = parseCid(id); return page()?.bindings.find(b => b.model === model && b.control_index === index); };
+const awaiting = b => !!(b?.awaiting_import_consent || b?.action.awaiting_import_consent);
+const connectedModels = () => devicesKnown ? new Set(devices.map(d => d.model)) : new Set([BASE, ...Object.keys(MODULES)]);
+const pictureId = id => JSON.stringify([pageId(), id]);
+const pictureOf = id => iconPreviews.has(pictureId(id)) ? pictureId(id) : '';
+
+function toast(text) { $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toast.timer); toast.timer = setTimeout(() => $('toast').classList.remove('on'), 3600); }
+function status(text, error = false, saved = false) {
+  $('save-status').innerHTML = saved ? icon('check', 16) : ''; $('save-status').append(text); $('save-status').title = text;
+  $('save-status').classList.toggle('error', error); if (error) toast(text);
 }
-// In a plain list the heading is missing, and two apps have a scene.
-const stepLabel = item => { const app = { obs: 'OBS', discord: 'Discord', streamlabs: 'Streamlabs' }[iconName(item.id)]; return app ? `${app}：${item.label}` : item.label; };
-function status(text, error = false) { $('save-status').textContent = text; $('save-status').classList.toggle('error', error); }
-function renderProfiles() {
-  $('profiles').replaceChildren();
-  for (const p of config.profiles) { const option = document.createElement('option'); option.value = p.id; option.textContent = p.name === 'Default' ? '我的日常' : p.name; $('profiles').append(option); }
-  const add = document.createElement('option'); add.value = ''; add.textContent = '＋ 新增設定頁'; $('profiles').append(add);
-  $('profiles').value = config.active_profile_id;
-  $('match-process').value = profile().match_process || '';
+
+/* ---------- saving: shown at once, sent one at a time, reported as saved only after the engine says so ---------- */
+const undoStack = [];
+let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
+const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id });
+/** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
+function change(edit, { typing = null, select = false, delay = 0 } = {}) {
+  if (!connected || recording || trying()) return false;
+  const before = snapshot(), was = JSON.stringify([config.profiles, config.active_profile_id]);
+  edit(config);
+  if (JSON.stringify([config.profiles, config.active_profile_id]) === was) return true;
+  if (!typing || typing !== typingKey) { undoStack.push(before); if (undoStack.length > 50) undoStack.shift(); }
+  typingKey = typing; if (select) manualPage = true;
+  queueSave(delay); refresh();
+  return true;
 }
-function lock(value) {
-  busy = value;
-  document.querySelectorAll('aside button, aside input, aside select, #profiles, .profile-rules button, .profile-rules input, .settings-tools button, .settings-tools input, .settings-tools textarea').forEach(el => { el.disabled = value || !connected || el.dataset.boundary === 'true'; });
-  $('test').disabled = value || !connected || native;
-  $('preview').disabled = value || !connected;
-  $('tray-toggle').disabled = value || !connected;
-  for (const [app, secret] of secrets) $(`${app}-${secret}`).disabled = value || !connected || $(`${app}-clear`).checked;
-  $('test-foreground').disabled = $('leave-foreground').disabled = value || !connected || native;
-}
-function draw() {
-  const canvas = $('modules'); canvas.replaceChildren();
-  for (const [model, name, count, cls, controlName] of modules) {
-    const section = document.createElement('div'); section.className = `module ${cls}`;
-    const head = document.createElement('div'); head.className = 'module-head';
-    const title = document.createElement('span'); title.textContent = name;
-    const code = document.createElement('strong'); code.textContent = model;
-    head.append(title, code); section.append(head);
-    const controls = document.createElement('div'); controls.className = 'controls';
-    for (let index = 0; index < count; index++) {
-      const button = document.createElement('button'); button.className = 'control';
-      button.dataset.model = model; button.dataset.index = index;
-      const current = config && profile().bindings.find(b => b.model === model && b.control_index === index);
-      button.setAttribute('aria-label', `${name} ${controlName} ${index + 1}${current ? `，${current.label}` : '，尚未設定'}`);
-      const isSelected = selected.model === model && selected.index === index;
-      button.classList.toggle('selected', isSelected); button.setAttribute('aria-pressed', String(isSelected));
-      if (cls === 'keypad' || cls === 'screen') {
-        const picture = iconPreviews.get(JSON.stringify([config?.active_profile_id, model, index]));
-        if (picture) {
-          const image = document.createElement('canvas'); image.width = picture.width; image.height = picture.height;
-          image.setAttribute('role', 'img'); image.setAttribute('aria-label', `按鍵圖示，${picture.frame_count} 幀，顯示第一幀`);
-          const bytes = Uint8ClampedArray.from(atob(picture.rgba_base64), c => c.charCodeAt(0));
-          image.getContext('2d').putImageData(new ImageData(bytes, picture.width, picture.height), 0, 0); button.append(image);
-        } else button.innerHTML = icon(iconName(actionId(current)));
-        const text = document.createElement('small'); text.textContent = current?.label || '新增動作'; button.append(text);
-      }
-      const number = document.createElement('span'); number.className = 'number'; number.textContent = index + 1; button.append(number);
-      button.onclick = () => {
-        if (busy) return;
-        selected = { model, index }; draw(); renderActions();
-        $('selection').textContent = `${name} · ${controlName} ${index + 1}`;
-      };
-      controls.append(button);
+function queueSave(delay = 0) { dirty = true; status('正在存…'); clearTimeout(saveTimer); saveTimer = setTimeout(flush, delay); $('undo').disabled = !undoStack.length; }
+function flush() { clearTimeout(saveTimer); return sending ||= send().finally(() => { sending = null; }); }
+async function send() {
+  while (dirty) {
+    dirty = false;
+    const next = structuredClone(config); if (manualPage) next.manual_profile_selection = true;
+    manualPage = false;
+    try {
+      confirmed = await api('config', 'PUT', next);
+      config.revision = confirmed.revision;
+      if (!dirty) { config = structuredClone(confirmed); status('已自動存好', false, true); }
+    } catch (error) {
+      dirty = false; undoStack.length = 0; typingKey = null;
+      if (error.status === 409) { try { confirmed = await api('config'); } catch { /* the engine is gone; keep what was confirmed */ } }
+      config = structuredClone(confirmed); ui.pending = null; ui.step = null;
+      status(error.status === 409 ? '別的地方剛改過設定，已載入最新的。剛才那一步沒有存，請再做一次。' : `剛才那一步沒有存成功，已回到之前的設定。${error.offline ? error.message : ''}`, true);
+      refresh(); renderPanel();
     }
-    if (!count) controls.innerHTML = '<span class="base-lights" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>';
-    section.append(controls); canvas.append(section);
+  }
+  $('undo').disabled = !undoStack.length;
+}
+/** Everything that was changed has reached the engine, or was taken back. */
+const settled = async () => { while (dirty || sending) await flush(); };
+function undo() {
+  if (!undoStack.length || trying() || recording || !connected) return;
+  const before = undoStack.pop(), active = config.active_profile_id;
+  config.profiles = before.profiles;
+  if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
+  typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
+  queueSave(); refresh(); renderPanel(); toast('已復原');
+}
+addEventListener('beforeunload', event => { if (dirty || sending || recording) event.preventDefault(); });
+
+/* ---------- key bindings ---------- */
+function bind(id, action, label) {
+  const { model, index: control_index } = parseCid(id);
+  return change(next => {
+    const bindings = next.profiles.find(p => p.id === next.active_profile_id).bindings, at = bindings.findIndex(b => b.model === model && b.control_index === control_index);
+    const binding = { model, control_index, label: label ?? labelFor(action, next), action, awaiting_import_consent: false };
+    if (at < 0) bindings.push(binding); else bindings[at] = binding;
+  });
+}
+/** Changes the action of a control that is already set; whether it still needs permission stays as it was. */
+function editAction(id, action) {
+  return change(next => {
+    const { model, index } = parseCid(id), binding = next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => b.model === model && b.control_index === index);
+    if (!action.steps && !binding.action.steps && binding.label === labelFor(binding.action, next)) binding.label = labelFor(action, next);
+    binding.action = action;
+  });
+}
+const sequenceOf = action => ({ name: '一鍵連發', steps: action ? [{ action }] : [], awaiting_import_consent: false });
+const tooLong = steps => steps.length > recordLimits.sequenceSteps || totalDelay(steps) > recordLimits.totalDelayMs;
+function editSteps(edit) {
+  const action = structuredClone(find(ui.sel).action); edit(action.steps);
+  if (tooLong(action.steps)) { status('步驟太多，或等待加起來超過五分鐘。請減少一些再試。', true); return false; }
+  editAction(ui.sel, action); renderPanel(); return true;
+}
+function choose(block) {
+  const current = find(ui.sel), adding = ui.step === 'add';
+  if (block.id === 'sequence') { bind(ui.sel, sequenceOf(current && !current.action.steps ? current.action : null), current?.label || '連續動作'); ui.picking = false; return renderPanel(); }
+  const action = block.make();
+  if (block.ask) {
+    if (block.id === 'volume' && parseCid(ui.sel).model !== 'M005S') action.op = { StepPercent: 5 };
+    if (block.id === 'output') action.op.SwitchDefaultOutput = audioDevices.outputs.find(d => !d.ambiguous)?.name || '';
+    if (block.id === 'page') action.profile_id = config.profiles.find(p => p.id !== config.active_profile_id)?.id || '';
+    ui.pending = { block, action, adding }; renderPanel(true); $('dynamic').querySelector('input,select')?.focus(); return;
+  }
+  accept(action, adding);
+}
+function accept(action, adding) {
+  const { swap } = ui;
+  ui.pending = null; ui.picking = false; ui.step = null; ui.swap = null;
+  if (adding) editSteps(steps => { if (swap === null) steps.push({ action }); else steps[swap] = { action }; }); else { bind(ui.sel, action); renderPanel(true); }
+}
+
+/* ---------- the deck ---------- */
+let lastDeck = '';
+function buildDeck() {
+  const html = drawBase(layout, connectedModels(), ui.view === 'arrange' && !trying());
+  if (html !== lastDeck) { const focus = document.activeElement?.dataset?.hold; $('deckbox').innerHTML = html; lastDeck = html; if (focus) $('deckbox').querySelector(`[data-hold="${focus}"]`)?.focus(); }
+  const models = connectedModels(), missing = Object.keys(MODULES).filter(m => !models.has(m)), waiting = Object.keys(MODULES).filter(m => models.has(m) && !layout.at[m]);
+  const group = (title, list, cls, todo) => list.length ? `<div class="spares ${cls}"><h3>${title}</h3>${list.map(m => `<button class="spare" data-do="${todo}:${m}">${moduleThumb(m)}<span><b>${MODULES[m].name}</b></span></button>`).join('')}</div>` : '';
+  $('spare').innerHTML = !config ? '' : group('還沒接上', missing, 'missing', 'module') + group('沒排在底座上', waiting, 'waiting', ui.view === 'arrange' && !trying() ? 'put' : 'module');
+}
+function paintDeck() {
+  if (!config) return;
+  paint($('deckbox'), { find, pc: trying() ? pc : null, turns, faders, pictureOf, editing: !trying() });
+  fillPictures($('deckbox'));
+  for (const hit of document.querySelectorAll('.hit')) {
+    const id = hit.dataset.c, b = find(id), does = b ? `${b.label}，${describe(b.action, config)}` : '還沒設定';
+    hit.classList.toggle('sel', !trying() && ui.sel === id && ui.view === 'control');
+    hit.setAttribute('aria-label', `${trying() ? '試' : '改'} ${controlName(id)}，現在是：${does}`);
   }
 }
-function renderActions() {
-  $('actions').replaceChildren(); $('details').replaceChildren();
-  const current = config && binding(), id = actionId(current);
-  const mode = document.createElement('label'); mode.textContent = '按一下要做幾件事？';
-  const select = document.createElement('select');
-  for (const [value, text] of [['single', '單一動作'], ['sequence', '多動作（一鍵連發）']]) {
-    const option = document.createElement('option'); option.value = value; option.textContent = text; select.append(option);
-  }
-  const sequence = current && Array.isArray(current.action.steps);
-  select.value = sequence ? 'sequence' : 'single'; select.disabled = !connected || busy;
-  select.onchange = () => saveBinding(current?.label || '一鍵連發', select.value === 'sequence'
-    ? { name: '一鍵連發', steps: current ? [{ action: current.action }] : [], awaiting_import_consent: false }
-    : current.action.steps.find(s => s.action)?.action || actions[0].action());
-  mode.append(select); $('details').append(mode);
-  if (current?.awaiting_import_consent || current?.action.awaiting_import_consent) {
-    const consent = document.createElement('button'); consent.textContent = '我已檢查內容，允許執行';
-    consent.onclick = () => { const next = structuredClone(current.action); if (next.steps) next.awaiting_import_consent = false; saveBinding(current.label, next); };
-    $('details').append(consent);
-  }
-  for (const item of actions) {
-    const service = services.find(service => service.actions[0] === item);
-    if (service || item.heading) { const heading = document.createElement('h3'); heading.className = 'service-heading'; heading.textContent = item.heading || service.heading; $('actions').append(heading); }
-    const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(iconName(item.id));
-    const label = document.createElement('span'); label.textContent = item.label; button.append(label);
-    button.classList.toggle('chosen', id === item.id); button.setAttribute('aria-pressed', String(id === item.id));
-    button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (!action) return; if (item.id === 'volume' && selected.model === 'M005S') action.op = { SetPercent: 50 }; if (sequence) { const next = structuredClone(current.action); next.steps.push({ action }); saveBinding(current.label, next); } else saveBinding(item.label, action); }; $('actions').append(button);
-  }
-  if (sequence) {
-    const hint = document.createElement('p'); hint.textContent = '點上方按鈕加入動作，再加入等待。由上往下執行，每次修改都會儲存。'; $('details').append(hint);
-    recorderPanel(current);
-    current.action.steps.forEach((step, index) => {
-      const row = document.createElement('fieldset'), legend = document.createElement('legend'); legend.textContent = `第 ${index + 1} 步`; row.append(legend);
-      const update = replacement => { const next = structuredClone(current.action); next.steps[index] = replacement; saveBinding(current.label, next); };
-      if ('delay_ms' in step) {
-        const label = document.createElement('label'); label.textContent = '等待多久（毫秒）';
-        const input = document.createElement('input'); input.type = 'number'; input.min = 0; input.max = 60000; input.value = step.delay_ms;
-        input.onchange = () => { const ms = Number(input.value); if (!Number.isInteger(ms) || ms < 0 || ms > 60000) return status('等待時間請填 0 到 60000 毫秒。', true); update({ delay_ms: ms }); }; label.append(input); row.append(label);
-      } else {
-        const label = document.createElement('label'); label.textContent = '要做的事'; const choice = document.createElement('select');
-        const id = actionId({ action: step.action }), existing = actions.some(item => item.id === id) ? id : '';
-        if (!existing) { const option = document.createElement('option'); option.value = ''; option.textContent = '保留目前動作'; choice.append(option); }
-        for (const item of actions) { const option = document.createElement('option'); option.value = item.id; option.textContent = stepLabel(item); choice.append(option); }
-        choice.value = existing; choice.onchange = () => { const action = actions.find(a => a.id === choice.value)?.action(); if (action) update({ action }); else choice.value = existing; }; label.append(choice); row.append(label);
-        actionFields(step.action, action => update({ action }), row);
-      }
-      for (const [text, offset] of [['上移', -1], ['下移', 1], ['移除', 0]]) {
-        const button = document.createElement('button'); button.textContent = text; button.disabled = offset !== 0 && (index + offset < 0 || index + offset >= current.action.steps.length);
-        button.dataset.boundary = String(button.disabled);
-        button.onclick = () => { const next = structuredClone(current.action); if (!offset) next.steps.splice(index, 1); else [next.steps[index], next.steps[index + offset]] = [next.steps[index + offset], next.steps[index]]; saveBinding(current.label, next); }; row.append(button);
-      }
-      $('details').append(row);
-    });
-    const delay = document.createElement('button'); delay.textContent = '＋ 加入等待'; delay.onclick = () => { const next = structuredClone(current.action); next.steps.push({ delay_ms: 500 }); saveBinding(current.label, next); }; $('details').append(delay);
-  } else if (current) actionFields(current.action, next => saveBinding(current.label, next), $('details'));
-  if (['M4315', 'M131E'].includes(selected.model)) {
-    const upload = document.createElement('div'); upload.className = 'icon-upload';
-    const file = document.createElement('input'); file.type = 'file'; file.accept = 'image/png,image/gif'; file.hidden = true;
-    const choose = document.createElement('button'); choose.textContent = '上傳按鍵圖示（PNG / GIF 預覽）'; choose.disabled = busy || !connected;
-    choose.onclick = () => file.click(); file.onchange = () => uploadIcon(file.files[0]);
-    const hint = document.createElement('small'), picture = iconPreviews.get(previewId());
-    hint.textContent = picture ? `共 ${picture.frame_count} 幀 · 顯示第一幀 · 本次開啟期間保留` : '最多 64 KB、256 × 256；只在這台電腦處理，預覽於本次開啟期間保留。';
-    upload.append(choose, file, hint);
-    if (picture) {
-      const options = screens.filter(screen => screen.model === selected.model);
-      if (options.length > 1) {
-        const which = make('select');
-        which.append(make('option', { value: '', textContent: '請選擇' }), ...options.map((screen, number) => make('option', { value: screen.logical_id, textContent: `第 ${number + 1} 個 ${screen.model}` })));
-        which.value = options.some(screen => screen.logical_id === chosenScreen) ? chosenScreen : '';
-        which.disabled = busy || !connected; which.onchange = () => { chosenScreen = which.value; };
-        upload.append(make('label', { textContent: '要用哪一個螢幕？' }, which));
-      }
-      upload.append(make('button', { textContent: '套用到硬體螢幕', onclick: applyIcon, disabled: busy || !connected }));
-      upload.append(make('small', { textContent: native ? '實機螢幕顯示尚未經過驗證，圖示可能不會出現。重新接上裝置後，請再套用一次。' : '虛擬體驗只模擬傳送，不會寫入任何裝置。' }));
-    }
-    $('details').append(upload);
+function fillPictures(root) {
+  for (const place of root.querySelectorAll('[data-picture]:empty')) {
+    const { width, height, rgba_base64 } = iconPreviews.get(place.dataset.picture), canvas = make('canvas', { width, height });
+    canvas.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(atob(rgba_base64), c => c.charCodeAt(0)), width, height), 0, 0); place.append(canvas);
   }
 }
-function actionFields(action, save, container) {
-  const id = actionId({ action });
-  if (nameFields[id]) {
-    const [field, text] = nameFields[id];
-    const label = document.createElement('label'); label.textContent = text;
-    const input = document.createElement('input'); input.value = action.payload[field] || ''; input.maxLength = 256;
-    input.onchange = () => { if (!input.value.trim()) return status(`請填寫${text}。`, true); const next = structuredClone(action); next.payload[field] = input.value.trim(); save(next); };
-    label.append(input); container.append(label); return;
+
+/* ---------- frame ---------- */
+const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
+const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
+function refresh() {
+  $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''}`;
+  const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
+  $('modes').innerHTML = modeButton('edit', 'pen-line', '改設定') + modeButton('try', 'hand', '試按看看');
+  for (const button of document.querySelectorAll('.lvl button')) button.setAttribute('aria-pressed', String(button.dataset.do === `level:${ui.adv ? 'adv' : 'easy'}`));
+  $('undo').disabled = !undoStack.length || trying() || !connected;
+  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，拖出底座就是拿下來' : '點一顆，就能改它要做的事';
+  $('signal').classList.toggle('ok', connected);
+  const count = devices.filter(d => d.model !== BASE).length;
+  $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : `${native ? '' : '虛擬體驗，'}${count} 個模組已接上`;
+  const alerts = [];
+  if (connected && trayPaused) alerts.push('控制暫停中，真的按下按鍵不會有反應。');
+  if (connected && protectedMode) alerts.push('編輯保護開著，真的按下按鍵不會執行動作。可以在「進階 → 電腦與引擎」關掉。');
+  if (connected && refresh.official) alerts.push('官方軟體也在執行，按鍵可能會重複反應。');
+  $('alert').textContent = alerts.join(' '); $('alert').hidden = !alerts.length;
+  const none = connected && devicesKnown && !count;
+  $('notice').hidden = connected && !none;
+  const notice = !connected ? (refresh.started ? '<h2>背景引擎沒有在執行</h2><p>按鍵現在不會有反應，你存好的設定都還在。請重新打開 MasterHub，這裡會自己接上。</p><button class="main" data-do="reconnect">重新連線</button>' : '<h2>正在連接…</h2>') : '<h2>還沒找到你的模組</h2><p>把底座的 USB 線接上電腦，模組壓到底。這裡會自己亮起來。</p>';
+  if ($('notice').drawn !== notice) { $('notice').innerHTML = notice; $('notice').drawn = notice; }
+  if (config) { renderPages(); buildDeck(); paintDeck(); }
+}
+function renderPages() {
+  const list = $('profiles'), current = document.activeElement === list ? list.value : null;
+  list.replaceChildren(...config.profiles.map(p => make('option', { value: p.id, textContent: pageName(p) })), make('option', { value: '', textContent: '＋ 新增一組' }));
+  list.value = pageId(); list.disabled = !connected || trying() || recording; if (current !== null) list.focus();
+  const nav = ([view, name, text]) => `<button class="nav" data-do="view:${view}" ${ui.view === view && !trying() ? 'aria-current="true"' : ''}>${icon(name, 19)}${text}</button>`;
+  const put = (id, html) => { if ($(id).drawn !== html) { const focus = document.activeElement?.closest(`#${id}`) && document.activeElement.dataset.do; $(id).innerHTML = html; $(id).drawn = html; if (focus) [...$(id).querySelectorAll('[data-do]')].find(e => e.dataset.do === focus)?.focus(); } };
+  put('side-pages', `<h3>按鍵組</h3>${config.profiles.map(p => `<button class="pg" data-do="page:${esc(p.id)}" ${p.id === pageId() ? 'aria-current="true"' : ''}>${miniDeck(p.bindings)}<span><b>${esc(pageName(p))}</b><small>${p.match_process ? `打開 ${esc(p.match_process)} 時` : '自己選'}</small></span></button>`).join('')}<button class="nav" data-do="page:">${icon('plus', 19)}新增一組</button>`);
+  const models = connectedModels();
+  put('side-modules', [BASE, ...Object.keys(MODULES)].map(m => `<li><i class="dot ${devicesKnown && models.has(m) ? 'ok' : ''}"></i>${MODULES[m]?.name || '底座'}<span>${!devicesKnown ? '無法確認' : models.has(m) ? m : '還沒接上'}</span></li>`).join(''));
+  put('side-tools', TOOLS.map(nav).join(''));
+}
+
+/* ---------- the panel ---------- */
+const head = (title, text = '', back = 'view:home') => `<header>${back && !ui.adv ? `<button class="back" data-do="${back}">${icon('arrow-left', 18)}返回</button>` : ''}<h2 tabindex="-1">${title}</h2>${text ? `<p>${text}</p>` : ''}</header>`;
+// A field that is taken away can still report a change; `drawing` tells that it is from an older panel.
+let drawing = 0;
+/** Draws the part of the panel that depends on the settings. `top`: start from the top again. */
+function renderPanel(top = false) {
+  if (!config || recording) return;
+  drawing++;
+  const tool = !trying() && $('tools').querySelector(`[data-view="${ui.view}"]`);
+  $('tools').hidden = !tool; $('dynamic').hidden = !!tool;
+  for (const section of $('tools').querySelectorAll('[data-view]')) section.hidden = section !== tool;
+  if (tool) { if (ui.view === 'page') renderPageTool(); if (ui.view === 'computer') renderTest(); $('dynamic').replaceChildren(); }
+  else {
+    const active = document.activeElement, focus = active?.closest('#dynamic') && (active.dataset.do ? `[data-do="${CSS.escape(active.dataset.do)}"]` : active.dataset.field ? `[data-field="${active.dataset.field}"]` : '');
+    const scroll = $('panel').scrollTop, box = $('dynamic');
+    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, arrange: renderArrange, module: renderModule }[ui.view] || renderHome)(box);
+    fillPictures(box); $('panel').scrollTop = scroll;
+    if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
   }
-  if (id === 'volume' || id === 'output') return audioFields(action, save, container);
-  if (!['keyboard', 'web', 'page'].includes(id)) return;
-  const label = document.createElement('label'); let input;
-  label.textContent = ({ keyboard: '組合鍵（以 + 分隔）', web: '網頁網址', page: '要切換到哪一頁？' })[id];
-  if (id === 'page') {
-    input = document.createElement('select');
-    for (const p of config.profiles) { const option = document.createElement('option'); option.value = p.id; option.textContent = p.name; input.append(option); }
-    input.value = action.profile_id;
-  } else {
-    input = document.createElement('input'); input.type = id === 'web' ? 'url' : 'text';
-    input.value = id === 'keyboard' ? action.keys.join(' + ') : action.url;
+  if (top) $('panel').scrollTop = 0;
+}
+function renderHome(box) {
+  box.innerHTML = head('想改什麼？', '點左邊圖上的任何一顆，就能直接改它。', '') + `<div class="homes">${HOMES.map(([view, name, title, text]) => `<button class="big" data-do="view:${view}"><span class="pic">${icon(name, 30)}</span><span><b>${title}</b><small>${text}</small></span></button>`).join('')}</div>`;
+}
+const pickButtons = models => models.map(m => `<h3>${MODULES[m].name}</h3><div class="row-buttons">${[...Array(MODULES[m].count).keys()].map(i => { const id = cid(m, i); return `<button data-do="select:${id}">${esc(find(id)?.label || controlName(id))}</button>`; }).join('')}</div>`).join('');
+function renderWhich(box) { box.innerHTML = head('點圖上的任何一顆', '按鍵、旋鈕、滾輪都可以。也可以從下面挑。') + pickButtons(Object.keys(MODULES).filter(m => connectedModels().has(m))); }
+function renderSets(box) {
+  box.innerHTML = head('套用現成的一組', `會換掉「${esc(pageName(page()))}」的 15 顆鍵，旋鈕和滾輪不變。不喜歡就按上面的「復原」。`) + SETS.map((set, i) => `<button class="set" data-do="set:${i}">${miniDeck(setBindings(set))}<span><b>${set.name}</b><small>${set.hint}</small></span></button>`).join('') + `<p class="tip">直播那一組要先連上 OBS 才有作用。<button data-do="links">去連線</button></p>`;
+}
+function renderModule(box) {
+  const m = ui.module, { name } = MODULES[m], here = connectedModels().has(m);
+  box.innerHTML = head(here ? `${name}沒排在底座上` : `${name}還沒接上`, here ? '它已經接上，只是圖上還沒排位置。底座放不下時，要先把別的模組拿下來。' : '接上之後，這裡會自己亮起來，不用按任何按鈕。') +
+    (here ? '' : `<ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul>`) +
+    `<button class="line wide" data-do="view:arrange">${icon('layout-grid', 18)}排模組位置</button><div class="block"><h3>${here ? '現在就能設定' : '也可以先設定好'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>`;
+}
+function renderArrange(box) {
+  const models = connectedModels(), off = Object.keys(MODULES).filter(m => !layout.at[m]), on = Object.keys(MODULES).filter(m => layout.at[m]);
+  box.innerHTML = head('排模組位置', '讓圖上的位置和你桌上的一樣。按鍵的設定不會跟著變。') +
+    `<h3>底座怎麼放？</h3><div class="seg" role="group"><button data-do="base:lying" aria-pressed="${!layout.standing}">橫放</button><button data-do="base:standing" aria-pressed="${layout.standing}">直放</button></div>
+    <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => `<li><b>${MODULES[m].name}</b>${models.has(m) ? '' : '還沒接上'}<span class="gap"></span><button class="line" data-do="off:${m}">拿下來</button></li>`).join('') || '<li>底座是空的。</li>'}</ul></div>
+    ${off.length ? `<div class="block"><h3>不在底座上</h3><ul class="plain">${off.map(m => `<li><b>${MODULES[m].name}</b>${models.has(m) ? '' : '還沒接上'}<span class="gap"></span><button class="line" data-do="put:${m}">放上去</button></li>`).join('')}</ul><p>位置不夠時，會先把擋住的模組拿下來。</p></div>` : ''}
+    <div class="row-buttons"><button class="main" data-do="view:home">完成</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>取消這次調整</button><button data-do="layout:default">回到預設</button></div>
+    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '位置只記在這個瀏覽器裡。換一個瀏覽器，或清除瀏覽資料，就要再排一次。它也不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">還不能單獨把一個模組轉方向。</p>`;
+}
+
+const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? `要先連上 ${block.app}` : '';
+function tiles(current) {
+  const step = ui.step === 'add', all = Object.values(ACTIONS).filter(b => b.id !== 'sequence' || (ui.adv && !step));
+  const tile = b => `<button class="tile" data-do="choose:${b.id}" ${step ? '' : `draggable="true" data-drag="${b.id}"`} data-find="${b.name}${b.group}${b.app || ''}" aria-pressed="${!step && blockOf(current?.action) === b}">${blockChip(b, 42)}<span>${b.name}${needs(b) ? `<small>${needs(b)}</small>` : ''}</span></button>`;
+  return [...new Set(all.map(b => b.group))].map(g => { const list = all.filter(b => b.group === g), grid = `<div class="tiles">${list.map(tile).join('')}</div>`; return list[0].app ? `<details class="group"><summary>${g}</summary>${grid}</details>` : `<div class="group"><h3>${g}</h3>${grid}</div>`; }).join('');
+}
+function filterTiles() {
+  const q = ui.query.trim().toLowerCase(); let shown = 0;
+  for (const group of $('dynamic').querySelectorAll('.group')) {
+    let any = false; for (const tile of group.querySelectorAll('.tile')) { tile.hidden = !tile.dataset.find.toLowerCase().includes(q); any ||= !tile.hidden; }
+    group.hidden = !any; shown += any; if (group.tagName === 'DETAILS' && q) group.open = true;
   }
-  input.onchange = () => {
-    const next = structuredClone(action);
-    if (id === 'keyboard') { next.keys = input.value.split('+').map(k => k.trim()).filter(Boolean); if (!next.keys.length) return status('請輸入至少一個按鍵。', true); }
-    if (id === 'web') { try { if (!['http:', 'https:'].includes(new URL(input.value).protocol)) throw new Error(); } catch { return status('請輸入以 https:// 或 http:// 開頭的網址。', true); } next.url = input.value; }
-    if (id === 'page') next.profile_id = input.value;
-    save(next);
+  $('none').hidden = shown > 0;
+}
+const picker = (current, title) => `<div class="block"><h3>${title}</h3><label class="find">${icon('search', 18)}<input id="find" data-field="find" placeholder="找動作，例如：音樂" value="${esc(ui.query)}" aria-label="找動作"></label>${tiles(current)}<p id="none" hidden>找不到這個動作。換個說法試試，例如「音樂」或「截圖」。</p></div>`;
+
+function renderControl(box) {
+  const id = ui.sel, { model } = parseCid(id), b = find(id), sequence = b && Array.isArray(b.action.steps), block = blockOf(b?.action);
+  const turnable = model !== 'M4315';
+  box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${b ? chip(b, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${b ? esc(describe(b.action, config)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次</button>` : ''}</header>
+  ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
+  ${turnable ? `<p class="tip">${{ M003K: '左轉、右轉或按下', M131E: '左轉、右轉或按下', M032LE: '往上滾或往下滾', M005S: '推到任何位置' }[model]}，目前都會做同一件事。引擎還不會分辨方向和位置。</p>` : ''}<div id="editor"></div>`;
+  const editor = $('editor');
+  if (ui.pending) {
+    const { block: chosen, adding } = ui.pending;
+    editor.innerHTML = `<div class="block"><button class="back" data-do="unpend">${icon('arrow-left', 18)}換別的動作</button><div class="now">${blockChip(chosen, 42)}<span><b>${chosen.name}</b><small>還差一步，按「用這個」才會${adding ? ui.swap === null ? '加進去' : '換掉這一步' : b ? '換掉原本的設定' : '存起來'}</small></span></div><div id="fields"></div><p class="err" id="field-error" role="alert"></p><button class="main wide" data-do="accept">用這個</button></div>`;
+    actionFields(() => ui.pending.action, (next, redraw) => { ui.pending.action = next; $('field-error').textContent = ''; if (redraw) renderPanel(); }, $('fields')); return;
+  }
+  if (!b || ui.picking || ui.step === 'add') {
+    editor.innerHTML = (b ? `<button class="line wide" data-do="unpick">${icon('arrow-left', 18)}不換了</button>` : '') + picker(b, ui.step === 'add' ? ui.swap === null ? '接著要做什麼？' : `第 ${ui.swap + 1} 步要換成什麼？` : model === 'M4315' ? '按一下，要做什麼？' : '動它的時候，要做什麼？') + (ui.step === 'add' ? '' : '<p class="soft">也可以把方塊直接拖到左邊的按鍵上。</p>');
+    if (ui.query) filterTiles(); return;
+  }
+  editor.innerHTML = `<div class="block"><h3>要做的事</h3><button class="now" data-do="repick">${blockChip(block, 42)}<span><b>${sequence ? '一次做好幾件事' : esc(block.name)}</b>${needs(block) ? `<small>${needs(block)}</small>` : ''}</span><em>換一個</em></button>${needs(block) ? `<p class="tip">還沒連上 ${block.app}，按了不會有作用。<button data-do="links">去連線</button></p>` : ''}<div id="fields"></div><p class="err" id="field-error" role="alert"></p></div>
+  <div class="block"><label class="field">顯示的名字<input id="label" data-field="label" maxlength="40" value="${esc(b.label)}" autocomplete="off"></label><p class="soft">${HAS_SCREEN.includes(model) ? '名字會存起來。圖示和顏色由動作決定，還不能自己選，也還不會出現在真的螢幕上。' : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
+  if (!sequence) actionFields(() => find(id).action, (next, redraw) => {
+    const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
+    editAction(id, next); if (redraw) renderPanel(); else touchHeader();
+  }, $('fields'));
+  else if (ui.adv) renderSteps($('fields'), b);
+  else $('fields').innerHTML = `<p>${b.action.steps.map(s => s.action ? esc(describe(s.action, config)) : waitText(s.delay_ms)).join(' → ') || '還沒有步驟'}</p><button class="line wide" data-do="level:adv">到進階改步驟</button>`;
+  if (ui.adv && HAS_SCREEN.includes(model)) renderIconUpload(editor, id);
+  editor.append(make('div', { className: 'row-buttons' }, Object.assign(make('button', { className: 'danger', textContent: '清空這顆' }), { onclick: () => { change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = p.bindings.filter(x => cid(x.model, x.control_index) !== id); }); ui.picking = false; renderPanel(); toast('清空了，按「復原」可以拿回來'); } })));
+}
+/** After typing: the header follows without rebuilding what the user is typing in. */
+function touchHeader() {
+  const b = find(ui.sel); if (!b || !$('does')) return;
+  $('does').textContent = describe(b.action, config);
+  const old = $('dynamic').querySelector('.idrow .chip'); if (old) { old.outerHTML = chip(b, 76, null, pictureOf(ui.sel)); fillPictures($('dynamic')); }
+  if ($('label') && document.activeElement !== $('label')) $('label').value = b.label;
+}
+
+/* ---------- what an action needs to know ---------- */
+/** `get` returns the action as it is now; `set(next, redraw)` takes a changed copy. */
+function actionFields(get, set, box) {
+  const action = get(), { id } = blockOf(action), mine = drawing, edit = (fn, redraw = false) => { if (mine !== drawing) return; const next = structuredClone(get()); fn(next); set(next, redraw); };
+  const field = (text, input, name) => { input.dataset.field = name; box.append(make('label', { className: 'field', textContent: text }, input)); return input; };
+  if (NAME_FIELDS[id]) {
+    const [name, text] = NAME_FIELDS[id], input = field(text, make('input', { value: action.payload[name] || '', maxLength: 256, autocomplete: 'off' }), name);
+    input.onchange = () => edit(next => { next.payload[name] = input.value.trim(); });
+    box.append(make('p', { className: 'soft', textContent: '要和那個程式裡的名稱一模一樣。' }));
+  } else if (action.type === 'open_url') {
+    const input = field('網址', make('input', { value: action.url, placeholder: '例如 www.youtube.com', inputMode: 'url', autocomplete: 'off' }), 'url');
+    input.onchange = () => { const text = input.value.trim(), url = text && !/^[a-z][a-z0-9+.-]*:/i.test(text) ? `https://${text}` : text; input.value = url; edit(next => { next.url = url; }); };
+  } else if (action.type === 'switch_profile') {
+    const others = config.profiles.filter(p => p.id !== config.active_profile_id || p.id === action.profile_id);
+    const select = field('要換到哪一組？', make('select'), 'page');
+    if (!others.some(p => p.id === action.profile_id)) select.append(make('option', { value: action.profile_id, textContent: others.length ? '請選擇' : '目前只有這一組，請先新增' }));
+    select.append(...others.map(p => make('option', { value: p.id, textContent: pageName(p) }))); select.value = action.profile_id;
+    select.onchange = () => edit(next => { next.profile_id = select.value; }, true);
+  } else if (action.type === 'hotkey') hotkeyFields(get, edit, field, box);
+  else if (action.type === 'audio') audioFields(action, edit, field, box);
+  else if (action.type === 'set_brightness') box.append(make('p', { textContent: '引擎還不會真的調整亮度，按了不會有變化。' }));
+}
+function hotkeyFields(get, edit, field, box) {
+  const listen = make('button', { className: 'line wide', textContent: '直接按鍵盤' });
+  const input = field('按鍵（用 + 隔開）', make('input', { value: get().keys.join(' + '), placeholder: '例如 Ctrl + Shift + M', autocomplete: 'off', spellcheck: false }), 'keys');
+  input.onchange = () => edit(next => { next.keys = input.value.split('+').map(k => k.trim()).filter(Boolean); });
+  listen.onclick = () => {
+    const ears = new AbortController(), options = { capture: true, signal: ears.signal };
+    const stop = names => { ears.abort(); listen.textContent = '直接按鍵盤'; if (names) { input.value = names.join(' + '); edit(next => { next.keys = names; }); } };
+    listen.textContent = '正在聽，請按鍵盤…（點別的地方就停止）'; listen.focus(); let alone = null;
+    addEventListener('keydown', event => {
+      event.preventDefault(); event.stopImmediatePropagation(); if (event.repeat) return;
+      if (isModifier(event)) { alone = heldModifiers(event); return; }
+      const name = keyName(event); if (name) stop([...heldModifiers(event), name]); else { alone = null; listen.textContent = '這個鍵還不能用，請換一個'; }
+    }, options);
+    addEventListener('keyup', event => { event.preventDefault(); event.stopImmediatePropagation(); if (isModifier(event) && alone?.length) stop(alone); }, options);
+    listen.addEventListener('blur', () => stop(), { signal: ears.signal }); addEventListener('blur', () => stop(), { signal: ears.signal });
   };
-  label.append(input); container.append(label);
+  box.append(listen, make('p', { className: 'soft', textContent: 'Alt+Tab、Ctrl+W 和 Windows 鍵這類組合會先被電腦拿走，請直接用打字的。' }));
 }
-const make = (tag, properties = {}, ...children) => { const element = Object.assign(document.createElement(tag), properties); element.append(...children); return element; };
 // A device is found by its name, so two with the same name cannot be told apart.
-function markAmbiguous(devices, all) {
+function markAmbiguous(list, all) {
   const same = name => all.filter(other => other.name.trim().toLowerCase() === name.trim().toLowerCase()).length;
-  return devices.map(device => ({ name: device.name, ambiguous: same(device.name) > 1 }));
+  return list.map(device => ({ name: device.name, ambiguous: same(device.name) > 1 }));
 }
 async function refreshAudio() {
   try {
@@ -256,70 +344,75 @@ async function refreshAudio() {
 }
 // Devices as choices; a saved one that is not plugged in stays visible.
 function deviceOptions(select, groups, saved, value) {
-  let found = saved === undefined;
-  for (const [title, devices] of groups) {
-    if (!devices.length) continue;
+  let found = !saved;
+  for (const [title, list] of groups) {
+    if (!list.length) continue;
     const group = make('optgroup', { label: title });
-    for (const { name, ambiguous } of devices) {
-      group.append(make('option', { value: value(name), textContent: ambiguous ? `${name}（有同名裝置，請先在 Windows 改名）` : name, disabled: ambiguous }));
-      found ||= name === saved;
-    }
+    for (const { name, ambiguous } of list) { group.append(make('option', { value: value(name), textContent: ambiguous ? `${name}（有同名裝置，請先在 Windows 改名）` : name, disabled: ambiguous })); found ||= name === saved; }
     select.append(group);
   }
   if (!found) select.append(make('option', { value: value(saved), textContent: `${saved}（目前沒有接上）` }));
 }
-function audioFields(action, save, container) {
-  const field = (text, input) => { container.append(make('label', { textContent: text }, input)); return input; };
-  const change = edit => { const next = structuredClone(action); edit(next); save(next); };
-  if (action.op.SwitchDefaultOutput !== undefined) {
-    const saved = action.op.SwitchDefaultOutput, select = field('按一下，聲音就改從哪裡出來？', make('select'));
-    deviceOptions(select, [['這台電腦的喇叭與耳機', audioDevices.outputs]], saved, name => name);
-    select.value = saved;
-    select.onchange = () => change(next => { next.op = { SwitchDefaultOutput: select.value }; });
-    container.append(make('p', { textContent: '選好就會儲存。一顆按鍵固定換到一個裝置；想在耳機與喇叭之間來回，請用兩顆按鍵各選一個。' }));
+function audioFields(action, edit, field, box) {
+  const { target, op } = action;
+  if (op.SwitchDefaultOutput !== undefined) {
+    const select = field('聲音要改從哪裡出來？', make('select'), 'output'); if (!op.SwitchDefaultOutput) select.append(make('option', { value: '', textContent: '請選擇' }));
+    deviceOptions(select, [['這台電腦的喇叭與耳機', audioDevices.outputs]], op.SwitchDefaultOutput, name => name); select.value = op.SwitchDefaultOutput;
+    select.onchange = () => edit(next => { next.op = { SwitchDefaultOutput: select.value }; }, true);
+    box.append(make('p', { className: 'soft', textContent: '一顆按鍵固定換到一個裝置。想在耳機和喇叭之間來回，請用兩顆按鍵各選一個。' }));
   } else {
-    const { target, op } = action, app = target.NamedApp, endpoint = target.NamedEndpoint;
-    const select = field('要調整哪個聲音？', make('select'));
-    for (const [value, text] of [['DefaultOutput', '預設輸出（喇叭或耳機）'], ['DefaultInput', '預設麥克風'], ['ForegroundApp', '目前使用中視窗的 App'], ['app', '指定 App 名稱…']]) select.append(make('option', { value, textContent: text }));
-    const named = devices => markAmbiguous(devices, audioDevices.all);
-    deviceOptions(select, [['這台電腦的喇叭與耳機', named(audioDevices.outputs)], ['這台電腦的麥克風', named(audioDevices.inputs)]], endpoint, name => `device:${name}`);
-    const current = app !== undefined ? 'app' : endpoint !== undefined ? `device:${endpoint}` : target;
-    const input = make('input', { value: app || '', placeholder: '例如 Spotify.exe', maxLength: 128 });
-    const appLabel = make('label', { textContent: 'App 的檔名', hidden: app === undefined }, input);
-    container.append(appLabel);
-    select.value = current;
+    const select = field('要調整哪個聲音？', make('select'), 'target'), named = list => markAmbiguous(list, audioDevices.all);
+    for (const [value, text] of [['DefaultOutput', '電腦的聲音（喇叭或耳機）'], ['DefaultInput', '麥克風'], ['ForegroundApp', '目前使用中視窗的程式'], ['app', '指定一個程式…']]) select.append(make('option', { value, textContent: text }));
+    deviceOptions(select, [['這台電腦的喇叭與耳機', named(audioDevices.outputs)], ['這台電腦的麥克風', named(audioDevices.inputs)]], target.NamedEndpoint, name => `device:${name}`);
+    const input = make('input', { value: target.NamedApp || '', placeholder: '例如 Spotify.exe', maxLength: 128, autocomplete: 'off' });
+    field('程式的檔名', input, 'app'); const label = input.parentElement; label.hidden = target.NamedApp === undefined;
+    select.value = target.NamedApp !== undefined ? 'app' : target.NamedEndpoint !== undefined ? `device:${target.NamedEndpoint}` : target;
     select.onchange = () => {
-      appLabel.hidden = select.value !== 'app';
-      // Nothing to save until the app has a name.
-      if (select.value === 'app') { status('請填寫 App 的檔名，填好就會儲存。'); return input.focus(); }
-      change(next => { next.target = select.value.startsWith('device:') ? { NamedEndpoint: select.value.slice(7) } : select.value; });
+      label.hidden = select.value !== 'app';
+      // Nothing to save until the program has a name.
+      edit(next => { next.target = select.value === 'app' ? { NamedApp: input.value.trim() } : select.value.startsWith('device:') ? { NamedEndpoint: select.value.slice(7) } : select.value; }); if (select.value === 'app') input.focus();
     };
-    input.onchange = () => {
-      const name = input.value.trim();
-      if (!name || /[\\/:*?"<>|]/.test(name)) return status('請只填 App 的檔名，例如 Spotify.exe，不要填完整路徑。', true);
-      change(next => { next.target = { NamedApp: name }; });
-    };
-    const kind = op === 'ToggleMute' ? 'mute' : op.SetPercent !== undefined ? 'set' : 'step';
-    const how = field('怎麼調整？', make('select'));
-    for (const [value, text] of [['step', '調大或調小'], ['set', '直接調到固定音量'], ['mute', '靜音／取消靜音']]) how.append(make('option', { value, textContent: text }));
-    how.value = kind;
-    how.onchange = () => change(next => { next.op = { step: { StepPercent: 5 }, set: { SetPercent: 50 }, mute: 'ToggleMute' }[how.value]; });
+    input.onchange = () => edit(next => { next.target = { NamedApp: input.value.trim() }; });
+    const kind = op === 'ToggleMute' ? 'mute' : op.SetPercent !== undefined ? 'set' : op.StepPercent < 0 ? 'down' : 'up', how = field('怎麼調整？', make('select'), 'how');
+    for (const [value, text] of [['up', '調大'], ['down', '調小'], ['set', '直接調到固定音量'], ['mute', '靜音，再按一次恢復']]) how.append(make('option', { value, textContent: text })); how.value = kind;
+    how.onchange = () => edit(next => { next.op = { up: { StepPercent: 5 }, down: { StepPercent: -5 }, set: { SetPercent: 50 }, mute: 'ToggleMute' }[how.value]; }, true);
     if (kind !== 'mute') {
-      const min = kind === 'set' ? 0 : -100;
-      const amount = field(kind === 'set' ? '音量（0–100）' : '每次調整多少？（負數是調小，-100–100）', make('input', { type: 'number', min, max: 100, value: op.SetPercent ?? op.StepPercent }));
+      const min = kind === 'set' ? 0 : 1, amount = field(kind === 'set' ? '音量（0 到 100）' : '每次調多少？（1 到 100）', make('input', { type: 'number', min, max: 100, value: op.SetPercent ?? Math.abs(op.StepPercent) }), 'amount');
       amount.onchange = () => {
         const n = Number(amount.value);
-        if (!amount.value || !Number.isInteger(n) || n < min || n > 100) return status('請輸入有效的音量數值。', true);
-        change(next => { next.op = kind === 'set' ? { SetPercent: n } : { StepPercent: n }; });
+        if (!amount.value || !Number.isInteger(n) || n < min || n > 100) { amount.value = op.SetPercent ?? Math.abs(op.StepPercent); return void ($('field-error').textContent = `請填 ${min} 到 100 的整數。`); }
+        edit(next => { next.op = kind === 'set' ? { SetPercent: n } : { StepPercent: kind === 'down' ? -n : n }; });
       };
     }
   }
-  if (audioDevices.failed) container.append(make('p', { textContent: '暫時讀不到這台電腦的音訊裝置，已儲存的設定不受影響。' }));
-  container.append(make('button', { textContent: '重新整理裝置清單', onclick: async () => {
-    if (busy || !connected) return;
-    lock(true); await refreshAudio(); lock(false); renderActions();
-    status(audioDevices.failed ? '暫時讀不到音訊裝置，請稍後再試。' : '裝置清單已更新。', audioDevices.failed);
-  } }));
+  if (audioDevices.failed) box.append(make('p', { textContent: '暫時讀不到這台電腦的音訊裝置，已存好的設定不受影響。' }));
+  box.append(make('button', { className: 'line wide', textContent: '重新整理裝置清單', onclick: async () => { await refreshAudio(); renderPanel(); toast(audioDevices.failed ? '暫時讀不到音訊裝置，請稍後再試。' : '裝置清單已更新。'); } }));
+}
+
+/* ---------- several things in a row ---------- */
+function renderSteps(box, b) {
+  const mine = drawing, { steps } = b.action, list = make('ol', { className: 'steps' });
+  box.append(make('p', { textContent: '由上往下，一件一件做。點一步可以改內容。' }), list);
+  steps.forEach((step, i) => {
+    const row = make('li'), line = make('div', { className: 'step' }), open = ui.step === i, text = step.action ? describe(step.action, config) : waitText(step.delay_ms);
+    line.innerHTML = `<button class="name" data-do="step:${i}" aria-expanded="${open}">${step.action ? blockChip(blockOf(step.action), 34) : `<span class="wait">${icon('timer', 20)}</span>`}<span>${esc(text)}</span></button><button class="small" data-do="move:${i}:-1" aria-label="第 ${i + 1} 步上移" ${i ? '' : 'disabled'}>↑</button><button class="small" data-do="move:${i}:1" aria-label="第 ${i + 1} 步下移" ${i < steps.length - 1 ? '' : 'disabled'}>↓</button><button class="small" data-do="drop:${i}" aria-label="移除第 ${i + 1} 步">${icon('x', 15)}</button>`;
+    row.append(line); list.append(row);
+    if (!open) return;
+    const inside = make('div', { className: 'step-edit' }); row.append(inside);
+    if (!step.action) {
+      const input = make('input', { type: 'number', min: 0, max: recordLimits.delayMs, value: step.delay_ms }); input.dataset.field = 'delay';
+      input.onchange = () => { if (mine !== drawing) return; const ms = Number(input.value); if (input.value === '' || !Number.isInteger(ms) || ms < 0 || ms > recordLimits.delayMs) return void ($('field-error').textContent = '等待時間請填 0 到 60000 毫秒。'); editSteps(all => { all[i] = { delay_ms: ms }; }); };
+      inside.append(make('label', { className: 'field', textContent: '等待多久（毫秒，1000 是一秒）' }, input));
+    } else {
+      actionFields(() => find(ui.sel).action.steps[i].action, (next, redraw) => {
+        const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
+        const action = structuredClone(find(ui.sel).action); action.steps[i] = { action: next }; editAction(ui.sel, action); if (redraw) renderPanel(); else { line.querySelector('.name span').textContent = describe(next, config); touchHeader(); }
+      }, inside);
+      const swap = make('button', { className: 'line wide', textContent: '換成別的動作' }); swap.dataset.do = `swap:${i}`; inside.append(swap);
+    }
+  });
+  const buttons = make('div', { className: 'row-buttons' }); buttons.innerHTML = '<button data-do="step:add">＋ 加一件事</button><button data-do="delay">＋ 等一下</button><button data-do="single">改回只做一件事</button>';
+  box.append(buttons); recorderPanel(box, b);
 }
 // The same limits as hub-macros.
 const recordLimits = { steps: 256, sequenceSteps: 512, delayMs: 60000, totalDelayMs: 300000 };
@@ -335,20 +428,20 @@ function keyName({ key, code }) {
   const id = code || (key === ' ' ? 'Space' : /^[0-9]$/.test(key) ? `Digit${key}` : key);
   return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id];
 }
-function recorderPanel(current) {
+function recorderPanel(box, current) {
   const steps = current.action.steps, panel = make('section', { className: 'recorder' });
   panel.setAttribute('aria-label', '按鍵錄製');
-  const show = make('p', { className: 'recorder-keys' }), note = make('p');
+  const show = make('p', { className: 'recorder-keys' }), note = make('p', { textContent: '按「開始錄製」後，直接在鍵盤上照順序按一遍；按了什麼、中間停多久都會記下來。' });
   note.setAttribute('role', 'status');
   const start = make('button', { textContent: '開始錄製' }), stop = make('button', { textContent: '停止錄製並儲存', hidden: true }), cancel = make('button', { textContent: '放棄這次錄製', hidden: true });
-  note.textContent = '按「開始錄製」後，直接在鍵盤上照順序按一遍；按了什麼、中間停多久都會記下來。';
   const listeners = new AbortController();
   let recorded = [], last = null, pending = null, keys = 0;
+  // Keeps every other control still until the recording ends.
+  const hold = on => { recording = on; for (const id of ['top', 'side', 'stage']) $(id).inert = on; for (const e of $('panel').querySelectorAll('button,input,select')) if (!panel.contains(e)) e.disabled = on; $('app').classList.toggle('recording', on); };
   const finish = (save, reason = '') => {
-    listeners.abort(); lock(false);
-    if (!save || !keys) { renderActions(); return status(save ? `${reason}沒有錄到按鍵，設定沒有變更。` : '已放棄這次錄製，設定沒有變更。'); }
-    const next = structuredClone(current.action); next.steps.push(...recorded);
-    return saveBinding(current.label, next).then(() => { if (reason && !$('save-status').classList.contains('error')) status(`${reason}已儲存前面錄到的 ${keys} 個按鍵。`); });
+    listeners.abort(); hold(false);
+    if (save && keys) editSteps(all => all.push(...recorded)); else renderPanel();
+    toast(!save ? '已放棄這次錄製，設定沒有變更。' : keys ? `${reason}錄到 ${keys} 個按鍵，已加進步驟。` : `${reason}沒有錄到按鍵，設定沒有變更。`);
   };
   const add = (names, time) => {
     const wait = last === null ? 0 : Math.min(Math.round(time - last), recordLimits.delayMs), added = wait > 0 ? [{ delay_ms: wait }] : [];
@@ -368,175 +461,302 @@ function recorderPanel(current) {
     if (isModifier(event)) { pending = heldModifiers(event); return; }
     pending = null;
     const name = keyName(event);
-    if (!name) { note.textContent = '這個鍵目前不能用在巨集，已略過。可以用英文字母、數字列、F1–F24、方向鍵與常用編輯鍵。'; return; }
+    if (!name) { note.textContent = '這個鍵目前不能用，已略過。可以用英文字母、數字列、F1–F24、方向鍵與常用編輯鍵。'; return; }
     add([...heldModifiers(event), name], event.timeStamp);
   };
   // A modifier that was pressed and released by itself is a key of its own.
   const up = event => { take(event); if (isModifier(event) && pending?.length) { const names = pending; pending = null; add(names, event.timeStamp); } };
   start.onclick = () => {
-    if (busy || !connected) return;
-    if (steps.length >= recordLimits.sequenceSteps) return status('步驟已滿，請先移除一些再錄製。', true);
-    // Keeps every other control and save still until the recording ends.
-    lock(true);
-    start.hidden = true; stop.hidden = cancel.hidden = false; stop.disabled = cancel.disabled = false; stop.focus();
-    panel.classList.add('recording'); note.textContent = '錄製中，請開始按鍵。'; status('正在錄製按鍵…');
+    if (!connected || recording) return;
+    if (steps.length >= recordLimits.sequenceSteps) return toast('步驟已滿，請先移除一些再錄製。');
+    hold(true); start.hidden = true; stop.hidden = cancel.hidden = false; stop.focus(); note.textContent = '錄製中，請開始按鍵。';
     const options = { capture: true, signal: listeners.signal };
     addEventListener('keydown', down, options); addEventListener('keyup', up, options); addEventListener('keypress', take, options);
     addEventListener('blur', () => finish(true, '已離開這個視窗，錄製自動停止。'), { signal: listeners.signal });
-    addEventListener('beforeunload', event => event.preventDefault(), { signal: listeners.signal });
   };
   stop.onclick = () => finish(true); cancel.onclick = () => finish(false);
-  start.disabled = busy || !connected;
-  panel.append(make('h3', { textContent: '按鍵錄製' }), note, show, start, stop, cancel, make('small', { textContent: `${steps.length ? '錄到的步驟會接在現有步驟後面。' : ''}錄製時按鍵不會觸發這個網頁的功能；切換到別的視窗就會自動停止並儲存。Ctrl+W、Ctrl+T、Ctrl+N、Alt+Tab、Windows 鍵等由瀏覽器或 Windows 先收走，請不要在錄製時按，改用「快捷鍵」動作輸入。請不要錄密碼。` }));
-  $('details').append(panel);
+  panel.append(make('h3', { textContent: '按鍵錄製' }), note, show, make('div', { className: 'row-buttons' }, start, stop, cancel), make('p', { className: 'soft', textContent: `${steps.length ? '錄到的步驟會接在現有步驟後面。' : ''}切換到別的視窗就會自動停止並儲存。Ctrl+W、Alt+Tab、Windows 鍵等會先被瀏覽器或 Windows 拿走，請改用「自己指定快捷鍵」。請不要錄密碼。` }));
+  box.append(panel);
 }
-async function saveBinding(label, action) {
-  if (busy || !connected) return;
-  if (action.steps && (action.steps.length > recordLimits.sequenceSteps || totalDelay(action.steps) > recordLimits.totalDelayMs)) return status('步驟太多或等待超過五分鐘，請減少後再試。', true);
-  lock(true); status('正在儲存…');
-  const next = structuredClone(config), p = next.profiles.find(p => p.id === next.active_profile_id);
-  p.bindings = p.bindings.filter(b => b.model !== selected.model || b.control_index !== selected.index);
-  p.bindings.push({ model: selected.model, control_index: selected.index, label, action, awaiting_import_consent: false });
-  try { config = await api('config', 'PUT', next); status('已自動儲存 ✓'); }
-  catch (error) { status(error.message, true); }
-  finally { lock(false); draw(); renderActions(); }
+
+/* ---------- pictures: only a preview in this tab ---------- */
+function renderIconUpload(box, id) {
+  const { model, index } = parseCid(id), picture = iconPreviews.get(pictureId(id)), part = make('div', { className: 'block' });
+  const file = make('input', { type: 'file', accept: 'image/png,image/gif', hidden: true });
+  file.onchange = () => uploadIcon(file.files[0], pictureId(id));
+  const buttons = make('div', { className: 'row-buttons' }, make('button', { textContent: picture ? '換一張圖' : '選一張圖來預覽（PNG／GIF）', onclick: () => file.click() }));
+  if (picture) buttons.append(make('button', { textContent: '拿掉預覽', onclick: () => { iconPreviews.delete(pictureId(id)); refresh(); renderPanel(); } }));
+  part.append(make('h3', { textContent: '預覽自己的圖示' }), make('p', { className: 'tip warn', textContent: '還不能存。圖示只在這個分頁裡看得到，關掉或重新整理就消失。' }), buttons, file, make('p', { className: 'soft', textContent: picture ? `共 ${picture.frame_count} 張畫面，只顯示第一張。` : '最多 64 KB、256 × 256，只在這台電腦處理。' }));
+  if (picture && native) part.append(make('p', { textContent: '送到真的螢幕：還不能用，要等實機驗證過傳送格式。' }));
+  if (picture && !native) {
+    const screens = devices.filter(d => d.model === model && d.capabilities.output_report_bytes > reportHeaderBytes);
+    if (screens.length > 1) {
+      const which = make('select'); which.append(make('option', { value: '', textContent: '請選擇' }), ...screens.map((s, n) => make('option', { value: s.logical_id, textContent: `第 ${n + 1} 個 ${model}` })));
+      which.value = screens.some(s => s.logical_id === chosenScreen) ? chosenScreen : ''; which.onchange = () => { chosenScreen = which.value; }; part.append(make('label', { className: 'field', textContent: '要用哪一個螢幕？' }, which));
+    }
+    part.append(make('div', { className: 'row-buttons' }, make('button', { textContent: '送到模擬螢幕', onclick: () => applyIcon(picture, model, index) })), make('p', { className: 'soft', textContent: '虛擬體驗只模擬傳送，不會寫入任何裝置。' }));
+  }
+  box.append(part);
 }
-async function connect() {
-  if (busy) return;
-  connected = false; lock(true);
+async function uploadIcon(file, key) {
+  if (!file || !connected) return;
+  if (file.size > 65536) return toast('圖片太大，請選擇 64 KB 以內的 PNG 或 GIF。');
   try {
-    const [health, data, devices] = await Promise.all([api('health'), api('config'), api('devices')]);
-    config = data; native = health.mode === 'native'; connected = true;
-    $('connection').textContent = native ? '已連接 · 實機探索' : '已連接 · 虛擬體驗'; $('signal').classList.add('online');
-    $('kit-note').textContent = `${devices.devices.length} 個模組 · ${native ? '實機探索' : '虛擬體驗'}`;
-    $('preview').checked = health.dispatch_mode === 'editing_preview';
-    renderProfiles();
-    await refreshTray();
-    await refreshAudio();
-    await refreshIntegrations();
-    await refreshAutostart();
-    $('result').textContent = native ? '已開啟實機控制。請按實體按鍵操作；OBS、Discord 與 Streamlabs 按鍵需先在上方保存連線設定。' : '虛擬體驗只模擬動作，不會改動電腦。';
-    status(health.official_software.official_running ? '偵測到官方軟體同時執行。' : '設定已載入，選個動作開始吧。');
-  } catch { $('connection').textContent = '尚未連接'; $('signal').classList.remove('online'); status('請啟動 hub-daemon --serve，再按「重新連線」。', true); }
-  finally { lock(false); draw(); renderActions(); }
-}
-$('reload').onclick = connect;
-async function refreshTray() {
-  const { summary, device_discovery_available } = await api('tray/state'); trayPaused = summary.paused;
-  $('tray-modules').textContent = device_discovery_available ? `已連接 ${summary.modules_detected} 個模組` : '暫時無法確認模組，仍可暫停控制';
-  $('tray-official').textContent = summary.official_software_running ? '官方軟體也在執行，按鍵可能重複反應' : '官方軟體未執行，可安心控制';
-  $('tray-toggle').textContent = trayPaused ? '恢復控制' : '暫停控制';
-  $('tray-toggle').setAttribute('aria-pressed', String(trayPaused));
-  $('tray-toggle').disabled = busy || !connected || summary.is_shutting_down;
-  return summary;
-}
-setInterval(() => {
-  if (connected && !busy && !document.hidden) refreshTray().catch(() => {
-    $('tray-modules').textContent = '狀態暫時無法更新，請重新連線';
-    $('tray-toggle').disabled = true;
-  });
-}, 10000);
-$('tray-toggle').onclick = async () => {
-  if (busy || !connected) return; lock(true);
-  try { await api('tray/command', 'POST', { command: trayPaused ? 'resume' : 'pause' }); await refreshTray(); status(trayPaused ? '控制已暫停，所有按鍵已放開。' : '控制已恢復。'); }
-  catch (error) { status(error.message, true); } finally { lock(false); }
-};
-async function uploadIcon(file) {
-  if (!file || busy || !connected) return;
-  if (file.size > 65536) return status('圖片太大，請選擇 64 KB 以內的 PNG 或 GIF。', true);
-  const key = previewId(); lock(true); status('正在準備圖示…');
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+    let binary = ''; for (const byte of new Uint8Array(await file.arrayBuffer())) binary += String.fromCharCode(byte);
     const data_base64 = btoa(binary), picture = await api('display/preview', 'POST', { data_base64, width: 72, height: 72 });
     picture.data_base64 = data_base64;
     iconPreviews.delete(key); if (iconPreviews.size >= 32) iconPreviews.delete(iconPreviews.keys().next().value);
-    iconPreviews.set(key, picture); status(`圖示已準備好，共 ${picture.frame_count} 幀，顯示第一幀。`);
-  } catch { status('無法讀取圖片，請選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。', true); }
-  finally { lock(false); draw(); renderActions(); }
+    iconPreviews.set(key, picture); toast('可以預覽了。圖示沒有存起來，關掉這個分頁就會消失。');
+  } catch { toast('無法讀取圖片，請選擇 64 KB 以內、256 × 256 以內的 PNG 或 GIF。'); }
+  lastDeck = ''; refresh(); renderPanel();
 }
 // The part of a report that the engine needs for itself; a screen has to accept more than that.
 const reportHeaderBytes = 13;
-async function applyIcon() {
-  const picture = iconPreviews.get(previewId()), { model, index } = selected;
-  if (!picture || busy || !connected) return;
-  lock(true); status('正在同步到硬體螢幕…');
-  let text, failed = false;
+async function applyIcon(picture, model, slot_index) {
+  if (native || !connected) return;
   try {
-    // Asked again each time: a module can be moved or replaced while the page is open.
-    const { devices } = await api('devices');
-    screens = devices.filter(device => device.model === model && device.capabilities.output_report_bytes > reportHeaderBytes);
-    const device = screens.length > 1 ? screens.find(screen => screen.logical_id === chosenScreen) : screens[0];
-    if (!device) { failed = true; text = screens.length ? `找到 ${screens.length} 個 ${model} 螢幕，請先選擇要用哪一個，再按一次。` : `找不到 ${model} 的螢幕，請確認已接上後再試。`; }
-    else {
-      const result = await api('display/apply', 'POST', { logical_id: device.logical_id, model, slot_index: index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
-      text = result.status === 'synced' ? `已同步 ${result.frames} 幀至${native ? '' : '虛擬'}螢幕（送出 ${result.chunks_sent} 個封包）` : '畫面未變，命中快取略過重傳';
-      text += native && result.status === 'synced' ? '。請看一下積木，確認圖示有顯示。' : '。';
-      if (picture.frame_count > 1) text += '動畫目前只會顯示第一幀。';
-    }
-  } catch (error) { failed = true; text = error.detail || error.message; }
-  finally { lock(false); renderActions(); status(text, failed); }
+    const screens = (await api('devices')).devices.filter(d => d.model === model && d.capabilities.output_report_bytes > reportHeaderBytes), device = screens.length > 1 ? screens.find(s => s.logical_id === chosenScreen) : screens[0];
+    if (!device) return toast(screens.length ? '請先選擇要用哪一個螢幕。' : `找不到 ${model} 的螢幕。`);
+    const result = await api('display/apply', 'POST', { logical_id: device.logical_id, model, slot_index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
+    toast(result.status === 'synced' ? `已送 ${result.frames} 張到模擬螢幕（${result.chunks_sent} 個封包）` : '畫面沒有變，不用重送。');
+  } catch (error) { toast(error.detail || error.message); }
 }
-$('profiles').onchange = async () => {
-  lock(true); const next = structuredClone(config); next.active_profile_id = $('profiles').value; next.manual_profile_selection = true;
-  if (!next.active_profile_id) {
-    let number = next.profiles.length + 1;
-    while (next.profiles.some(p => p.id === `page-${number}`)) number++;
-    next.active_profile_id = `page-${number}`;
-    next.profiles.push({ id: next.active_profile_id, name: `設定頁 ${number}`, match_process: null, bindings: [] });
+
+/* ---------- trying: happens in this page only and never calls the engine ---------- */
+let run = 0, bubbleTimer = 0;
+const setMode = mode => {
+  if (recording || !connected || ui.mode === mode) return;
+  run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null;
+  ui.tryPage = config.active_profile_id; refresh(); renderPanel(true);
+};
+function report(id, who, text) {
+  const box = $('deckbox').querySelector(`[data-c="${id}"] .area`), stage = $('stage').getBoundingClientRect();
+  if (log[0]?.id === id && !id.startsWith('M4315')) log.shift();
+  log = [{ id, who, text }, ...log].slice(0, 6);
+  if (box) {
+    const r = box.getBoundingClientRect(), b = $('bubble'); b.textContent = text;
+    const half = Math.min(b.offsetWidth / 2 + 8, stage.width / 2); b.style.left = `${clamp(r.left + r.width / 2 - stage.left, half, stage.width - half)}px`; b.style.top = `${r.top - stage.top + 2}px`;
+    b.classList.add('on'); clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => b.classList.remove('on'), 1900);
+  } else toast(text);
+}
+async function runBinding(id) {
+  const b = find(id), who = b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
+  if (!b) return done('這顆還沒設定');
+  if (awaiting(b)) return done('匯入的設定還沒允許，不會執行');
+  const act = action => { const result = simulate(action, pc, config); if (result.page && trying()) ui.tryPage = result.page; done(result.text); return result; };
+  if (!b.action.steps) return act(b.action);
+  if (!b.action.steps.length) return done('還沒有步驟');
+  for (const step of b.action.steps) {
+    if (step.action) { if (act(step.action).stop) return; await new Promise(go => setTimeout(go, 350)); }
+    else { done(waitText(step.delay_ms)); await new Promise(go => setTimeout(go, step.delay_ms)); }
+    if (mine !== run) return;
   }
-  try { config = await api('config', 'PUT', next); renderProfiles(); status('已切換並儲存 ✓'); } catch (error) { $('profiles').value = config.active_profile_id; status(error.message, true); }
-  finally { lock(false); draw(); renderActions(); }
-};
-$('preview').onchange = async () => {
-  const enabled = $('preview').checked; lock(true);
-  try { await api('mode', 'POST', { mode: enabled ? 'editing_preview' : 'active' }); status(enabled ? '編輯保護已開啟' : '動作已啟用'); }
-  catch (error) { $('preview').checked = !enabled; status(error.message, true); } finally { lock(false); }
-};
-$('test').onclick = async () => {
-  if (!binding()) return status('先為這個控制鈕選一個動作。', true);
-  lock(true);
-  const kind = selected.model === 'M005S' ? 'move' : selected.model === 'M032LE' ? 'rotate' : 'press';
-  try {
-    const result = await api('simulate/event', 'POST', { model: selected.model, control_index: selected.index, kind, value: kind === 'move' ? 50 : 1 });
-    if (result.active_profile_id !== config.active_profile_id) { config = await api('config'); renderProfiles(); draw(); renderActions(); }
-    const control = document.querySelector(`.control[data-model="${selected.model}"][data-index="${selected.index}"]`);
-    control?.classList.add('lit'); setTimeout(() => control?.classList.remove('lit'), 900);
-    $('result').textContent = result.paused ? '控制已暫停，按鍵不會執行動作。' : result.preview ? '已收到！編輯保護中，僅亮燈預覽。按鍵已安全釋放。' : `${[...result.outcomes, ...(result.steps || []).map(s => ({ summary: `第 ${s.index + 1} 步：${s.summary}` }))].map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${profile().name}」` : o.summary).join('\n') || '此控制鈕尚未設定動作'}。按鍵已安全釋放。`;
-  } catch (error) { $('result').textContent = error.message; } finally { lock(false); }
-};
-async function saveRule(value) {
-  if (busy || !connected) return;
-  const name = value.trim();
-  if (name && !/^[^\\/:*?"<>|]+\.exe$/i.test(name)) return status('請輸入應用程式檔名，例如 obs64.exe。', true);
-  lock(true); const next = structuredClone(config); next.profiles.find(p => p.id === next.active_profile_id).match_process = name || null;
-  try { config = await api('config', 'PUT', next); renderProfiles(); status('應用程式綁定已儲存 ✓'); } catch (error) { status(error.message, true); } finally { lock(false); }
 }
+function renderTry(box) {
+  const meters = Object.entries(pc.volumes).map(([name, value]) => `<div class="meter">${icon(name === '麥克風' ? (pc.muted[name] ? 'mic-off' : 'mic') : pc.muted[name] ? 'volume-x' : 'volume-2', 19)}<span>${esc(name)}</span><progress max="100" value="${value}" aria-label="${esc(name)}音量"></progress><em>${pc.muted[name] ? '靜音' : `${value}%`}</em></div>`).join('');
+  const flag = (on, yes, no) => `<span class="${on ? 'on' : ''}">${on ? yes : no}</span>`;
+  box.innerHTML = head('試按中', '左邊的按鍵可以按、旋鈕可以轉。下面是模擬的電腦，不會動到你真正的電腦。', '') + (trayPaused || protectedMode ? '<p class="tip warn">現在真的按下按鍵不會有反應，因為控制暫停了或開著編輯保護。這裡先當作可以用。</p>' : '') +
+    `<div class="pc">${meters}<div class="flags">${flag(pc.playing, '正在播放', '沒在播放')}${flag(pc.live, '直播中', '沒在直播')}${flag(pc.record, '錄影中', '沒在錄影')}${pc.scene ? `<span>場景：${esc(pc.scene)}</span>` : ''}${pc.output ? `<span>聲音從：${esc(pc.output)}</span>` : ''}</div>${pc.note ? `<p class="note">${esc(pc.note)}</p>` : ''}</div>
+    <div class="block"><h3>剛剛發生</h3><ul class="log" aria-live="polite">${log.map(l => `<li><b>${esc(l.who)}</b>${esc(l.text)}</li>`).join('') || '<li><b>按鍵</b>點一下</li><li><b>旋鈕、滾輪</b>上下拖曳，或停在上面滾滑鼠</li><li><b>推桿</b>上下拖曳</li>'}</ul></div><button class="main wide" data-do="mode:edit">${icon('pen-line', 18)}回去改設定</button>`;
+}
+function turn(id, step) { turns[id] = (turns[id] || 0) + step; paintDeck(); runBinding(id); }
+
+/* ---------- pointer and keyboard on the deck ---------- */
+let drag = null, dragBlock = null;
+const hitAt = event => event.target.closest?.('.hit')?.dataset.c;
+const deckScale = () => $('deck').getScreenCTM().a;
+const isTurnable = id => /^M003K|^M032LE|^M131E/.test(id);
+function wireStage() {
+  const stage = $('stage');
+  stage.addEventListener('pointerdown', event => {
+    if (event.button || recording) return;
+    const id = hitAt(event), hold = event.target.closest?.('.hold')?.dataset.hold;
+    if (hold) { drag = { hold, x: event.clientX, y: event.clientY, scale: deckScale(), at: null }; $(`m-${hold}`).classList.add('lifted'); $(`m-${hold}`).parentElement.append($(`m-${hold}`)); }
+    else if (id && trying()) { drag = { id, x: event.clientX, y: event.clientY, from: faders[id] ?? 50, ran: null, moved: false }; stage.querySelector(`[data-c="${id}"]`).classList.add('down'); }
+  });
+  addEventListener('pointermove', event => {
+    if (!drag) return;
+    if (drag.hold) return moveModule(event);
+    if (drag.id.startsWith('M005S')) {
+      const value = clamp(Math.round(drag.from + (drag.y - event.clientY) / (deckScale() * 1.14)), 0, 100); if (value === (faders[drag.id] ?? 50)) return;
+      drag.moved = true; faders[drag.id] = value; paintDeck(); if (drag.ran === null || Math.abs(value - drag.ran) >= 10) { drag.ran = value; runBinding(drag.id); }
+    } else if (isTurnable(drag.id)) {
+      const moved = (drag.y - event.clientY) + (event.clientX - drag.x); if (Math.abs(moved) < 12) return;
+      drag.moved = true; drag.x = event.clientX; drag.y = event.clientY; turn(drag.id, moved > 0 ? 1 : -1);
+    }
+  });
+  const end = event => {
+    if (!drag) return; const { id, hold, moved, at } = drag; drag = null;
+    document.querySelectorAll('.hit.down').forEach(e => e.classList.remove('down'));
+    if (hold) { lastDeck = ''; if (event.type === 'pointerup' && at === 'off') takeOff(hold); else if (event.type === 'pointerup' && at) putDown(hold, at); else refresh(); }
+    else if (!moved && event.type === 'pointerup' && !id.startsWith('M005S')) runBinding(id);
+  };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  stage.addEventListener('wheel', event => { const id = hitAt(event); if (!trying() || !id || !isTurnable(id)) return; event.preventDefault(); if (event.timeStamp - (wireStage.last || 0) < 60) return; wireStage.last = event.timeStamp; turn(id, event.deltaY < 0 ? 1 : -1); }, { passive: false });
+  stage.addEventListener('click', event => { const id = hitAt(event), off = event.target.closest?.('.takeoff')?.dataset.off; if (off) takeOff(off); else if (id && !trying()) DO.select(id); });
+  stage.addEventListener('keydown', event => {
+    const id = hitAt(event), target = event.target, step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key], press = event.key === 'Enter' || event.key === ' ';
+    if (target.dataset?.off && press) { event.preventDefault(); return takeOff(target.dataset.off); }
+    if (target.dataset?.hold) {
+      const model = target.dataset.hold, way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
+      if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); takeOff(model); }
+      if (way) { event.preventDefault(); putDown(model, layout.at[model].map((n, i) => n + way[i])); }
+      return;
+    }
+    if (!id) return;
+    if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) runBinding(id); } else DO.select(id); }
+    else if (step && trying() && !id.startsWith('M4315')) { event.preventDefault(); if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step); }
+  });
+  // A block can be dragged straight onto a control.
+  const mark = target => { document.querySelectorAll('.hit.drop').forEach(e => e.classList.remove('drop')); target?.classList.add('drop'); };
+  stage.addEventListener('dragover', event => { const hit = event.target.closest?.('.hit'); mark(dragBlock && hit); if (dragBlock && hit) event.preventDefault(); });
+  stage.addEventListener('drop', event => { const id = hitAt(event), block = dragBlock; mark(); dragBlock = null; if (!id || !block || trying()) return; event.preventDefault(); DO.select(id); choose(ACTIONS[block]); });
+  addEventListener('dragstart', event => { const tile = event.target.closest?.('[data-drag]'); if (tile) { dragBlock = tile.dataset.drag; event.dataTransfer.setData('text/plain', tile.textContent); } });
+  addEventListener('dragend', () => { dragBlock = null; mark(); });
+}
+
+/* ---------- where the modules sit ---------- */
+function moveModule(event) {
+  const { hold: model, scale } = drag, [x, y] = layout.at[model], [cols, rows] = grid(layout), { w, h } = MODULES[model];
+  const left = x + (event.clientX - drag.x) / scale / 100, top = y + (event.clientY - drag.y) / scale / 100, middle = [left + w / 2, top + h / 2];
+  $(`m-${model}`).setAttribute('transform', `translate(${left * 100} ${top * 100})`);
+  drag.at = middle[0] < 0 || middle[1] < 0 || middle[0] > cols || middle[1] > rows ? 'off' : w > cols || h > rows ? null : [clamp(Math.round(left), 0, cols - w), clamp(Math.round(top), 0, rows - h)];
+  const landing = $('landing'); landing.setAttribute('visibility', Array.isArray(drag.at) ? 'visible' : 'hidden');
+  if (Array.isArray(drag.at)) for (const [name, value] of [['x', drag.at[0] * 100 + 4], ['y', drag.at[1] * 100 + 4], ['width', w * 100 - 8], ['height', h * 100 - 8]]) landing.setAttribute(name, value);
+}
+const names = models => models.map(m => MODULES[m].name).join('、');
+function layoutChanged(text) { layoutStored = saveLayout(layout); refresh(); renderPanel(); if (text) toast(text); }
+function putDown(model, at) { const off = at ? putAt(layout, model, at) : putAnywhere(layout, model); if (off === null) return refresh(); layoutChanged(off.length ? `${MODULES[model].name}放上去了，${names(off)}先拿下來` : ''); }
+function takeOff(model) { delete layout.at[model]; layoutChanged(`${MODULES[model].name}拿下來了`); }
+
+/* ---------- pages ---------- */
+function newPage() {
+  let number = config.profiles.length + 1;
+  while (config.profiles.some(p => p.id === `page-${number}`)) number++;
+  change(next => { next.profiles.push({ id: `page-${number}`, name: `新的一組 ${number}`, match_process: null, bindings: [] }); next.active_profile_id = `page-${number}`; }, { select: true });
+}
+function selectPage(id) {
+  if (trying() || recording || !connected) return;
+  ui.pending = null; ui.step = null; ui.picking = false;
+  if (!id) newPage();
+  else if (id !== config.active_profile_id) { config.active_profile_id = id; manualPage = true; typingKey = null; queueSave(); refresh(); }
+  renderPanel();
+}
+function renderPageTool() {
+  const p = page(), only = config.profiles.length < 2;
+  $('page-title').textContent = pageName(p);
+  if (document.activeElement !== $('page-name')) $('page-name').value = pageName(p);
+  if (document.activeElement !== $('match-process')) $('match-process').value = p.match_process || '';
+  $('rule-error').textContent = ''; $('clear-rule').disabled = !p.match_process;
+  $('rule-list').replaceChildren(...config.profiles.filter(q => q.match_process).map(q => make('li', {}, make('b', { textContent: q.match_process }), '→', pageName(q))));
+  $('page-delete').disabled = only; $('page-delete-note').textContent = only ? '這是最後一組，不能刪除。' : '刪掉後，可以按「復原」拿回來。';
+  $('test-foreground').disabled = $('leave-foreground').disabled = $('foreground-process').disabled = native || !connected;
+}
+function saveRule(value) {
+  const name = value.trim();
+  if (name && !/^[^\\/:*?"<>|]+\.exe$/i.test(name)) return void ($('rule-error').textContent = '請只填程式的檔名，結尾是 .exe，例如 obs64.exe。');
+  const taken = name && config.profiles.find(p => p.id !== config.active_profile_id && p.match_process?.toLowerCase() === name.toLowerCase());
+  if (taken) return void ($('rule-error').textContent = `「${pageName(taken)}」已經用了這個程式。請先到那一組取消。`);
+  change(next => { next.profiles.find(p => p.id === next.active_profile_id).match_process = name || null; }); renderPanel();
+}
+$('page-name').onchange = () => { const name = $('page-name').value.trim(); if (name) change(next => { next.profiles.find(p => p.id === next.active_profile_id).name = name === '我的日常' ? 'Default' : name; }); renderPanel(); };
+$('page-delete').onclick = () => {
+  if (config.profiles.length < 2) return;
+  const gone = config.active_profile_id, name = pageName(page()), used = config.profiles.some(p => p.id !== gone && p.bindings.some(b => (b.action.steps?.map(s => s.action) || [b.action]).some(a => a?.type === 'switch_profile' && a.profile_id === gone)));
+  change(next => { next.profiles = next.profiles.filter(p => p.id !== gone); next.active_profile_id = next.profiles[0].id; }, { select: true });
+  renderPanel(); toast(`已刪除「${name}」。${used ? '有按鍵原本會換到這一組，現在不會有作用。' : '按「復原」可以拿回來。'}`);
+};
 $('match-process').onchange = () => saveRule($('match-process').value);
 $('use-obs').onclick = () => saveRule('obs64.exe');
 $('use-chrome').onclick = () => saveRule('chrome.exe');
 $('clear-rule').onclick = () => saveRule('');
 async function foreground(process_name) {
-  lock(true);
-  try { await api('simulate/foreground', 'POST', { process_name }); config = await api('config'); renderProfiles(); draw(); renderActions(); $('foreground-result').textContent = `目前使用「${profile().name === 'Default' ? '我的日常' : profile().name}」`; }
+  if (native || busy || !connected) return;
+  await settled(); lock(true);
+  try { await api('simulate/foreground', 'POST', { process_name }); adopt(await api('config')); $('foreground-result').textContent = `現在用的是「${pageName(page())}」`; }
   catch (error) { $('foreground-result').textContent = error.message; } finally { lock(false); }
 }
-$('test-foreground').onclick = () => foreground($('foreground-process').value || $('match-process').value);
+$('test-foreground').onclick = () => foreground($('foreground-process').value.trim() || $('match-process').value.trim() || null);
 $('leave-foreground').onclick = () => foreground(null);
-let importReviewId = null;
-let importGeneration = 0;
-let importSaving = false;
-function clearImportReview() {
-  importReviewId = null;
-  $('import-review').hidden = true;
-  $('import-risks').replaceChildren();
+
+/* ---------- connecting and keeping up to date ---------- */
+function adopt(latest) {
+  if (confirmed && latest.revision !== confirmed.revision) undoStack.length = 0;
+  confirmed = latest; config = structuredClone(latest); ui.pending = null; ui.step = null; refresh(); renderPanel();
 }
-$('import-open').onclick = () => {
-  if (busy || !connected) return;
-  clearImportReview(); $('import-file').value = '';
-  $('import-status').textContent = '尚未選擇設定檔。';
-  $('import-dialog').showModal();
+function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
+async function refreshDevices() { try { devices = (await api('devices')).devices; devicesKnown = true; } catch (error) { if (error.offline) throw error; devicesKnown = false; } }
+async function connect() {
+  if (connect.running) return; connect.running = true;
+  try {
+    const [health, data] = await Promise.all([api('health'), api('config')]);
+    native = health.mode === 'native'; version = health.version; protectedMode = health.dispatch_mode === 'editing_preview';
+    const lost = dirty; dirty = false; clearTimeout(saveTimer); undoStack.length = 0;
+    await Promise.all([refreshDevices(), refreshTray()]); protectedMode &&= !trayPaused;
+    connected = true; $('preview').checked = protectedMode;
+    $('about-version').textContent = `版本 ${version}，${native ? '實機探索模式' : '虛擬體驗模式'}`;
+    $('foreground-note').textContent = native ? '這個功能只有虛擬體驗能用。實機模式會自己看你正在用哪個程式。' : '假裝換到某個程式，看看會換成哪一組。';
+    adopt(data); status(lost ? '剛才最後一步沒有存到，請再做一次。' : '設定已載入', lost); lock(false);
+    await Promise.all([refreshAudio(), refreshIntegrations(), refreshAutostart()]); renderPanel();
+  } catch { connected = false; } finally { refresh.started = true; connect.running = false; refresh(); lock(false); }
+}
+$('reload').onclick = async () => { await settled(); await connect(); if (connected) toast('已重新連線。'); };
+async function refreshTray() {
+  const { summary, device_discovery_available } = await api('tray/state'); trayPaused = summary.paused; refresh.official = summary.official_software_running;
+  $('tray-modules').textContent = device_discovery_available ? `引擎找到 ${summary.modules_detected} 個裝置（包含底座）` : '暫時無法確認模組，仍可暫停控制';
+  $('tray-official').textContent = summary.official_software_running ? '官方軟體也在執行，按鍵可能重複反應。' : '官方軟體沒有在執行。';
+  $('tray-toggle').innerHTML = icon(trayPaused ? 'play' : 'pause', 16); $('tray-toggle').append(trayPaused ? '恢復控制' : '暫停控制');
+  $('tray-toggle').setAttribute('aria-pressed', String(trayPaused)); refreshTray.closing = summary.is_shutting_down;
+}
+// Never while trying: trying does not talk to the engine.
+setInterval(async () => {
+  if (document.hidden || busy || recording || trying() || drag) return;
+  if (!connected) return connect();
+  try {
+    await Promise.all([refreshTray(), refreshDevices()]);
+    const latest = await api('config'), typing = document.activeElement?.closest('#panel') && document.activeElement.matches('input,select,textarea');
+    if (trying() || recording || drag) return;
+    if (!dirty && !sending && !typing && !ui.pending && (latest.revision !== confirmed.revision || latest.active_profile_id !== config.active_profile_id)) adopt(latest); else refresh();
+  } catch { /* engineDown has said so */ }
+}, 10000);
+/** While a service request runs, the static tools wait. Editing keys does not use this. */
+function lock(value) {
+  busy = value;
+  for (const element of $('tools').querySelectorAll('button:not(.back),input,textarea')) element.disabled = value || !connected || element.dataset.boundary === 'true';
+  $('tray-toggle').disabled = value || !connected || !!refreshTray.closing; $('reload').disabled = value;
+  for (const [app, secret] of secrets) $(`${app}-${secret}`).disabled = value || !connected || $(`${app}-clear`).checked;
+  if (config) { renderPageTool(); renderTest(); }
+}
+$('tray-toggle').onclick = async () => {
+  if (busy || !connected) return; lock(true);
+  try { await api('tray/command', 'POST', { command: trayPaused ? 'resume' : 'pause' }); await refreshTray(); toast(trayPaused ? '控制已暫停，所有按鍵已放開。' : '控制已恢復。'); }
+  catch (error) { toast(error.message); } finally { lock(false); refresh(); }
 };
+$('preview').onchange = async () => {
+  const enabled = $('preview').checked; lock(true);
+  try { await api('mode', 'POST', { mode: enabled ? 'editing_preview' : 'active' }); protectedMode = enabled; toast(enabled ? '編輯保護已開啟' : '編輯保護已關閉，按鍵會執行動作'); }
+  catch (error) { $('preview').checked = !enabled; toast(error.message); } finally { lock(false); refresh(); }
+};
+function renderTest() {
+  $('test').disabled = busy || !connected || native || !ui.sel;
+  $('test-note').textContent = native ? '只有虛擬體驗能用。實機模式請直接按裝置上的按鍵。' : ui.sel ? `把「${controlName(ui.sel)}」送給虛擬引擎處理一次，看它收到什麼。不會動到你的電腦，但可能會切換按鍵組。` : '先在圖上點一顆，再回來測試。不會動到你的電腦。';
+}
+$('test').onclick = async () => {
+  if (native || busy || !connected || !ui.sel) return;
+  await settled(); if (!find(ui.sel)) return void ($('result').textContent = '這顆還沒設定動作。');
+  lock(true);
+  const { model, index: control_index } = parseCid(ui.sel), kind = model === 'M005S' ? 'move' : model === 'M032LE' ? 'rotate' : 'press';
+  try {
+    const result = await api('simulate/event', 'POST', { model, control_index, kind, value: kind === 'move' ? 50 : 1 });
+    if (result.active_profile_id !== config.active_profile_id) adopt(await api('config'));
+    $('result').textContent = result.paused ? '控制已暫停，按鍵不會執行動作。' : result.preview ? '已收到。編輯保護中，不執行動作。' : `${[...result.outcomes, ...(result.steps || []).map(s => ({ summary: `第 ${s.index + 1} 步：${s.summary}` }))].map(o => o.summary.startsWith('switched profile to ') ? `已切換到「${pageName(page())}」` : o.summary).join('\n') || '這顆還沒設定動作'}\n按鍵已安全釋放。`;
+  } catch (error) { $('result').textContent = error.detail || error.message; } finally { lock(false); }
+};
+
+/* ---------- sharing ---------- */
+let importReviewId = null, importGeneration = 0, importSaving = false;
+function clearImportReview() { importReviewId = null; $('import-review').hidden = true; $('import-risks').replaceChildren(); }
+$('import-open').onclick = () => { if (busy || !connected) return; clearImportReview(); $('import-file').value = ''; $('import-status').textContent = '尚未選擇設定檔。'; $('import-dialog').showModal(); };
 $('import-close').onclick = () => $('import-dialog').close();
 $('import-dialog').addEventListener('cancel', event => { if (importSaving) event.preventDefault(); });
 $('import-dialog').addEventListener('close', () => { importGeneration++; clearImportReview(); });
@@ -553,12 +773,8 @@ $('import-file').onchange = async () => {
     if (generation !== importGeneration || !$('import-dialog').open) return;
     importReviewId = review.review_id;
     const report = review.report;
-    $('import-summary').textContent = `${report.safe_everyday_count} 顆安全按鍵可直接使用；${report.requires_consent_items.length} 顆涉及開啟外部程式或控制其他軟體，需要您確認。`;
-    for (const item of report.requires_consent_items) {
-      const row = document.createElement('li');
-      row.textContent = `「${item.profile_name}」${item.position.zh_tw}「${item.label}」：` + item.risks.map(risk => `${risk.step ? `第 ${risk.step} 步：` : ''}${risk.action.zh_tw}${risk.target ? `（${risk.target}）` : ''}`).join('；');
-      $('import-risks').append(row);
-    }
+    $('import-summary').textContent = `${report.safe_everyday_count} 顆安全按鍵可直接使用；${report.requires_consent_items.length} 顆涉及開啟外部程式或控制其他軟體，需要你確認。`;
+    for (const item of report.requires_consent_items) $('import-risks').append(make('li', { textContent: `「${item.profile_name}」${item.position.zh_tw}「${item.label}」：` + item.risks.map(risk => `${risk.step ? `第 ${risk.step} 步：` : ''}${risk.action.zh_tw}${risk.target ? `（${risk.target}）` : ''}`).join('；') }));
     $('import-ignored').textContent = report.ignored_items.length ? `${report.ignored_items.length} 顆重複或無法使用的按鍵會略過。` : '';
     $('import-status').textContent = '檢查完成，請在十分鐘內選擇匯入方式。';
     $('import-review').hidden = false;
@@ -566,40 +782,36 @@ $('import-file').onchange = async () => {
 };
 async function commitImport(decision) {
   if (!importReviewId || importSaving || busy || !connected) return;
-  const review_id = importReviewId;
+  const review_id = importReviewId, parts = ['import-safe', 'import-all', 'import-file', 'import-close'];
   importSaving = true; lock(true);
-  for (const id of ['import-safe', 'import-all', 'import-file', 'import-close']) $(id).disabled = true;
-  $('import-status').textContent = '正在加入設定頁…';
+  for (const id of parts) $(id).disabled = true;
+  $('import-status').textContent = '正在加入按鍵組…';
   try {
-    const result = await api('profiles/import/commit', 'POST', { review_id, decision, conflict_policy: 'rename_on_conflict' });
-    config = result.config; renderProfiles(); draw(); renderActions();
-    $('sharing-status').textContent = `已加入 ${result.profiles.length} 個設定頁，略過 ${result.skipped_count} 顆需確認的按鍵。原設定頁已保留，可從「目前設定頁」切換。`;
+    await settled();
+    const before = snapshot(), result = await api('profiles/import/commit', 'POST', { review_id, decision, conflict_policy: 'rename_on_conflict' });
+    confirmed = result.config; config = structuredClone(confirmed); undoStack.push(before); typingKey = null; refresh(); renderPanel();
+    $('sharing-status').textContent = `已加入 ${result.profiles.length} 組，略過 ${result.skipped_count} 顆需確認的按鍵。原本的都還在，可以從按鍵組切換。`;
     $('import-dialog').close();
-  } catch {
-    clearImportReview();
-    $('import-status').textContent = '未能完成匯入。請重新選擇檔案檢查，再試一次。';
-  } finally {
-    importSaving = false; lock(false);
-    for (const id of ['import-safe', 'import-all', 'import-file', 'import-close']) $(id).disabled = false;
-  }
+  } catch { clearImportReview(); $('import-status').textContent = '未能完成匯入。請重新選擇檔案檢查，再試一次。'; }
+  finally { importSaving = false; lock(false); for (const id of parts) $(id).disabled = false; }
 }
 $('import-safe').onclick = () => commitImport('safe_only');
 $('import-all').onclick = () => commitImport('approve_all');
 function download(data, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = name;
+  const link = make('a', { href: url, download: name });
   document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 $('export-clean').onclick = async () => {
   if (busy || !connected) return;
-  lock(true);
-  try {
-    const result = await api('config/export');
-    download(result.config, 'masterhub-clean.json');
-    $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處私密欄位。分享前請再確認檔案內容。`;
-  } catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
+  await settled(); lock(true);
+  try { const result = await api('config/export'); download(result.config, 'masterhub-clean.json'); $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處私密欄位。分享前請再確認檔案內容。`; }
+  catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
   finally { lock(false); }
 };
+
+/* ---------- other programs ---------- */
+const secrets = [['obs', 'password'], ['discord', 'token'], ['streamlabs', 'token']];
 const connectionTexts = {
   obs: { ready: '已連接 OBS，可以使用直播按鍵。', connecting: '正在連接 OBS…', disconnected: '尚未連接 OBS。', auth_failed: '密碼不符，請重新填入 OBS 顯示的密碼。' },
   discord: { ready: '已連接 Discord，可以使用語音按鍵。', connecting: '正在連接 Discord…', disconnected: '尚未連接 Discord。', auth_failed: '' },
@@ -610,7 +822,7 @@ let connectionTimer;
 async function refreshIntegrations(checks = 5) {
   clearTimeout(connectionTimer);
   try {
-    const result = await api('integrations/status');
+    const result = integrations = await api('integrations/status');
     if (document.activeElement !== $('obs-port')) $('obs-port').value = result.obs.port;
     if (document.activeElement !== $('discord-id') && result.discord.application_id) $('discord-id').value = result.discord.application_id;
     for (const [app, secret] of secrets) {
@@ -619,16 +831,13 @@ async function refreshIntegrations(checks = 5) {
       const text = enabled === false ? '目前沒有開啟這項連線。' : app === 'discord' && !token_configured ? '還沒有權杖，所以不會連接 Discord。' : connectionTexts[app][state] ?? '請重新查看連線狀態。';
       $(`${app}-status`).textContent = [text, last_error].filter(Boolean).join(' ');
     }
-    if (checks > 0 && secrets.some(([app]) => result[app].state === 'connecting')) connectionTimer = setTimeout(() => { if (connected) refreshIntegrations(checks - 1); }, 1500);
+    if (checks > 0 && secrets.some(([app]) => result[app].state === 'connecting')) connectionTimer = setTimeout(() => { if (connected && !trying()) refreshIntegrations(checks - 1); }, 1500);
   } catch { for (const [app] of secrets) $(`${app}-vault`).textContent = '無法讀取憑證保管庫，請確認 Windows 權限。'; }
 }
 async function saveConnection(app, body, failed) {
   lock(true); $(`${app}-status`).textContent = '正在保存…';
-  try {
-    await api(`integrations/${app}/config`, 'PUT', body);
-    $(`${app}-clear`).checked = false;
-    await refreshIntegrations();
-  } catch (error) { $(`${app}-status`).textContent = error.detail || failed; }
+  try { await api(`integrations/${app}/config`, 'PUT', body); $(`${app}-clear`).checked = false; await refreshIntegrations(); }
+  catch (error) { $(`${app}-status`).textContent = error.detail || failed; }
   finally { lock(false); }
 }
 $('obs-refresh').onclick = () => refreshIntegrations();
@@ -648,12 +857,14 @@ for (const [app, secret] of secrets) {
   };
 }
 for (const app of ['discord', 'streamlabs']) $(`${app}-off`).onclick = () => { if (!busy && connected) saveConnection(app, { enabled: false }, '未能停止連線，請重新連線後再試。'); };
+
+/* ---------- this computer ---------- */
 // Shows what Windows has, which can differ from what was asked for.
 function showAutostart(state) {
   const input = $('autostart');
   input.checked = state === 'enabled';
   // `lock` leaves a control with a boundary switched off.
-  input.dataset.boundary = String(state === 'unsupported' || state === 'unknown');
+  input.dataset.boundary = String(state === 'unsupported' || state === 'unknown'); input.disabled = busy || !connected || input.dataset.boundary === 'true';
   $('autostart-status').textContent = ({
     enabled: '已開啟。下次登入時會在背景啟動，不需要保留任何視窗；要結束時，請用右下角的系統匣圖示。',
     disabled: '目前關閉，需要時再自己開啟程式。',
@@ -670,10 +881,8 @@ $('autostart').onchange = async () => {
   if (busy || !connected) { $('autostart').checked = !enabled; return; }
   lock(true); $('autostart-status').textContent = '正在儲存…';
   try { showAutostart((await api('autostart', 'PUT', { enabled })).status); }
-  catch (error) {
-    await refreshAutostart();
-    $('autostart-status').textContent = `沒有變更成功。${error.detail || '請確認程式仍在執行，再試一次。'}`;
-  } finally { lock(false); }
+  catch (error) { await refreshAutostart(); $('autostart-status').textContent = `沒有變更成功。${error.detail || '請確認程式仍在執行，再試一次。'}`; }
+  finally { lock(false); }
 };
 const permissionTexts = {
   network: '使用網路：可以把資料傳出去或下載內容', launch_process: '啟動程式：可以執行這台電腦上的其他程式',
@@ -696,7 +905,7 @@ $('plugin-inspect').onclick = async () => {
       `名稱：${plugin.name}（版本 ${plugin.version}）`, `提供 ${plugin.action_count} 個動作`,
       ...plugin.permissions.map(permission => `要求權限－${permissionTexts[permission] || permission}`),
       ...(plugin.permissions.length ? [] : ['沒有要求任何權限']),
-      ...(plugin.requires_user_approval ? ['使用前需要您同意一次；外掛不能替自己同意'] : []),
+      ...(plugin.requires_user_approval ? ['使用前需要你同意一次；外掛不能替自己同意'] : []),
       '以上是作者自己的說明，不保證外掛實際的行為'
     ]) $('plugin-report').append(make('li', { textContent: line }));
   } catch (error) { $('plugin-status').textContent = `未通過檢查。${error.detail || '請確認程式仍在執行，再試一次。'}`; }
@@ -709,4 +918,49 @@ $('diagnostics').onclick = async () => {
   catch { $('diagnostics-status').textContent = '無法產生報告，請按「重新連線」後再試。'; }
   finally { lock(false); }
 };
-draw(); renderActions(); connect();
+async function loadNotice() {
+  try { const response = await fetch(`${API_BASE}/notice.txt`); if (!response.ok) throw new Error(); $('notice-text').textContent = await response.text(); }
+  catch { $('notice-text').textContent = '讀不到授權聲明。同樣的內容放在安裝資料夾的 NOTICE.md。'; }
+}
+
+/* ---------- buttons ---------- */
+function goTo(view) {
+  if (ui.view === 'arrange' && view !== 'arrange') layoutBefore = null;
+  if (view === 'arrange') layoutBefore ||= structuredClone(layout);
+  if (trying()) setMode('edit');
+  Object.assign(ui, { view, picking: false, pending: null, step: null, swap: null, query: '' });
+  refresh(); renderPanel(true); if (view === 'about') loadNotice();
+}
+const DO = {
+  view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
+  select: id => { ui.sel = id; goTo('control'); }, module: model => { ui.module = model; goTo('module'); },
+  links: () => { ui.adv = true; goTo('links'); }, reconnect: connect, mode: setMode, page: selectPage, undo,
+  level: level => { ui.adv = level === 'adv'; if (!ui.adv && ['links', 'share', 'plugin', 'computer', 'later', 'about'].includes(ui.view)) ui.view = 'home'; if (!ui.adv && ui.step !== null) ui.step = null; refresh(); renderPanel(); },
+  choose: id => choose(ACTIONS[id]), repick: () => { ui.picking = true; ui.query = ''; renderPanel(true); }, unpick: () => { ui.picking = false; ui.step = null; renderPanel(true); }, unpend: () => { ui.pending = null; renderPanel(true); },
+  accept: () => { const { action, adding } = ui.pending, wrong = problem(action, config); if (wrong) return void ($('field-error').textContent = wrong); accept(action, adding); },
+  allow: () => { change(next => { const b = next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel); b.awaiting_import_consent = false; if (b.action.steps) b.action.awaiting_import_consent = false; }); renderPanel(); },
+  once: () => { run++; pc = newComputer(); runBinding(ui.sel); },
+  swap: i => { ui.swap = Number(i); ui.step = 'add'; ui.query = ''; renderPanel(true); },
+  step: which => { ui.swap = null; ui.step = which === 'add' ? 'add' : ui.step === Number(which) ? null : Number(which); ui.query = ''; renderPanel(which === 'add'); },
+  move: (i, by) => { const from = Number(i), to = from + Number(by); ui.step = null; editSteps(steps => { [steps[from], steps[to]] = [steps[to], steps[from]]; }); },
+  drop: i => { ui.step = null; editSteps(steps => steps.splice(Number(i), 1)); }, delay: () => editSteps(steps => steps.push({ delay_ms: 500 })),
+  single: () => { const first = find(ui.sel).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(ui.sel)); bind(ui.sel, first); if (keep) { config.profiles.find(p => p.id === config.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel).awaiting_import_consent = true; } renderPanel(); },
+  set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; }); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
+  put: model => putDown(model), off: takeOff, base: way => { if (layout.standing !== (way === 'standing')) { const before = Object.keys(layout.at); turnBase(layout); const off = before.filter(m => !layout.at[m]); layoutChanged(off.length ? `${names(off)}放不下，先拿下來` : ''); } },
+  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(); layoutChanged(what === 'back' ? '已回到調整前的樣子' : '已回到預設的位置'); }
+};
+document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (name !== 'reconnect' && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
+document.addEventListener('input', event => {
+  if (event.target.id === 'find') { ui.query = event.target.value; filterTiles(); }
+  if (event.target.id === 'label') { const label = event.target.value, id = ui.sel; change(next => { next.profiles.find(p => p.id === next.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === id).label = label; }, { typing: `label:${pageId()}:${id}`, delay: 400 }); touchHeader(); }
+});
+document.addEventListener('focusout', event => { if (event.target.id === 'label') typingKey = null; });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && trying()) setMode('edit');
+  if (event.key === 'Enter' && event.target.matches?.('#fields input') && ui.pending) { event.target.dispatchEvent(new Event('change')); DO.accept(); }
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z' && !event.target.matches?.('input,textarea')) { event.preventDefault(); undo(); }
+});
+$('undo').onclick = undo; $('profiles').onchange = () => selectPage($('profiles').value);
+$('undo').innerHTML = `${icon('undo-2', 17)}復原`; $('tool-back').innerHTML = `${icon('arrow-left', 18)}返回`;
+document.body.insertAdjacentHTML('afterbegin', definitions());
+wireStage(); lock(false); refresh(); connect();

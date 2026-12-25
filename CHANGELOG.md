@@ -6,7 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Rebuilt the browser console around a picture of one base with its modules, in an easy and an advanced view: block picker, page thumbnails, ready-made sets, undo, and a queue that reports a change as saved only after the engine confirmed it. All former settings moved to the advanced view ([old-to-new map](docs/ui-redesign/feature-map.md)).
+- The console no longer offers sending icons to a real screen; that waits for hardware verification. The API is unchanged.
+
 ### Added
+- Arranging modules on the base (lying or standing), remembered in the browser only; modules that are not connected are shown beside the base.
+- Trying controls inside the page, simulated from the saved settings without any request to the engine.
+- `NOTICE.md` with the licences of the HubDeck pictures and Lucide icons, in the portable package and in the console's 關於 view.
 - **Modular 14-crate pure-Rust workspace**:
   - `hub-hal`: dynamic HID capability abstraction, `config/quirks.toml` loader, and built-in 6-module `VirtualHubTransport`.
   - `hub-modules`: 6-module `ModuleRegistry`, dynamic `ReportChunker` (64/320+ byte report slicing), LED target type mapping (`0=Base / 1=Fader / 2=Knob`), `MultiFaderPickupManager` soft-takeover filter, and `DisplaySyncPipeline` with frame cache.

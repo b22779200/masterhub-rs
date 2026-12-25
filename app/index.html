@@ -1,28 +1,97 @@
 <!doctype html>
 <html lang="zh-Hant">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MasterHub · 我的控制桌</title><link rel="stylesheet" href="app.css"><script type="module" src="app.js"></script></head>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MasterHub · 我的控制桌</title>
+<link rel="icon" href="device/dial-0.webp">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
 <body>
-<header><a class="brand" href="/">m<span>h</span><small>MASTERHUB<br>我的控制桌</small></a><div class="connection"><i id="signal"></i><span id="connection">正在連接控制桌…</span></div><button id="reload" class="quiet">重新連線</button></header>
-<main>
-<section class="tray-strip" aria-label="系統匣快捷狀態"><span id="tray-modules">正在確認模組…</span><span id="tray-official" role="status"></span><button id="tray-toggle" disabled>暫停控制</button></section>
-<section class="intro"><div><p class="eyebrow">讓每個動作，都順手。</p><h1>你的桌面，你來決定。</h1><p>點選積木上的控制鈕，再為它選一個動作。設定會自動儲存。</p></div><label class="profile-label">目前設定頁<select id="profiles" disabled aria-label="目前設定頁"></select></label></section>
-<details class="profile-rules"><summary>設定頁管理 · 綁定應用程式自動切換</summary><p>開啟指定的程式時，自動換到目前設定頁；離開後回到最後手動選擇的設定頁。</p><label>應用程式檔名<input id="match-process" placeholder="例如 obs64.exe" list="common-apps" disabled></label><datalist id="common-apps"><option value="obs64.exe"><option value="chrome.exe"><option value="Discord.exe"></datalist><div class="rule-buttons"><button id="use-obs" disabled>直播用 OBS</button><button id="use-chrome" disabled>瀏覽網頁</button><button id="clear-rule" disabled>取消綁定</button></div><label>想體驗哪個程式？<input id="foreground-process" placeholder="例如 obs64.exe" disabled></label><div class="rule-buttons"><button id="test-foreground" disabled>模擬切換前景程式</button><button id="leave-foreground" disabled>模擬離開程式</button></div><p id="foreground-result" role="status"></p></details>
-<section class="settings-tools" aria-label="分享設定、直播連線與日常工具">
-<section class="sharing-card" aria-labelledby="sharing-title"><h2 id="sharing-title">把好用的設定帶過來</h2><p>匯入前先看清楚每顆按鍵會做什麼。同名設定頁會另存一份。</p><div class="rule-buttons"><button id="export-clean" disabled>匯出乾淨設定檔</button><button id="import-open" disabled>安全匯入設定檔</button></div><p id="sharing-status" role="status"></p></section>
-<section class="obs-card" aria-labelledby="obs-title"><h2 id="obs-title">OBS 本機連線設定</h2><p>在 OBS 的「工具 → WebSocket 伺服器設定」開啟連線，填入相同的連接埠與密碼。</p><form id="obs-form"><label>這台電腦的連接埠<span class="port-row"><span>127.0.0.1 :</span><input id="obs-port" type="number" min="1" max="65535" value="4455" required disabled></span></label><label>連線密碼<input id="obs-password" type="password" autocomplete="new-password" placeholder="留空保留已保存的密碼" disabled></label><label class="clear-password"><input id="obs-clear" type="checkbox" disabled>清除已保存的密碼</label><div class="rule-buttons"><button id="obs-save" type="submit" disabled>保存並連線</button><button id="obs-refresh" type="button" disabled>查看連線狀態</button></div></form><p id="obs-vault" role="status">正在確認密碼保存狀態…</p><p id="obs-status" role="status"></p></section>
-<section class="app-card" aria-labelledby="discord-title"><h2 id="discord-title">Discord 語音連線設定</h2><p>需要您自己在 Discord 開發者網站建立的應用程式，以及有語音控制授權的權杖。Discord 只開放給核准的夥伴，其他人只能用自己應用程式的測試帳號。</p><p>沒有權杖也能控制：先在 Discord 的「按鍵綁定」設好快捷鍵，再為積木選「快捷鍵」動作。</p><form id="discord-form"><label>應用程式編號<input id="discord-id" inputmode="numeric" pattern="[0-9]+" maxlength="20" autocomplete="off" required disabled></label><label>權杖<input id="discord-token" type="password" autocomplete="new-password" placeholder="留空保留已保存的權杖" disabled></label><label class="clear-password"><input id="discord-clear" type="checkbox" disabled>清除已保存的權杖</label><div class="rule-buttons"><button id="discord-save" type="submit" disabled>保存並連線</button><button id="discord-off" type="button" disabled>停止連線</button></div></form><p id="discord-vault" role="status">正在確認權杖保存狀態…</p><p id="discord-status" role="status"></p></section>
-<section class="app-card" aria-labelledby="streamlabs-title"><h2 id="streamlabs-title">Streamlabs 本機連線設定</h2><p>先開啟這台電腦的 Streamlabs Desktop，再按「保存並連線」。通常不需要權杖，留空即可。</p><form id="streamlabs-form"><label>權杖（通常不用填）<input id="streamlabs-token" type="password" autocomplete="new-password" placeholder="留空即可" disabled></label><label class="clear-password"><input id="streamlabs-clear" type="checkbox" disabled>清除已保存的權杖</label><div class="rule-buttons"><button id="streamlabs-save" type="submit" disabled>保存並連線</button><button id="streamlabs-off" type="button" disabled>停止連線</button></div></form><p id="streamlabs-vault" role="status">正在確認權杖保存狀態…</p><p id="streamlabs-status" role="status"></p></section>
-<section class="plugin-card" aria-labelledby="plugin-title"><h2 id="plugin-title">第三方外掛安全預覽</h2><p>貼上外掛作者提供的清單（JSON），先看看它想要哪些權限。這裡只檢查文字，不會下載、安裝或執行外掛。</p><label>外掛清單內容<textarea id="plugin-manifest" rows="6" spellcheck="false" autocomplete="off" disabled></textarea></label><div class="rule-buttons"><button id="plugin-inspect" disabled>檢查這份清單</button></div><p id="plugin-status" role="status"></p><ul id="plugin-report"></ul></section>
-<section class="daily-card" aria-label="開機啟動與問題回報">
-<div><h2>開機自動啟動</h2><label class="switch"><input id="autostart" type="checkbox" role="switch" aria-describedby="autostart-status" disabled><span>登入電腦後自動準備好按鍵</span></label><p id="autostart-status" role="status">正在確認目前狀態…</p></div>
-<div><h2>遇到問題時</h2><button id="diagnostics" aria-describedby="diagnostics-note" disabled>下載去敏診斷報告</button><p id="diagnostics-note">已自動移除所有個人路徑、密碼與硬體序號，可安心回報問題。</p><p id="diagnostics-status" role="status"></p></div>
-</section>
-</section>
-<dialog id="import-dialog" aria-labelledby="import-title"><div class="import-head"><h2 id="import-title">安全匯入設定檔</h2><button id="import-close" aria-label="關閉安全匯入">關閉</button></div><p>先選擇設定檔，再決定哪些按鍵可以使用；您的原設定頁會保留。</p><label class="file-label">選擇設定檔<input id="import-file" type="file" accept=".json,application/json"></label><p id="import-status" role="status">尚未選擇設定檔。</p><section id="import-review" hidden><h3>請先確認這些按鍵</h3><p id="import-summary"></p><ul id="import-risks"></ul><p id="import-ignored"></p><p>以下兩個選項都會新增設定頁，不會取代原本設定。</p><div class="import-decisions"><button id="import-safe">僅匯入安全按鍵</button><button id="import-all">全部確認匯入</button></div></section></dialog>
-<div class="workspace">
-<section class="desk" aria-labelledby="desk-title"><div class="section-heading"><h2 id="desk-title">我的積木</h2><span id="kit-note">6 個模組 · 虛擬體驗</span></div><div class="canvas" id="modules"></div><div class="desk-footer"><span class="dot"></span>點選控制鈕開始設定<span>關閉此頁，背景服務仍會繼續運作</span></div></section>
-<aside aria-labelledby="selection"><p class="eyebrow">01 / 選擇控制鈕</p><h2 id="selection">15 鍵面板 · 按鍵 1</h2><p class="help">接著，選擇它要做的事。</p><div class="actions" id="actions"></div><div id="details"></div><div class="save-line" role="status" id="save-status">連線後即可設定</div><button class="test" id="test" disabled>立即測試 <span>模擬按下 →</span></button><label class="preview"><input type="checkbox" id="preview" disabled>編輯保護 <small>開啟後只亮燈，不執行動作</small></label><p class="result" id="result" role="status">虛擬體驗只模擬動作，不會改動電腦。</p></aside>
-</div>
-<footer><span>MASTERHUB / 開放、輕巧、自在。</span><span>分享設定前，請再確認檔案內容。</span></footer>
+<div id="app" class="easy edit">
+<header id="top">
+  <a class="brand" href="/"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="8" fill="#ffb057"/><rect x="6" y="6" width="8" height="8" rx="2.5"/><rect x="6" y="16" width="8" height="8" rx="2.5"/><circle cx="20.5" cy="11" r="4.5"/><rect x="16.5" y="18" width="8" height="5" rx="2.5"/></svg>MasterHub</a>
+  <label class="pagepick">現在這組<select id="profiles" disabled aria-label="現在這組按鍵"></select></label>
+  <span class="gap"></span>
+  <span id="save-status" role="status"></span>
+  <button id="undo" class="quiet" disabled></button>
+  <button id="tray-toggle" class="quiet" disabled aria-pressed="false">暫停控制</button>
+  <span class="conn"><i class="dot" id="signal"></i><span id="connection">正在連接…</span></span>
+  <div class="seg lvl" role="group" aria-label="畫面簡單或完整"><button data-do="level:easy" aria-pressed="true">簡易</button><button data-do="level:adv" aria-pressed="false">進階</button></div>
+</header>
+<p id="alert" role="alert" hidden></p>
+<nav id="side" aria-label="進階"><div id="side-pages"></div><h3>模組</h3><ul id="side-modules"></ul><h3>其他設定</h3><div id="side-tools"></div></nav>
+<main id="stage">
+  <div id="modes" role="group" aria-label="點裝置圖時要做什麼"></div>
+  <p id="say"></p>
+  <div id="deckbox"></div>
+  <div id="spare"></div>
+  <div id="notice" role="alert" hidden></div>
+  <div id="bubble" aria-hidden="true"></div>
+  <footer><span id="picture-note">圖上的圖示和燈色是示意，還不會出現在真的裝置上。</span><span>關掉這個視窗也沒關係，按鍵照樣能用。</span></footer>
 </main>
-</body></html>
+<aside id="panel" aria-label="設定">
+<div id="dynamic"></div>
+<div id="tools" hidden>
+<button class="back easy-only" id="tool-back" data-do="view:home">返回</button>
+
+<section data-view="page" aria-labelledby="page-title">
+  <h2 id="page-title" tabindex="-1">這組按鍵</h2>
+  <div class="card adv-only"><label class="field">這一組的名字<input id="page-name" maxlength="40" autocomplete="off"></label></div>
+  <div class="card"><h3>跟著程式換</h3><p>打開指定的程式時，自動換成這一組；離開後回到你最後自己選的那一組。</p>
+    <label class="field">程式的檔名<input id="match-process" placeholder="例如 obs64.exe" list="common-apps" autocomplete="off"></label><datalist id="common-apps"><option value="obs64.exe"><option value="chrome.exe"><option value="Discord.exe"></datalist>
+    <p class="err" id="rule-error" role="alert"></p>
+    <div class="row-buttons"><button id="use-obs">用 OBS 時</button><button id="use-chrome">用 Chrome 時</button><button id="clear-rule">取消綁定</button></div>
+    <ul id="rule-list" class="plain"></ul></div>
+  <div class="card adv-only"><h3>模擬切換程式</h3><p id="foreground-note">假裝換到某個程式，看看會換成哪一組。只有虛擬體驗能用。</p><label class="field">程式的檔名<input id="foreground-process" placeholder="例如 obs64.exe" autocomplete="off"></label><div class="row-buttons"><button id="test-foreground">模擬換到這個程式</button><button id="leave-foreground">模擬離開程式</button></div><p id="foreground-result" role="status"></p></div>
+  <div class="card adv-only"><button id="page-delete" class="danger">刪除這一組</button><p id="page-delete-note"></p></div>
+</section>
+
+<section data-view="links" aria-labelledby="links-title">
+  <h2 id="links-title" tabindex="-1">連線服務</h2><p>連上之後，按鍵就能控制這些程式。</p>
+  <div class="card"><h3>OBS 本機連線設定</h3><p>在 OBS 的「工具 → WebSocket 伺服器設定」開啟連線，填入相同的連接埠與密碼。</p><form id="obs-form"><label class="field">這台電腦的連接埠（127.0.0.1）<input id="obs-port" type="number" min="1" max="65535" value="4455" required></label><label class="field">連線密碼<input id="obs-password" type="password" autocomplete="new-password" placeholder="留空保留已保存的密碼"></label><label class="check"><input id="obs-clear" type="checkbox">清除已保存的密碼</label><div class="row-buttons"><button type="submit" class="main">保存並連線</button><button id="obs-refresh" type="button">查看連線狀態</button></div></form><p id="obs-status" role="status"></p><p id="obs-vault" class="soft">正在確認密碼保存狀態…</p></div>
+  <div class="card"><h3>Discord 語音連線設定</h3><p>需要你自己在 Discord 開發者網站建立的應用程式，以及有語音控制授權的權杖。Discord 只開放給核准的夥伴，其他人只能用自己應用程式的測試帳號。</p><p>沒有權杖也能控制：先在 Discord 的「按鍵綁定」設好快捷鍵，再為按鍵選「自己指定快捷鍵」。</p><form id="discord-form"><label class="field">應用程式編號<input id="discord-id" inputmode="numeric" pattern="[0-9]+" maxlength="20" autocomplete="off" required></label><label class="field">權杖<input id="discord-token" type="password" autocomplete="new-password" placeholder="留空保留已保存的權杖"></label><label class="check"><input id="discord-clear" type="checkbox">清除已保存的權杖</label><div class="row-buttons"><button type="submit" class="main">保存並連線</button><button id="discord-off" type="button">停止連線</button></div></form><p id="discord-status" role="status"></p><p id="discord-vault" class="soft">正在確認權杖保存狀態…</p></div>
+  <div class="card"><h3>Streamlabs 本機連線設定</h3><p>先開啟這台電腦的 Streamlabs Desktop，再按「保存並連線」。通常不需要權杖，留空即可。</p><form id="streamlabs-form"><label class="field">權杖（通常不用填）<input id="streamlabs-token" type="password" autocomplete="new-password" placeholder="留空即可"></label><label class="check"><input id="streamlabs-clear" type="checkbox">清除已保存的權杖</label><div class="row-buttons"><button type="submit" class="main">保存並連線</button><button id="streamlabs-off" type="button">停止連線</button></div></form><p id="streamlabs-status" role="status"></p><p id="streamlabs-vault" class="soft">正在確認權杖保存狀態…</p></div>
+</section>
+
+<section data-view="share" aria-labelledby="share-title">
+  <h2 id="share-title" tabindex="-1">分享與備份</h2>
+  <div class="card"><h3>把設定存成檔案</h3><p>會先清掉密碼和個人路徑。分享前，請再自己看一次檔案內容。</p><div class="row-buttons"><button id="export-clean">匯出乾淨設定檔</button></div></div>
+  <div class="card"><h3>打開別人的設定</h3><p>匯入前會先列出要小心的按鍵，由你決定要不要用。同名的組會另存一份。</p><div class="row-buttons"><button id="import-open">安全匯入設定檔</button></div></div>
+  <p id="sharing-status" role="status"></p>
+</section>
+
+<section data-view="plugin" aria-labelledby="plugin-title">
+  <h2 id="plugin-title" tabindex="-1">第三方外掛安全預覽</h2><p>貼上外掛作者提供的清單（JSON），先看看它想要哪些權限。這裡只檢查文字，不會下載、安裝或執行外掛。</p>
+  <div class="card"><label class="field">外掛清單內容<textarea id="plugin-manifest" rows="8" spellcheck="false" autocomplete="off"></textarea></label><div class="row-buttons"><button id="plugin-inspect">檢查這份清單</button></div><p id="plugin-status" role="status"></p><ul id="plugin-report"></ul></div>
+</section>
+
+<section data-view="computer" aria-labelledby="computer-title">
+  <h2 id="computer-title" tabindex="-1">電腦與引擎</h2>
+  <div class="card"><h3>開機自動啟動</h3><label class="check"><input id="autostart" type="checkbox" role="switch" aria-describedby="autostart-status">登入電腦後自動準備好按鍵</label><p id="autostart-status" role="status">正在確認目前狀態…</p></div>
+  <div class="card"><h3>編輯保護</h3><label class="check"><input id="preview" type="checkbox" role="switch">真的按下按鍵時，先不執行動作</label><p>適合一邊改設定、一邊按裝置確認位置。改完記得關掉。</p></div>
+  <div class="card"><h3>和裝置的連線</h3><p id="tray-modules">正在確認模組…</p><p id="tray-official" role="status"></p><div class="row-buttons"><button id="reload">重新連線</button></div></div>
+  <div class="card"><h3>引擎測試</h3><p id="test-note"></p><div class="row-buttons"><button id="test">送一次給虛擬引擎</button></div><p id="result" class="lines" role="status"></p></div>
+  <div class="card"><h3>遇到問題時</h3><div class="row-buttons"><button id="diagnostics" aria-describedby="diagnostics-note">下載去敏診斷報告</button></div><p id="diagnostics-note">已自動移除所有個人路徑、密碼與硬體序號，可安心回報問題。</p><p id="diagnostics-status" role="status"></p></div>
+</section>
+
+<section data-view="later" aria-labelledby="later-title">
+  <h2 id="later-title" tabindex="-1">還不能用的功能</h2><p>這些功能背景引擎還做不到。等做好、也在真的裝置上確認過，才會放進設定裡。</p>
+  <ul class="bullets"><li>把自己的圖示存起來、送到真的螢幕上</li><li>會動的圖示</li><li>按鍵背景、底座和旋鈕的燈光顏色</li><li>左轉和右轉做不同的事，轉動和按下分開設定</li><li>依推桿推到哪裡來決定音量</li><li>螢幕旋鈕顯示時鐘或目前音量</li><li>打開電腦裡的程式、調整螢幕亮度</li></ul>
+</section>
+
+<section data-view="about" aria-labelledby="about-title">
+  <h2 id="about-title" tabindex="-1">關於</h2><p id="about-version"></p>
+  <p>MasterHub 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。</p>
+  <p>裝置外觀圖取自 HubDeck（MIT），圖示取自 Lucide（ISC，部分來自 Feather，MIT）。</p>
+  <details class="card"><summary>完整授權聲明</summary><pre id="notice-text">正在讀取…</pre></details>
+</section>
+</div>
+</aside>
+</div>
+
+<dialog id="import-dialog" aria-labelledby="import-title"><div class="dialog-head"><h2 id="import-title">安全匯入設定檔</h2><button id="import-close">關閉</button></div><p>先選擇設定檔，再決定哪些按鍵可以使用；原本的每一組都會保留。</p><label class="field">選擇設定檔<input id="import-file" type="file" accept=".json,application/json"></label><p id="import-status" role="status">尚未選擇設定檔。</p><section id="import-review" hidden><h3>請先確認這些按鍵</h3><p id="import-summary"></p><ul id="import-risks"></ul><p id="import-ignored"></p><p>以下兩個選項都會新增按鍵組，不會取代原本的設定。</p><div class="row-buttons"><button id="import-safe" class="main">僅匯入安全按鍵</button><button id="import-all">全部確認匯入</button></div></section></dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>
