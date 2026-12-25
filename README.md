@@ -77,10 +77,10 @@ See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for step-by-step usage, safe profil
 
 | Module / 模組 | Hardware Role / 定位 | Virtual Mode / 虛擬模擬 | Physical Windows Hardware / 實機現況 |
 | --- | --- | --- | --- |
-| **M0064** | Base Hub & RGB / 底座 | Full simulation & tests | Real Windows HID enumeration verified (`64/64/32`); input and lights implemented with `cmh-sdk`, not yet tried on hardware |
-| **M4315** | 15-Key LCD / 15 鍵螢幕 | Codec, PNG/GIF, display sync tests | Real Windows HID enumeration verified (`15xKey w/ IPS, 4x3`, `64/320/32`); keys, pictures and backlight implemented with `cmh-sdk`, not yet tried on hardware; no lights |
-| **M003K** | 3-Knob Encoder / 3 旋鈕 | Rotate/press codec tests | Recognized as `3xKnob, 2x2`; input and lights implemented with `cmh-sdk`, not yet tried on hardware |
-| **M032LE** | Dual Roller / 雙滾輪 | Roller codec tests | Real Windows HID enumeration verified (`64/64/32`); input implemented with `cmh-sdk`, not yet tried on hardware; no lights |
+| **M0064** | Base Hub & RGB / 底座 | Full simulation & tests | Real Windows HID enumeration verified (`64/64/32`); lights verified on hardware (2026-12-25) with `cmh-sdk` |
+| **M4315** | 15-Key LCD / 15 鍵螢幕 | Codec, PNG/GIF, display sync tests | Real Windows HID enumeration verified (`15xKey w/ IPS, 4x3`, `64/320/32`); keys, pictures and backlight verified on hardware (2026-12-25) with `cmh-sdk`; no lights |
+| **M003K** | 3-Knob Encoder / 3 旋鈕 | Rotate/press codec tests | Recognized as `3xKnob, 2x2`; rotation, direction, presses and lights verified on hardware (2026-12-25) with `cmh-sdk`; which knob has which index is not confirmed yet |
+| **M032LE** | Dual Roller / 雙滾輪 | Roller codec tests | Real Windows HID enumeration verified (`64/64/32`); rolling verified on hardware (2026-12-25) with `cmh-sdk`; no lights |
 | **M131E** | IPS Display Dial / IPS 旋鈕 | Rotate/press & display sync tests | Real Windows HID enumeration verified (`64/320/32`); input, pictures and backlight implemented with `cmh-sdk`, not yet tried on hardware; no lights |
 | **M005S** | 5-Fader Slider / 5 推桿 | Soft-takeover pickup & codec tests | Input and lights implemented with `cmh-sdk`, not yet tried on hardware; plug-in scan & range calibration pending |
 

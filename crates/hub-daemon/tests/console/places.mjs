@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 const saved = new Map();
 globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
 const from = file => import(pathToFileURL(`${process.argv[2]}/${file}`).href);
-const { MODULES, controlName } = await from('model.js');
+const { MODULES, KNOB_PLACES, controlName } = await from('model.js');
 const { placesOf, turnsOf, sizeOf, stepFrom, upOf } = await from('mount.js');
 const deck = await from('deck.js');
 const MODELS = Object.keys(MODULES), TURNS = [0, 90, 180, 270], nobody = new Set();
@@ -123,8 +123,19 @@ for (const model of MODELS) for (const standing of [false, true]) for (const tur
     assert.ok(Math.hypot(x - want[0], y - want[1]) < 2, `${model} ${turn} ${i}: ${x},${y} instead of ${want}`);
   });
 }
-const single = turn => centres('M003K', turn, turn === 180).find(c => c[0] === 'M003K:2').slice(1);
+const single = turn => centres('M003K', turn, turn === 180).find(c => c[0] === `M003K:${KNOB_PLACES.indexOf('top')}`).slice(1);
 assert.ok(single(0)[1] < 100, 'the single knob is at the top'); assert.ok(single(90)[0] > 100); assert.ok(single(180)[1] > 100); assert.ok(single(270)[0] < 100);
+// One list says which knob has which index. The picture, the click areas and the names follow it, and
+// the second argument is a copy of the console in which that list is the other way round.
+assert.deepEqual([...KNOB_PLACES].sort(), ['lower-left', 'lower-right', 'top']);
+const other = { model: await import(pathToFileURL(`${process.argv[3]}/model.js`).href), deck: await import(pathToFileURL(`${process.argv[3]}/deck.js`).href) };
+assert.deepEqual(other.model.KNOB_PLACES, [...KNOB_PLACES].reverse());
+for (const [console, places, name] of [[deck, KNOB_PLACES, controlName], [other.deck, other.model.KNOB_PLACES, other.model.controlName]]) {
+  const layout = { ...console.defaultLayout(), shown: ['M003K'] }, html = console.drawBase(layout, () => 'on', false, null);
+  const drawn = [...html.matchAll(/data-c="M003K:(\d)".*?cx="([\d.]+)" cy="([\d.]+)"/g)].map(([, i, x, y]) => [Number(i), Number(y) < 100 ? 'top' : Number(x) < 100 ? 'lower-left' : 'lower-right']);
+  assert.deepEqual(drawn, places.map((place, i) => [i, place]));
+  places.forEach((place, i) => assert.equal(name(`M003K:${i}`), `旋鈕 ${i + 1}${place === 'top' ? '（單獨那顆）' : ''}`));
+}
 for (const turn of TURNS) { const [x, y] = point(`rotate(${turn})`, 0, -1); assert.deepEqual(upOf(turn).map(n => n + 0), [x + 0, y + 0]); }
 assert.ok(MODELS.every(m => !/[左右上下]/.test(controlName(`${m}:0`) + controlName(`${m}:1`))), 'names hold in every direction');
 console.log(`places ok; ${old} old arrangements, ${moved} repaired, slowest ${slowest.toFixed(1)} ms`);

@@ -1,4 +1,4 @@
-import { MODULES, BASE, HAS_SCREEN, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 
@@ -36,7 +36,7 @@ const find = id => { const { model, index } = parseCid(id); return page()?.bindi
 const awaiting = b => !!(b?.awaiting_import_consent || b?.action.awaiting_import_consent);
 // What was found last; a failed look does not mean that nothing is connected.
 const connectedModels = () => detected || new Set();
-const stateOf = model => layout.preview.includes(model) && !connectedModels().has(model) ? 'preview' : !devicesKnown ? 'unknown' : !connectedModels().has(model) ? 'preview' : devices.some(d => d.model === model && !d.simulated) ? 'on' : 'simulated';
+const stateOf = model => layout.preview.includes(model) && !connectedModels().has(model) ? 'preview' : !devicesKnown ? 'unknown' : !connectedModels().has(model) ? 'preview' : devices.some(d => d.model === model && d.simulated) ? 'simulated' : 'on';
 const stateText = model => !devicesKnown ? '無法確認' : connectedModels().has(model) ? STATES[stateOf(model)][1] : '還沒接上';
 const pictureId = id => JSON.stringify([pageId(), id]);
 const pictureOf = id => iconPreviews.has(pictureId(id)) ? pictureId(id) : '';
@@ -181,8 +181,8 @@ function refresh() {
   $('undo').disabled = !undoStack.length || trying() || !connected;
   $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，放到亮點上。拖出底座就是拿下來' : ui.view === 'module' && ui.placing ? `點一個亮點，放下${MODULES[ui.placing].name}` : '點一顆就能改；拖著模組可以換位置';
   $('signal').classList.toggle('ok', connected);
-  const real = devices.filter(d => MODULES[d.model] && !d.simulated).length, count = devices.filter(d => MODULES[d.model]).length;
-  $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : native ? `${real} 個模組已接上` : `虛擬體驗，模擬 ${count} 個模組`;
+  const count = Object.keys(MODULES).filter(m => connectedModels().has(m)).length;
+  $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : native ? `${count} 個模組已接上` : `虛擬體驗，模擬 ${count} 個模組`;
   const alerts = [];
   if (connected && !devicesKnown) alerts.push('暫時偵測不到模組的狀態，不代表沒有接上。會自動再試，已存好的設定不受影響。');
   if (connected && trayPaused) alerts.push('控制暫停中，真的按下按鍵不會有反應。');
@@ -208,6 +208,7 @@ function renderPages() {
 }
 
 /* ---------- the panel ---------- */
+const untried = model => UNTRIED[model] ? `<p class="tip">${UNTRIED[model]}</p>` : '';
 const head = (title, text = '', back = 'view:home') => `<header>${back && !ui.adv ? `<button class="back" data-do="${back}">${icon('arrow-left', 18)}返回</button>` : ''}<h2 tabindex="-1">${title}</h2>${text ? `<p>${text}</p>` : ''}</header>`;
 // A field that is taken away can still report a change; `drawing` tells that it is from an older panel.
 let drawing = 0;
@@ -242,6 +243,7 @@ function renderModule(box) {
   box.innerHTML = head(name, `${stateText(m)}${on ? here ? '，已排在底座上。' : '，正在底座上預覽。' : '，還沒排在底座上。'}`) +
     (ui.placing ? `<div class="block"><h3>選一個位置</h3><p>亮點是接口對得上的位置。點一下，或用方向鍵移動、按 Enter 放下。它要佔 ${w} × ${h} 格。</p>${room ? '' : `<p class="tip warn">現在沒有接得上的空位。點想放的位置，就能和那裡的模組交換。</p>`}<p id="place-note" role="status">${placeNote()}</p><div class="row-buttons">${room ? '<button class="main" data-do="room">放到空位</button>' : ''}${turnButton(m)}${on ? '<button data-do="cancel">不移動了</button>' : ''}</div></div>`
       : `<p class="soft">方向：${turnName(turn)}</p><div class="row-buttons"><button data-do="place:${m}">換位置</button>${turnButton(m)}<button data-do="off:${m}">拿下來</button></div>`) +
+    untried(m) + (native && here && HAS_SCREEN.includes(m) ? '<p class="soft">MasterHub 接手後，裝置的螢幕會先變黑，這是正常的。</p>' : '') +
     `<div class="block"><h3>${here ? '設定這個模組' : '沒接上也能先設定、試按'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>` +
     (here || !devicesKnown ? '' : `<div class="block"><h3>怎麼接上？</h3><ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈，這裡會自己更新。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul></div>`);
 }
@@ -252,7 +254,7 @@ function renderArrange(box) {
     <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">換位置</button>${turnButton(m, 'line')}<button class="line" data-do="off:${m}">拿下來</button>`)).join('') || '<li>底座是空的。</li>'}</ul></div>
     ${off.length ? `<div class="block"><h3>不在底座上</h3><ul class="plain">${off.map(m => row(m, `<button class="line" data-do="put:${m}">放上去</button>`)).join('')}</ul></div>` : ''}
     <div class="row-buttons"><button class="main" data-do="view:home">完成</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>取消這次調整</button><button data-do="layout:default">回到預設</button></div>
-    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '電腦知道接了哪些模組，但不知道它們在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">模組只能放在接口對得上的位置，也只轉得到裝得上的方向。底座改成直放時，模組會跟著一起轉；按「回到預設」就會全部擺正。</p>`;
+    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '電腦知道接了哪些模組，但不知道它們在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">模組只能放在接口對得上的位置，也只轉得到裝得上的方向。接口位置是照別人量的資料推算的，還沒和真的底座核對；和你的底座不一樣時，以真的為準。底座改成直放時，模組會跟著一起轉；按「回到預設」就會全部擺正。</p>`;
 }
 
 const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? `要先連上 ${block.app}` : '';
@@ -276,7 +278,7 @@ function renderControl(box) {
   const turnable = model !== 'M4315';
   box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${b ? chip(b, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${b ? esc(describe(b.action, config)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次</button>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
-  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${turnable ? `<p class="tip">${{ M003K: '左轉、右轉或按下', M131E: '左轉、右轉或按下', M032LE: '往上滾或往下滾', M005S: '推到任何位置' }[model]}，目前都會做同一件事。引擎還不會分辨方向和位置。</p>` : ''}<div id="editor"></div>`;
+  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${turnable ? `<p class="tip">${{ M003K: '左轉、右轉或按下', M131E: '左轉、右轉或按下', M032LE: '往上滾或往下滾', M005S: '推到任何位置' }[model]}，目前都會做同一件事。引擎還不會分辨方向和位置。</p>` : ''}${untried(model)}<div id="editor"></div>`;
   const editor = $('editor');
   if (ui.pending) {
     const { block: chosen, adding } = ui.pending;
@@ -288,7 +290,7 @@ function renderControl(box) {
     if (ui.query) filterTiles(); return;
   }
   editor.innerHTML = `<div class="block"><h3>要做的事</h3><button class="now" data-do="repick">${blockChip(block, 42)}<span><b>${sequence ? '一次做好幾件事' : esc(block.name)}</b>${needs(block) ? `<small>${needs(block)}</small>` : ''}</span><em>換一個</em></button>${needs(block) ? `<p class="tip">還沒連上 ${block.app}，按了不會有作用。<button data-do="links">去連線</button></p>` : ''}<div id="fields"></div><p class="err" id="field-error" role="alert"></p></div>
-  <div class="block"><label class="field">顯示的名字<input id="label" data-field="label" maxlength="40" value="${esc(b.label)}" autocomplete="off"></label><p class="soft">${HAS_SCREEN.includes(model) ? '名字會存起來。圖示和顏色由動作決定，還不能自己選，也還不會出現在真的螢幕上。' : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
+  <div class="block"><label class="field">顯示的名字<input id="label" data-field="label" maxlength="40" value="${esc(b.label)}" autocomplete="off"></label><p class="soft">${HAS_SCREEN.includes(model) ? '名字會存起來。圖示和顏色由動作決定，還不能自己選，也不會自動出現在真的螢幕上。' : '名字會存起來，只顯示在這個畫面。'}</p></div>`;
   if (!sequence) actionFields(() => find(id).action, (next, redraw) => {
     const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
     editAction(id, next); if (redraw) renderPanel(); else touchHeader();
@@ -502,14 +504,17 @@ function renderIconUpload(box, id) {
   const buttons = make('div', { className: 'row-buttons' }, make('button', { textContent: picture ? '換一張圖' : '選一張圖來預覽（PNG／GIF）', onclick: () => file.click() }));
   if (picture) buttons.append(make('button', { textContent: '拿掉預覽', onclick: () => { iconPreviews.delete(pictureId(id)); refresh(); renderPanel(); } }));
   part.append(make('h3', { textContent: '預覽自己的圖示' }), make('p', { className: 'tip warn', textContent: '還不能存。圖示只在這個分頁裡看得到，關掉或重新整理就消失。' }), buttons, file, make('p', { className: 'soft', textContent: picture ? `共 ${picture.frame_count} 張畫面，只顯示第一張。` : '最多 64 KB、256 × 256，只在這台電腦處理。' }));
-  if (picture && native) part.append(make('p', { textContent: '送到真的螢幕：還不能用，要等實機驗證過傳送格式。' }));
-  if (picture && !native) {
+  if (picture && native && !SENDS.includes(model)) part.append(make('p', { className: 'tip', textContent: `還不能送到真的${MODULES[model].name}：還沒在裝置上試過，現在只能在這裡預覽。` }));
+  if (picture && (!native || SENDS.includes(model))) {
     const screens = devices.filter(d => d.model === model && d.reportBytes > reportHeaderBytes);
     if (screens.length > 1) {
       const which = make('select'); which.append(make('option', { value: '', textContent: '請選擇' }), ...screens.map((s, n) => make('option', { value: s.id, textContent: `第 ${n + 1} 個 ${model}` })));
       which.value = screens.some(s => s.id === chosenScreen) ? chosenScreen : ''; which.onchange = () => { chosenScreen = which.value; }; part.append(make('label', { className: 'field', textContent: '要用哪一個螢幕？' }, which));
     }
-    part.append(make('div', { className: 'row-buttons' }, make('button', { textContent: '送到模擬螢幕', onclick: () => applyIcon(picture, model, index) })), make('p', { className: 'soft', textContent: '虛擬體驗只模擬傳送，不會寫入任何裝置。' }));
+    const said = make('p', { className: 'note', id: 'sent' }), send = make('button', { className: 'main', textContent: native ? '換掉裝置上這顆鍵的畫面' : '送到模擬螢幕' });
+    said.setAttribute('role', 'status');
+    send.onclick = async () => { send.disabled = true; said.textContent = '正在送…'; said.textContent = await applyIcon(picture, model, index); send.disabled = false; };
+    part.append(make('p', { className: native ? 'tip warn' : 'soft', textContent: native ? '按下去，真的面板上這顆鍵的畫面會馬上換成這張圖。圖不會存起來，拔掉面板或重開 MasterHub 後要再送一次。' : '虛擬體驗只模擬傳送，不會寫入任何裝置。' }), make('div', { className: 'row-buttons' }, send), said);
   }
   box.append(part);
 }
@@ -527,14 +532,20 @@ async function uploadIcon(file, key) {
 }
 // The part of a report that the engine needs for itself; a screen has to accept more than that.
 const reportHeaderBytes = 13;
+// The screens that were tried on hardware; only these get pictures in native mode.
+const SENDS = ['M4315'];
+/** Sends a picture to a screen and returns what to tell the user. In native mode the engine says what it knows. */
 async function applyIcon(picture, model, slot_index) {
-  if (native || !connected) return;
+  if (!connected) return '引擎沒開，沒有送出。';
+  if (native && !SENDS.includes(model)) return '還不能送到這個裝置。';
   try {
-    const screens = (await readDevices()).filter(d => d.model === model && d.reportBytes > reportHeaderBytes), device = screens.length > 1 ? screens.find(s => s.id === chosenScreen) : screens[0];
-    if (!device) return toast(screens.length ? '請先選擇要用哪一個螢幕。' : `找不到 ${model} 的螢幕。`);
+    const screens = (await readDevices()).devices.filter(d => d.model === model && d.reportBytes > reportHeaderBytes), device = screens.length > 1 ? screens.find(s => s.id === chosenScreen) : screens[0];
+    if (!device) return screens.length ? '請先選擇要用哪一個螢幕。' : `找不到${MODULES[model].name}，請確認已接好。`;
     const result = await api('display/apply', 'POST', { logical_id: device.id, model, slot_index, width: picture.width, height: picture.height, data_base64: picture.data_base64 });
-    toast(result.status === 'synced' ? `已送 ${result.frames} 張到模擬螢幕（${result.chunks_sent} 個封包）` : '畫面沒有變，不用重送。');
-  } catch (error) { toast(error.detail || error.message); }
+    const same = result.status === 'skipped_unchanged' ? '和上次同一張圖，這次沒有重送。' : '';
+    if (native) return [result.message || '引擎沒有說明結果，請看裝置確認。', same].filter(Boolean).join('　');
+    return same || `已送 ${result.frames} 張到模擬螢幕（${result.chunks_sent} 個封包）`;
+  } catch (error) { return error.detail || error.message; }
 }
 
 /* ---------- trying: happens in this page only and never calls the engine ---------- */
@@ -775,18 +786,21 @@ function adopt(latest) {
   confirmed = latest; config = structuredClone(latest); ui.pending = null; ui.step = null; refresh(); renderPanel();
 }
 function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
-// The one place that knows the shape of the engine's device list. Fields may be missing, and later ones, such as a position, belong here.
-// A position is worked out from USB ports and not checked on real hardware: show it as 推算 and let the user's own arrangement win.
+// The one place that knows the shape of the engine's device list. Fields may be missing.
+// `connected`: the models that are plugged in; `sure`: the engine said so in `modules`, otherwise it is a guess from the list.
+// `placement` is not used: it is worked out from USB ports and not checked on real hardware. If it ever is, show it as 推算 and let the user's own arrangement win.
 async function readDevices() {
-  const { devices: list } = await api('devices'); if (!Array.isArray(list)) throw new Error('unexpected device list');
-  return list.map(d => ({ id: d.logical_id, model: d.model, simulated: d.simulated === true, reportBytes: d.capabilities?.output_report_bytes ?? 0 }));
+  const { devices: list, modules } = await api('devices'), sure = Array.isArray(modules) && modules.length > 0 && modules.every(m => typeof m?.model === 'string' && typeof m.connected === 'boolean');
+  if (!sure && !Array.isArray(list)) throw new Error('unexpected device list');
+  const devices = (Array.isArray(list) ? list : []).map(d => ({ id: d.logical_id, model: d.model, simulated: d.simulated === true, reportBytes: d.capabilities?.output_report_bytes ?? 0 }));
+  return { devices, sure, connected: new Set(sure ? modules.filter(m => m.connected).map(m => m.model) : devices.map(d => d.model)) };
 }
 async function refreshDevices() {
   const before = detected;
-  try { devices = await readDevices(); devicesKnown = true; detected = new Set(devices.map(d => d.model)); }
+  try { const now = await readDevices(); devices = now.devices; devicesKnown = now.sure; if (now.sure || now.connected.size) detected = now.connected; }
   catch (error) { if (error.offline) throw error; devicesKnown = false; return; }
   const old = repaired.length && detected ? `${names(repaired)}原本的位置接口對不上，已移到最近可用的位置` : ''; if (old) { repaired = []; layoutStored = saveLayout(layout); }
-  const text = [old, follow(before)].filter(Boolean).join('；'); if (text) { toast(text); renderPanel(); }
+  const news = follow(before), text = [old, devicesKnown ? news : ''].filter(Boolean).join('；'); if (text) toast(text); if (text || news) renderPanel();
 }
 async function connect() {
   if (connect.running) return; connect.running = true;

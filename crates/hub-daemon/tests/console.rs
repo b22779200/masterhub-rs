@@ -11,15 +11,25 @@ fn modules_sit_only_where_their_contacts_meet() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // A copy with a package file, so that every version of Node reads the scripts as modules.
-    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("console");
-    std::fs::create_dir_all(&copy).unwrap();
-    std::fs::write(copy.join("package.json"), r#"{"type":"module"}"#).unwrap();
-    for file in ["mount.js", "model.js", "deck.js", "icons.js"] {
-        std::fs::copy(root.join("../../app").join(file), copy.join(file)).unwrap();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    // The second one has the numbers of the three knobs the other way round, by changing one line.
+    let copies = [folder.join("console"), folder.join("console-knobs")];
+    for (reversed, copy) in copies.iter().enumerate() {
+        std::fs::create_dir_all(copy).unwrap();
+        std::fs::write(copy.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        for file in ["mount.js", "model.js", "deck.js", "icons.js"] {
+            let mut text = std::fs::read_to_string(root.join("../../app").join(file)).unwrap();
+            if reversed == 1 && file == "model.js" {
+                let start = text.find("KNOB_PLACES = [").unwrap();
+                let end = start + text[start..].find(']').unwrap() + 1;
+                text.insert_str(end, ".reverse()");
+            }
+            std::fs::write(copy.join(file), text).unwrap();
+        }
     }
     let output = Command::new("node")
         .arg(root.join("tests/console/places.mjs"))
-        .arg(&copy)
+        .args(&copies)
         .output()
         .unwrap();
     assert!(

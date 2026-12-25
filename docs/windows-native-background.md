@@ -49,7 +49,8 @@ turns black until pictures are applied, and pictures have to be applied again
 after a replug.** After a crash or a forced end the modules stay under software
 control until the base is unplugged. While the official software runs, the
 engine leaves every module alone. See [the review of cmh-sdk](cmh-sdk-review.md)
-for every command that is sent; none of this has been verified on hardware yet.
+for every command that is sent and for what has been tried on real modules. A real
+sign-out or shutdown has not.
 
 Signing out and shutting down need a window: Windows does not send the console
 events for them to a program that has loaded `user32.dll`, as this one has for

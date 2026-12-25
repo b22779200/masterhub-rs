@@ -99,7 +99,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 {"status":"synced","frames":1,"chunks_sent":7,"cache_key_hex":"<32 字元>"}
 ```
 
-原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。
+原生模式的回應另有 `"verified":false` 與 `message`「已送出，尚未經實機驗證，請看積木確認」：模組不會回報圖片是否真的顯示。這段文字對兩種螢幕都一樣；M4315 的圖片其實已於 2026-12-25 通過實機測試，M131E 還沒試過。
 
 `frames` 與 `chunks_sent` 是這一次實際送出的幀數與封包數。同一位置的畫面相同時，`status` 為 `skipped_unchanged`，兩者皆為 0。GIF 目前只送第一幀，daemon 不播放動畫，也只保留這一幀。
 
@@ -127,7 +127,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 `app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`icons.js`，以及 `device/` 的外殼圖。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
 
-「試按看看」只在頁面內模擬，期間只會讀取 `GET /api/devices`。頁面每 5 秒讀一次裝置清單，分頁在背景時停止；所有裝置欄位只在 `app.js` 的 `readDevices()` 解讀，缺少的欄位會用預設值。模組位置存在瀏覽器的 `localStorage`，不屬於設定檔。
+「試按看看」只在頁面內模擬，期間只會讀取 `GET /api/devices`。頁面每 5 秒讀一次裝置清單，分頁在背景時停止；所有裝置欄位只在 `app.js` 的 `readDevices()` 解讀，缺少的欄位會用預設值。接上哪些模組以 `modules` 為準；沒有這個欄位時改由 `devices` 推測並標「無法確認」，讀取失敗時保留上次的結果，也標「無法確認」。`placement` 目前不採用。模組位置存在瀏覽器的 `localStorage`，不屬於設定檔。
 
 前端與 HTTP 之間僅透過 `app.js` 的 `api()` adapter 連接。未來 Tauri v2 可將視窗指向這個 loopback 頁面，或以打包資源搭配獨立 transport adapter；本次不帶入 Tauri 相依套件或安裝流程。若需獨立開發前端，可用任何本機靜態伺服器提供 `app/` 並將 `API_BASE` 指向 daemon 的 loopback URL。直接雙擊 `file://` 不受支援，因為不允許 `null` 來源。
 

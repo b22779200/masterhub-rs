@@ -12,11 +12,20 @@ export const BASE = 'M0064';
 export const HAS_SCREEN = ['M4315', 'M131E'];
 export const cid = (model, index) => `${model}:${index}`;
 export const parseCid = id => { const [model, index] = id.split(':'); return { model, index: Number(index) }; };
+// Which knob on the picture answers to index 0, 1 and 2 of the three knobs, seen on the upright module.
+// This is the only place that says so: the picture, the click areas and the names all follow it.
+// NOT CONFIRMED on hardware. A short test from left to right reported 2, 1, 0, but nobody noted how the module was turned.
+export const KNOB_PLACES = ['lower-right', 'lower-left', 'top'];
+// What nobody has tried on real modules yet (as of 2026-12-25). Shown wherever the module is set up.
+export const UNTRIED = {
+  M131E: '螢幕旋鈕還沒在真的裝置上試過，實際反應可能和這裡不同。', M005S: '五推桿還沒在真的裝置上試過，實際反應可能和這裡不同。',
+  M003K: '編號 1、2、3 各是真的哪一顆，還沒確認。設好後請轉轉看，不對就換一顆設。'
+};
 // The names hold for every direction a module can be turned to, so they do not say left or right.
 export function controlName(id) {
   const { model, index } = parseCid(id);
   if (model === 'M131E') return '螢幕旋鈕';
-  return `${MODULES[model].control} ${index + 1}${id === 'M003K:2' ? '（單獨那顆）' : ''}`;
+  return `${MODULES[model].control} ${index + 1}${model === 'M003K' && KNOB_PLACES[index] === 'top' ? '（單獨那顆）' : ''}`;
 }
 
 const hotkey = (...keys) => ({ type: 'hotkey', keys });

@@ -35,7 +35,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 - **現成的一組**：日常、直播、開會，會換掉目前這組的 15 顆鍵，可以復原。
 - **按鍵組**：可以有好幾組按鍵。在「跟著程式換」填入程式檔名，打開那個程式就自動換過去。
 
-圖上的圖示和燈色只是示意，還不會出現在真的裝置上。
+圖上的圖示和燈色只是示意，不會自動出現在真的裝置上。自己的圖可以一顆一顆送到 15 鍵面板，見[把圖示放到積木螢幕](#把圖示放到積木螢幕)。
 
 ### 讓圖和桌上的一樣
 
@@ -48,7 +48,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 
 一個底座放不下全部的模組。位置被擋住時，畫面會說明原因，並問你要不要交換。底座可以選橫放或直放；切換時模組會跟著底座一起轉，按「回到預設」就會全部擺正。
 
-模組要接口對得上才裝得上，所以不是每一格、每個方向都能放。接口位置來自 cmh-sdk 的資料，畫面只開放完全在底座裡面的位置。以前排好的位置如果接不上，會自動移到最近可用的位置。旋鈕、滾輪和推桿的編號跟著模組走，轉方向後編號和設定都不變。
+模組要接口對得上才裝得上，所以不是每一格、每個方向都能放。接口位置來自 cmh-sdk 的資料，還沒和真的底座核對，和你的底座不一樣時以真的為準。畫面只開放完全在底座裡面的位置。以前排好的位置如果接不上，會自動移到最近可用的位置。旋鈕、滾輪和推桿的編號跟著模組走，轉方向後編號和設定都不變。三旋鈕的編號各是真的哪一顆還沒確認，設好後請轉轉看。
 
 還沒接上的模組也能放上來，會標示「只是預覽」，一樣可以改設定和試按。偵測失敗時會標示「無法確認」，不代表沒有接上。位置只記在這個瀏覽器裡，不會寫進設定檔。
 
@@ -204,6 +204,6 @@ MasterHub 由 15 個元件組成，一般使用不需要認識它們。想進一
 
 Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
 
-Own icons can only be previewed in the open tab: the engine cannot save them yet, and sending them to a real screen is not offered until the format has been verified on hardware. Module positions are remembered only in the browser. Turning a knob either way, or moving a fader anywhere, runs the same action for now. Paste a plugin manifest into 檢查外掛清單 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
+Own icons are not saved. In native mode they can be sent to one key of the M4315 at a time and have to be sent again after a replug or a restart; the dial is preview only until it was tried on hardware. Module positions are remembered only in the browser. Turning a knob either way, or moving a fader anywhere, runs the same action for now. Paste a plugin manifest into 檢查外掛清單 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
 
 Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. Only one copy runs per sign-in: starting the script again opens the console that is already there. Use `-Port 17891` when another program holds the port, and `-AllowMultipleInstances` only to run a second copy on purpose. Starting at sign-in is off until you switch it on in the console, and opens no console window. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.

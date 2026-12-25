@@ -1,4 +1,4 @@
-//! Puts one uploaded picture on a module screen. Not verified on hardware yet, see
+//! Puts one uploaded picture on a module screen. Verified on hardware for the M4315 only, see
 //! `docs/display-sync.md`.
 use crate::preview::{parse_upload, render_upload};
 use crate::server::ApiResult;

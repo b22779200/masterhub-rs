@@ -2,7 +2,7 @@
 // (MIT, see THIRD_PARTY_NOTICES.md). Colours and positions go in SVG attributes: the page's content security
 // policy allows no inline styles.
 import { ICONS } from './icons.js';
-import { MODULES, cid, blockOf } from './model.js';
+import { MODULES, KNOB_PLACES, cid, blockOf } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
 
 const COLORS = {
@@ -159,7 +159,7 @@ export function saveLayout(layout) { try { localStorage.setItem(STORE, JSON.stri
 /* ---------- the picture ---------- */
 // Every module is drawn upright and then turned as a whole, with its controls and lights, so a control
 // keeps its number. Only text and key pictures are turned back, so that they stay readable.
-const KNOBS = [[147.5, 136.6], [52.5, 136.6], [100, 62.8]];
+const KNOBS = KNOB_PLACES.map(place => ({ 'lower-right': [147.5, 136.6], 'lower-left': [52.5, 136.6], top: [100, 62.8] })[place]);
 const picture = (file, w, h) => `<image href="device/${file}.webp" width="${w}" height="${h}" preserveAspectRatio="none"/>`;
 const FILES = { M4315: 'keys-0', M032LE: 'rollers-0', M003K: 'knobs-180', M131E: 'dial-0', M005S: 'faders-0' };
 // HubDeck draws the three knobs with the single one at the bottom. Upright it is at the top, so the picture

@@ -2,7 +2,17 @@
 
 本專案以 [`cmh-sdk`](https://github.com/infinitygp/cmh-sdk) 讀取按鍵、傳送圖片與設定燈光。它是獨立的社群專案，授權為 MIT 或 Apache-2.0，協定由作者對自己的裝置觀察而來。本頁記錄 2026-12-25 對 `=0.1.1` 的審查。換版本必須重新審查並更新本頁；測試會比對 `Cargo.lock` 的校驗碼。
 
-**以下只根據原始碼審查與模擬器測試。本專案還沒有對實機送過任何指令。**
+審查根據原始碼與模擬器測試，之後在同一天接上真的模組測試：
+
+| 項目 | 實機結果 |
+| --- | --- |
+| M4315 按鍵、圖片、亮度 | 通過 |
+| M003K 旋轉、方向、按壓、燈光 | 通過；編號對應哪一顆旋鈕還沒確認 |
+| M032LE 滾動 | 通過 |
+| M0064 燈光 | 通過 |
+| M131E、M005S | **尚未測試** |
+| 模組在底座的位置（`placement`） | **尚未核對** |
+| 真正的登出與關機 | **尚未測試**，只以模擬的 Windows 訊息測過 |
 
 ## 來源與內容
 
@@ -74,9 +84,9 @@
 第一次實機錄製（2026-12-25）發現 M4315 漏掉大約一半的按下與放開，另有幾筆報告夾著 `26 03` 與一段文字。那是 USB 字串的開頭：長度 38 位元組、類型 3，接著是 18 個字的產品名稱。面板被詢問名稱時，會弄壞或漏掉正要送出的按鍵報告；同一段時間的 M003K 沒有遺漏。當時還沒有傳過圖片，所以與圖片無關。
 
 - 我們自己的裝置清單（`hub-win32`）原本每次都詢問產品名稱，錄製時每秒數十次。現在型號由 Windows 路徑中的產品編號判斷，完全不向裝置要字串，測試會擋下這些函式。
-- SDK 在 Windows 預設每秒列出一次，每次向每個模組讀三個字串。現在改用 SDK 提供的 Windows 插拔通知，每小時才自行列出一次。SDK 註明這項通知尚未在實機驗證，所以 `hub-cmh` 每秒以自己的清單比對，有模組超過 5 秒沒開啟就重新開啟全部。
+- SDK 在 Windows 預設每秒列出一次，每次向每個模組讀三個字串。現在改用 SDK 提供的 Windows 插拔通知，每小時才自行列出一次。SDK 註明作者尚未在實機驗證這項通知，所以 `hub-cmh` 每秒以自己的清單比對，有模組超過 5 秒沒開啟就重新開啟全部。
 - 仍會讀取字串的時機：啟動時、任何 HID 裝置插拔時，以及有模組打不開而每秒重試時。這些時刻 M4315 仍可能漏鍵。
-- 因果關係由資料內容推得，修正後的結果**尚待實機錄製確認**。
+- 因果關係由資料內容推得。修正後，M4315 的按鍵已在 2026-12-25 通過實機測試。
 
 ## 模組的位置
 
@@ -84,4 +94,4 @@ SDK 能由 USB 連接埠的順序推算模組在底座 6×4 格上的欄、列�
 
 ## English summary
 
-Reviewed 2026-12-25 from source and with the SDK's simulator only; nothing was sent to real hardware. The published crate matches its public repository, opens no network connections, runs no programs and has no known advisories. It offers neither raw reports nor firmware, factory or storage commands, and `hub-cmh` narrows it further to the table above. Opening a key panel or a dial switches it to software control, and `hub-cmh` switches it back at the end because the SDK does not. The first recording on hardware lost key reports of the M4315 whenever it was asked for its USB strings, which both our own device list and the SDK's did on a timer. Neither does any more; confirmation on hardware is pending.
+Reviewed 2026-12-25 from source and with the SDK's simulator, then tried on real modules the same day. Passed: keys, pictures and backlight of the M4315; rotation, direction, presses and lights of the M003K; the rollers of the M032LE; the lights of the M0064. Not tried yet: the M131E, the M005S, the places on the base, which knob has which index, and a real sign-out or shutdown. The published crate matches its public repository, opens no network connections, runs no programs and has no known advisories. It offers neither raw reports nor firmware, factory or storage commands, and `hub-cmh` narrows it further to the table above. Opening a key panel or a dial switches it to software control, and `hub-cmh` switches it back at the end because the SDK does not. The first recording on hardware lost key reports of the M4315 whenever it was asked for its USB strings, which both our own device list and the SDK's did on a timer. Neither does any more, and the keys passed the test on hardware after that.
