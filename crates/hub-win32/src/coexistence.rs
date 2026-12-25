@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(windows)]
 const OFFICIAL_PROCESS_NAMES: &[&str] = &["masterhub.exe", "mhdaemon.exe", "masterplus.exe"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

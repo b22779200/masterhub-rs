@@ -7,6 +7,9 @@ use hub_hal::ModuleModel;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod wire;
+pub use wire::*;
+
 #[derive(Debug, Error)]
 pub enum ModuleError {
     #[error("unsupported module model: {0}")]
