@@ -1,5 +1,6 @@
 import { MODULES, BASE, HAS_SCREEN, ACTIONS, NAME_FIELDS, SERVICES, SETS, cid, parseCid, controlName, blockOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
-import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, STATES, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, takeOffBase, putOnBase, exchange, settle, turnBase } from './deck.js';
+import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase } from './deck.js';
+import { sizeOf, stepFrom, upOf } from './mount.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -20,7 +21,7 @@ const clamp = (n, min, max) => Math.max(min, Math.min(max, n));
 // `config` is what the page shows; `confirmed` is what the engine last said it saved.
 let config = null, confirmed = null, native = false, connected = false, busy = false, version = '';
 let devices = [], devicesKnown = false, detected = null, trayPaused = false, protectedMode = false, recording = false;
-let layout = loadLayout(), layoutBefore = null, layoutStored = true;
+let { layout, repaired } = loadLayout(), layoutBefore = null, layoutStored = true;
 const ui = { adv: false, mode: 'edit', view: 'home', sel: null, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
 let pc = newComputer(), turns = {}, faders = {}, log = [];
@@ -142,9 +143,9 @@ function buildDeck() {
   if (drag?.started) return;
   const placing = ui.view === 'module' && !trying() && ui.placing, html = drawBase(layout, stateOf, ui.view === 'arrange' && !trying(), placing);
   if (html !== lastDeck) {
-    const { hold, c } = document.activeElement?.dataset || {}, placer = document.activeElement?.id === 'placer';
+    const { hold, c, turn: turner } = document.activeElement?.dataset || {}, placer = document.activeElement?.id === 'placer';
     $('deckbox').innerHTML = html; lastDeck = html;
-    if (placer) $('placer')?.focus(); else if (hold || c) $('deckbox').querySelector(hold ? `[data-hold="${hold}"]` : `[data-c="${c}"]`)?.focus();
+    if (placer) $('placer')?.focus(); else if (hold || c || turner) $('deckbox').querySelector(hold ? `[data-hold="${hold}"]` : c ? `[data-c="${c}"]` : `[data-turn="${turner}"]`)?.focus();
   }
   const aside = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), here = m => connectedModels().has(m);
   const group = (title, list, cls) => list.length ? `<div class="spares ${cls}"><h3>${title}</h3>${list.map(m => `<button class="spare" data-do="module:${m}" data-spare="${m}" aria-label="${MODULES[m].name}，${stateText(m)}。按下後選位置，或直接拖到底座上">${moduleThumb(m)}<span><b>${MODULES[m].name}</b><small>${stateText(m)}</small></span></button>`).join('')}</div>` : '';
@@ -154,7 +155,7 @@ function buildDeck() {
 }
 function paintDeck() {
   if (!config) return;
-  paint($('deckbox'), { find, pc: trying() ? pc : null, turns, faders, pictureOf, editing: !trying() });
+  paint($('deckbox'), { find, pc: trying() ? pc : null, turns, faders, pictureOf, editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
   fillPictures($('deckbox'));
   for (const hit of document.querySelectorAll('.hit')) {
     const id = hit.dataset.c, b = find(id), does = b ? `${b.label}，${describe(b.action, config)}` : '還沒設定';
@@ -178,7 +179,7 @@ function refresh() {
   $('modes').innerHTML = modeButton('edit', 'pen-line', '改設定') + modeButton('try', 'hand', '試按看看');
   for (const button of document.querySelectorAll('.lvl button')) button.setAttribute('aria-pressed', String(button.dataset.do === `level:${ui.adv ? 'adv' : 'easy'}`));
   $('undo').disabled = !undoStack.length || trying() || !connected;
-  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，拖出底座就是拿下來' : ui.view === 'module' && ui.placing ? `在底座上點一個位置，放下${MODULES[ui.placing].name}` : '點一顆就能改；拖著模組可以換位置';
+  $('say').textContent = !config ? '' : trying() ? `直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦${ui.tryPage === config.active_profile_id ? '' : `（現在換到「${pageName(page())}」這組）`}` : ui.view === 'arrange' ? '拖著模組換位置，放到亮點上。拖出底座就是拿下來' : ui.view === 'module' && ui.placing ? `點一個亮點，放下${MODULES[ui.placing].name}` : '點一顆就能改；拖著模組可以換位置';
   $('signal').classList.toggle('ok', connected);
   const real = devices.filter(d => MODULES[d.model] && !d.simulated).length, count = devices.filter(d => MODULES[d.model]).length;
   $('connection').textContent = !connected ? '引擎沒開' : !devicesKnown ? '無法確認模組' : native ? `${real} 個模組已接上` : `虛擬體驗，模擬 ${count} 個模組`;
@@ -235,22 +236,23 @@ function renderWhich(box) { box.innerHTML = head('點圖上的任何一顆', '�
 function renderSets(box) {
   box.innerHTML = head('套用現成的一組', `會換掉「${esc(pageName(page()))}」的 15 顆鍵，旋鈕和滾輪不變。不喜歡就按上面的「復原」。`) + SETS.map((set, i) => `<button class="set" data-do="set:${i}">${miniDeck(setBindings(set))}<span><b>${set.name}</b><small>${set.hint}</small></span></button>`).join('') + `<p class="tip">直播那一組要先連上 OBS 才有作用。<button data-do="links">去連線</button></p>`;
 }
+const turnButton = (model, cls = '') => `<button class="${cls}" data-do="rotate:${model}">${icon('rotate-cw', 16)}轉方向</button>`;
 function renderModule(box) {
-  const m = ui.module, { name, w, h } = MODULES[m], here = connectedModels().has(m), on = layout.shown.includes(m), room = freePlace(layout, m);
+  const m = ui.module, { name } = MODULES[m], turn = (ui.placing ? place : layout.at[m])?.[2] ?? 0, { w, h } = sizeOf(m, turn), here = connectedModels().has(m), on = layout.shown.includes(m), room = freePlace(layout, m);
   box.innerHTML = head(name, `${stateText(m)}${on ? here ? '，已排在底座上。' : '，正在底座上預覽。' : '，還沒排在底座上。'}`) +
-    (ui.placing ? `<div class="block"><h3>選一個位置</h3><p>在底座上點一下，或用方向鍵移動、按 Enter 放下。它要佔 ${w} × ${h} 格。</p>${room ? '' : `<p class="tip warn">底座沒有這麼大的空位。點想放的位置，就能和那裡的模組交換${layout.standing ? '' : '；底座改成直放也可能放得下'}。</p>`}<p id="place-note" role="status"></p><div class="row-buttons">${room ? '<button class="main" data-do="room">放到空位</button>' : ''}${on ? '<button data-do="cancel">不移動了</button>' : ''}</div></div>`
-      : `<div class="row-buttons"><button data-do="place:${m}">換位置</button><button data-do="off:${m}">拿下來</button></div>`) +
+    (ui.placing ? `<div class="block"><h3>選一個位置</h3><p>亮點是接口對得上的位置。點一下，或用方向鍵移動、按 Enter 放下。它要佔 ${w} × ${h} 格。</p>${room ? '' : `<p class="tip warn">現在沒有接得上的空位。點想放的位置，就能和那裡的模組交換。</p>`}<p id="place-note" role="status">${placeNote()}</p><div class="row-buttons">${room ? '<button class="main" data-do="room">放到空位</button>' : ''}${turnButton(m)}${on ? '<button data-do="cancel">不移動了</button>' : ''}</div></div>`
+      : `<p class="soft">方向：${turnName(turn)}</p><div class="row-buttons"><button data-do="place:${m}">換位置</button>${turnButton(m)}<button data-do="off:${m}">拿下來</button></div>`) +
     `<div class="block"><h3>${here ? '設定這個模組' : '沒接上也能先設定、試按'}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>` +
     (here || !devicesKnown ? '' : `<div class="block"><h3>怎麼接上？</h3><ul class="bullets"><li>把${name}放到底座的空位，壓到底。</li><li>看看模組有沒有亮燈，這裡會自己更新。</li><li>還是沒反應，就把底座的 USB 線拔掉再接一次。</li></ul></div>`);
 }
 function renderArrange(box) {
-  const off = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), on = Object.keys(MODULES).filter(m => layout.shown.includes(m)), row = (m, buttons) => `<li><span><b>${MODULES[m].name}</b><small>${layout.shown.includes(m) ? STATES[stateOf(m)][1] : stateText(m)}</small></span><span class="gap"></span>${buttons}</li>`;
+  const off = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), on = Object.keys(MODULES).filter(m => layout.shown.includes(m)), row = (m, buttons) => `<li class="${layout.shown.includes(m) ? 'tall' : ''}"><span><b>${MODULES[m].name}</b><small>${layout.shown.includes(m) ? `${STATES[stateOf(m)][1]}，${turnName(layout.at[m][2])}` : stateText(m)}</small></span><span class="gap"></span>${buttons}</li>`;
   box.innerHTML = head('排模組位置', '讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。') +
     `<h3>底座怎麼放？</h3><div class="seg" role="group"><button data-do="base:lying" aria-pressed="${!layout.standing}">橫放</button><button data-do="base:standing" aria-pressed="${layout.standing}">直放</button></div>
-    <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">換位置</button><button class="line" data-do="off:${m}">拿下來</button>`)).join('') || '<li>底座是空的。</li>'}</ul></div>
+    <div class="block"><h3>在底座上</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">換位置</button>${turnButton(m, 'line')}<button class="line" data-do="off:${m}">拿下來</button>`)).join('') || '<li>底座是空的。</li>'}</ul></div>
     ${off.length ? `<div class="block"><h3>不在底座上</h3><ul class="plain">${off.map(m => row(m, `<button class="line" data-do="put:${m}">放上去</button>`)).join('')}</ul></div>` : ''}
     <div class="row-buttons"><button class="main" data-do="view:home">完成</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>取消這次調整</button><button data-do="layout:default">回到預設</button></div>
-    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '電腦知道接了哪些模組，但不知道它們在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">還不能單獨把一個模組轉方向。</p>`;
+    <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? '電腦知道接了哪些模組，但不知道它們在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。' : '這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。'}</p><p class="soft">模組只能放在接口對得上的位置，也只轉得到裝得上的方向。底座改成直放時，模組會跟著一起轉；按「回到預設」就會全部擺正。</p>`;
 }
 
 const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? `要先連上 ${block.app}` : '';
@@ -540,7 +542,7 @@ let run = 0, bubbleTimer = 0;
 const setMode = mode => {
   if (recording || !connected || ui.mode === mode) return;
   run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null; ui.ask = null; ui.placing = null;
-  ui.tryPage = config.active_profile_id; refresh(); renderPanel(true);
+  ui.tryPage = config.active_profile_id; $('bubble').classList.remove('on'); refresh(); renderPanel(true);
 };
 function report(id, who, text) {
   const box = $('deckbox').querySelector(`[data-c="${id}"] .area`), stage = $('stage').getBoundingClientRect();
@@ -583,20 +585,22 @@ function wireStage() {
   const stage = $('stage');
   stage.addEventListener('pointerdown', event => {
     swallowClick = false; if (event.button || recording || drag) return;
-    const id = hitAt(event), spare = event.target.closest?.('[data-spare]')?.dataset.spare, onBase = !trying() && !event.target.closest?.('.takeoff,#placer') && event.target.closest?.('.mod')?.dataset.model;
+    const id = hitAt(event), spare = event.target.closest?.('[data-spare]')?.dataset.spare, onBase = !trying() && !event.target.closest?.('.takeoff,.turner,#placer') && event.target.closest?.('.mod')?.dataset.model;
     if (spare || onBase) startModule(spare || onBase, !!spare, event);
-    else if (id && trying()) { drag = { id, x: event.clientX, y: event.clientY, from: faders[id] ?? 50, ran: null, moved: false }; stage.querySelector(`[data-c="${id}"]`).classList.add('down'); }
+    else if (id && trying()) { drag = { id, x: event.clientX, y: event.clientY, from: faders[id] ?? 50, ran: null, moved: false, up: upOf(layout.at[parseCid(id).model][2]) }; stage.querySelector(`[data-c="${id}"]`).classList.add('down'); }
     else if (event.target.id === 'placer') movePlace(event);
   });
   stage.addEventListener('pointermove', event => { if (event.target.id === 'placer' && !drag) movePlace(event); });
   addEventListener('pointermove', event => {
     if (!drag) return;
     if (drag.model) return moveModule(event);
+    // How far along the way that is up on the module: a module that is turned is pushed and rolled sideways.
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y, along = dx * drag.up[0] + dy * drag.up[1];
     if (drag.id.startsWith('M005S')) {
-      const value = clamp(Math.round(drag.from + (drag.y - event.clientY) / (deckScale() * 1.14)), 0, 100); if (value === (faders[drag.id] ?? 50)) return;
+      const value = clamp(Math.round(drag.from + along / (deckScale() * 1.14)), 0, 100); if (value === (faders[drag.id] ?? 50)) return;
       drag.moved = true; faders[drag.id] = value; paintDeck(); if (drag.ran === null || Math.abs(value - drag.ran) >= 10) { drag.ran = value; runBinding(drag.id); }
     } else if (isTurnable(drag.id)) {
-      const moved = (drag.y - event.clientY) + (event.clientX - drag.x); if (Math.abs(moved) < 12) return;
+      const moved = drag.id.startsWith('M032LE') ? along : dx - dy; if (Math.abs(moved) < 12) return;
       drag.moved = true; drag.x = event.clientX; drag.y = event.clientY; turn(drag.id, moved > 0 ? 1 : -1);
     }
   });
@@ -615,23 +619,28 @@ function wireStage() {
   stage.addEventListener('wheel', event => { const id = hitAt(event); if (!trying() || !id || !isTurnable(id)) return; event.preventDefault(); if (event.timeStamp - (wireStage.last || 0) < 60) return; wireStage.last = event.timeStamp; turn(id, event.deltaY < 0 ? 1 : -1); }, { passive: false });
   stage.addEventListener('click', event => {
     if (swallowClick) return event.stopPropagation();
-    const id = hitAt(event), off = event.target.closest?.('.takeoff')?.dataset.off, hold = event.target.closest?.('.hold')?.dataset.hold;
-    if (off) takeOff(off); else if (event.target.id === 'placer') putDown(ui.placing, place); else if (hold) DO.place(hold); else if (id && !trying()) DO.select(id);
+    const id = hitAt(event), off = event.target.closest?.('.takeoff')?.dataset.off, turner = event.target.closest?.('.turner')?.dataset.turn, hold = event.target.closest?.('.hold')?.dataset.hold;
+    if (off) takeOff(off); else if (turner) DO.rotate(turner); else if (event.target.id === 'placer') putDown(ui.placing, place); else if (hold) DO.place(hold); else if (id && !trying()) DO.select(id);
   });
   stage.addEventListener('keydown', event => {
-    const id = hitAt(event), target = event.target, step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[event.key], press = event.key === 'Enter' || event.key === ' ';
+    const id = hitAt(event), target = event.target, press = event.key === 'Enter' || event.key === ' ', rotate = event.key.toLowerCase() === 'r' && !event.ctrlKey && !event.metaKey && !event.altKey;
     if (target.dataset?.off && press) { event.preventDefault(); return takeOff(target.dataset.off); }
+    if (target.dataset?.turn && press) { event.preventDefault(); return DO.rotate(target.dataset.turn); }
     const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (target.dataset?.hold) {
       const model = target.dataset.hold;
       if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); takeOff(model); }
+      if (rotate) { event.preventDefault(); DO.rotate(model); }
       if (way || press) { event.preventDefault(); DO.place(model); if (way) stepPlace(way); }
       return;
     }
-    if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (press) { event.preventDefault(); putDown(ui.placing, place); } return; }
+    if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (press) { event.preventDefault(); putDown(ui.placing, place); } if (rotate) { event.preventDefault(); DO.rotate(ui.placing); } return; }
     if (!id) return;
     if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) runBinding(id); } else DO.select(id); }
-    else if (step && trying() && !id.startsWith('M4315')) { event.preventDefault(); if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step); }
+    else if (way && trying() && !id.startsWith('M4315')) {
+      event.preventDefault();
+      const { model } = parseCid(id), up = upOf(['M005S', 'M032LE'].includes(model) ? layout.at[model][2] : 0), step = way[0] * up[0] + way[1] * up[1] || way[0] - way[1];
+      if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step); }
   });
   // A block can be dragged straight onto a control.
   const mark = target => { document.querySelectorAll('.hit.drop').forEach(e => e.classList.remove('drop')); target?.classList.add('drop'); };
@@ -642,39 +651,49 @@ function wireStage() {
 }
 
 /* ---------- where the modules sit ---------- */
-// `place` is where a module would land while a place is being chosen.
-let place = [0, 0];
-const inside = (model, [x, y]) => { const [cols, rows] = grid(layout), { w, h } = MODULES[model]; return [clamp(x, 0, cols - w), clamp(y, 0, rows - h)]; };
+// `place` is where a module would land while a place is being chosen: [column, row, direction].
+let place = [0, 0, 0];
 const cellAt = event => { const m = $('deck').getScreenCTM(); return [(event.clientX - m.e) / m.a / 100, (event.clientY - m.f) / m.a / 100]; };
 const names = models => models.map(m => MODULES[m].name).join('、');
-function showLanding(model, at) {
-  const landing = $('landing'); landing.setAttribute('visibility', at ? 'visible' : 'hidden'); if (!at) return;
-  const { w, h } = MODULES[model]; landing.classList.toggle('no', inTheWay(layout, model, at).length > 0);
-  for (const [name, value] of [['x', at[0] * 100 + 4], ['y', at[1] * 100 + 4], ['width', w * 100 - 8], ['height', h * 100 - 8]]) landing.setAttribute(name, value);
-}
+const showLanding = (model, at) => { $('landing').innerHTML = at ? drawLanding(layout, model, at) : ''; };
+const showPlaces = (model, turn) => { $('places').innerHTML = drawPlaces(layout, model, turn); };
 function startModule(model, spare, event) {
-  const { w, h } = MODULES[model], [x, y] = cellAt(event);
-  drag = { model, spare, x: event.clientX, y: event.clientY, grab: spare ? [w / 2, h / 2] : [x - layout.at[model][0], y - layout.at[model][1]], at: null, started: false };
+  const turn = layout.at[model]?.[2] ?? 0, { w, h } = sizeOf(model, turn), [x, y] = cellAt(event);
+  drag = { model, spare, turn, x: event.clientX, y: event.clientY, grab: spare ? [w / 2, h / 2] : [x - layout.at[model][0], y - layout.at[model][1]], at: null, started: false };
 }
 function moveModule(event) {
-  const { model, spare, grab } = drag;
+  const { model, spare, grab, turn } = drag;
   if (!drag.started) {
     if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) return;
-    drag.started = true; document.body.classList.add('dragging'); closeAsk();
-    if (spare) { $('ghost').innerHTML = moduleThumb(model); $('ghost').hidden = false; } else $(`m-${model}`).classList.add('lifted');
+    drag.started = true; document.body.classList.add('dragging'); closeAsk(); showPlaces(model, turn);
+    if (spare) { $('ghost').innerHTML = moduleThumb(model, turn); $('ghost').hidden = false; } else $(`m-${model}`).classList.add('lifted');
   }
-  const { w, h } = MODULES[model], [cols, rows] = grid(layout), [px, py] = cellAt(event), left = px - grab[0], top = py - grab[1], middle = [left + w / 2, top + h / 2];
+  const { w, h } = sizeOf(model, turn), [cols, rows] = grid(layout), [px, py] = cellAt(event), left = px - grab[0], top = py - grab[1], middle = [left + w / 2, top + h / 2];
   if (spare) { $('ghost').style.left = `${event.clientX}px`; $('ghost').style.top = `${event.clientY}px`; } else $(`m-${model}`).setAttribute('transform', `translate(${left * 100} ${top * 100})`);
-  drag.at = middle[0] < 0 || middle[1] < 0 || middle[0] > cols || middle[1] > rows ? 'off' : inside(model, [Math.round(left), Math.round(top)]);
+  drag.at = middle[0] < 0 || middle[1] < 0 || middle[0] > cols || middle[1] > rows ? 'off' : nearestPlace(layout, model, [left, top, turn]);
   showLanding(model, drag.at === 'off' ? null : drag.at);
 }
+const placeNote = () => {
+  const blocked = inTheWay(layout, ui.placing, place);
+  return `${turnName(place[2])}，第 ${place[1] + 1} 排、左邊數來第 ${place[0] + 1} 格：${blocked.length ? `有${names(blocked)}，放下時會問你要不要交換` : '可以放'}`;
+};
 function showPlace() {
-  place = inside(ui.placing, place); showLanding(ui.placing, place);
-  const blocked = inTheWay(layout, ui.placing, place), note = $('place-note');
-  if (note) note.textContent = `第 ${place[1] + 1} 排、左邊數來第 ${place[0] + 1} 格：${blocked.length ? `有${names(blocked)}，放下時會問你要不要交換` : '可以放'}`;
+  showPlaces(ui.placing, place[2]); showLanding(ui.placing, place);
+  const note = $('place-note'); if (note) note.textContent = placeNote();
 }
-const movePlace = event => { const { w, h } = MODULES[ui.placing], [x, y] = cellAt(event); place = [Math.round(x - w / 2), Math.round(y - h / 2)]; showPlace(); };
-const stepPlace = way => { place = place.map((n, i) => n + way[i]); showPlace(); };
+const movePlace = event => { const { w, h } = sizeOf(ui.placing, place[2]), [x, y] = cellAt(event); place = nearestPlace(layout, ui.placing, [x - w / 2, y - h / 2, place[2]]); showPlace(); };
+const stepPlace = way => { place = stepFrom(ui.placing, layout.standing, place, way); showPlace(); };
+/** Turns a module to the next direction that fits, here or at the nearest free place. While a place is being chosen, only the choice turns. */
+function rotate(model) {
+  const { name } = MODULES[model];
+  if (ui.placing === model) { place = turned(layout, model, place, true); showPlace(); return renderPanel(); }
+  const from = layout.at[model], to = turned(layout, model, from);
+  if (!to) return toast(`${name}現在轉不了：換個方向後，接得上的位置都有別的模組。先拿下旁邊的模組再轉，或按「換位置」，選好方向後和它們交換`);
+  layout.at[model] = to; if (ui.ask) closeAsk();
+  layoutChanged(`${name}現在是${turnName(to[2])}${to[0] === from[0] && to[1] === from[1] ? '' : '。原本的位置接不上，已移到最近的空位'}`);
+}
+/** Where choosing a place starts: where it is, a free place, or the nearest one that is taken. */
+const startPlace = model => layout.shown.includes(model) ? [...layout.at[model]] : freePlace(layout, model) || nearestPlace(layout, model, layout.at[model] || [0, 0, 0]);
 function layoutChanged(text) { layoutStored = saveLayout(layout); lastDeck = ''; ui.ask = null; refresh(); renderPanel(); if (text) toast(text); }
 /** Puts a module down when the place is free; otherwise says why not and offers to exchange. */
 function putDown(model, at) {
@@ -683,11 +702,11 @@ function putDown(model, at) {
   layoutChanged(`${MODULES[model].name}放好了${connectedModels().has(model) || !devicesKnown ? '' : '，只是預覽'}`); focusModule(model);
 }
 function focusModule(model) { $('deckbox').querySelector(ui.view === 'arrange' ? `[data-hold="${model}"]` : `#m-${model} .hit`)?.focus({ preventScroll: true }); }
-function takeOff(model) { takeOffBase(layout, model, connectedModels()); if (ui.view === 'module') { ui.placing = ui.module; place = layout.at[ui.module] || [0, 0]; } layoutChanged(`${MODULES[model].name}拿下來了，收在旁邊`); $('spare').querySelector(`[data-spare="${model}"]`)?.focus({ preventScroll: true }); }
+function takeOff(model) { takeOffBase(layout, model, connectedModels()); if (ui.view === 'module') { ui.placing = ui.module; place = startPlace(ui.module); } layoutChanged(`${MODULES[model].name}拿下來了，收在旁邊`); $('spare').querySelector(`[data-spare="${model}"]`)?.focus({ preventScroll: true }); }
 function renderAsk() {
   const box = $('ask'), { ask } = ui; box.hidden = !ask; if (!ask) return;
-  const { model, at } = ask, { name, w, h } = MODULES[model], blocked = inTheWay(layout, model, at), trial = exchange(structuredClone(layout), model, at, connectedModels()), room = freePlace(layout, model);
-  const html = `<h2>這裡放不下${name}</h2><p>它要佔 ${w} × ${h} 格，這個位置已經有「${names(blocked)}」。${[trial.moved.length ? `交換後，${names(trial.moved)}會移到別的空位。` : '', trial.off.length ? `交換後，${names(trial.off)}會先收到旁邊。` : ''].join('')}</p><div class="row-buttons"><button class="main" data-do="exchange">交換</button>${room ? '<button data-do="room">放到空位</button>' : ''}<button data-do="cancel">不換</button></div>`;
+  const { model, at } = ask, { name } = MODULES[model], { w, h } = sizeOf(model, at[2]), blocked = inTheWay(layout, model, at), trial = exchange(structuredClone(layout), model, at, connectedModels()), room = freePlace(layout, model);
+  const html = `<h2>這裡放不下${name}</h2><p>它要佔 ${w} × ${h} 格，這個位置已經有「${names(blocked)}」。${[trial.moved.length ? `交換後，${names(trial.moved)}會移到別的空位，必要時會轉方向。` : '', trial.off.length ? `交換後，${names(trial.off)}會先收到旁邊。` : ''].join('')}</p><div class="row-buttons"><button class="main" data-do="exchange">交換</button>${room ? '<button data-do="room">放到空位</button>' : ''}<button data-do="cancel">不換</button></div>`;
   if (box.drawn !== html) { box.innerHTML = html; box.drawn = html; }
 }
 function closeAsk() { ui.ask = null; $('ask').hidden = true; }
@@ -757,6 +776,7 @@ function adopt(latest) {
 }
 function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
 // The one place that knows the shape of the engine's device list. Fields may be missing, and later ones, such as a position, belong here.
+// A position is worked out from USB ports and not checked on real hardware: show it as 推算 and let the user's own arrangement win.
 async function readDevices() {
   const { devices: list } = await api('devices'); if (!Array.isArray(list)) throw new Error('unexpected device list');
   return list.map(d => ({ id: d.logical_id, model: d.model, simulated: d.simulated === true, reportBytes: d.capabilities?.output_report_bytes ?? 0 }));
@@ -765,7 +785,8 @@ async function refreshDevices() {
   const before = detected;
   try { devices = await readDevices(); devicesKnown = true; detected = new Set(devices.map(d => d.model)); }
   catch (error) { if (error.offline) throw error; devicesKnown = false; return; }
-  const text = follow(before); if (text) { toast(text); renderPanel(); }
+  const old = repaired.length && detected ? `${names(repaired)}原本的位置接口對不上，已移到最近可用的位置` : ''; if (old) { repaired = []; layoutStored = saveLayout(layout); }
+  const text = [old, follow(before)].filter(Boolean).join('；'); if (text) { toast(text); renderPanel(); }
 }
 async function connect() {
   if (connect.running) return; connect.running = true;
@@ -1020,8 +1041,8 @@ function goTo(view) {
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
   select: id => { ui.sel = id; goTo('control'); }, module: model => { ui.module = model; if (layout.shown.includes(model)) goTo('module'); else DO.place(model); },
-  place: model => { ui.module = model; goTo('module'); ui.placing = model; place = layout.shown.includes(model) ? [...layout.at[model]] : freePlace(layout, model) || [0, 0]; refresh(); renderPanel(true); $('placer')?.focus({ preventScroll: true }); },
-  room: () => { const model = ui.ask?.model || ui.placing; ui.ask = null; putDown(model, freePlace(layout, model)); },
+  place: model => { ui.module = model; goTo('module'); ui.placing = model; place = startPlace(model); refresh(); renderPanel(true); $('placer')?.focus({ preventScroll: true }); },
+  room: () => { const model = ui.ask?.model || ui.placing, near = ui.ask?.at || place; ui.ask = null; putDown(model, freePlace(layout, model, near)); },
   exchange: () => { const { model, at } = ui.ask, { off } = exchange(layout, model, at, connectedModels()); if (ui.placing === model) ui.placing = null; layoutChanged(`${MODULES[model].name}放好了${off.length ? `，${names(off)}收在旁邊` : ''}`); focusModule(model); },
   cancel: () => { if (ui.ask) { closeAsk(); if (ui.placing) $('placer')?.focus(); } else { ui.placing = null; refresh(); renderPanel(); } },
   links: () => { ui.adv = true; goTo('links'); }, reconnect: connect, mode: setMode, page: selectPage, undo,
@@ -1036,8 +1057,9 @@ const DO = {
   drop: i => { ui.step = null; editSteps(steps => steps.splice(Number(i), 1)); }, delay: () => editSteps(steps => steps.push({ delay_ms: 500 })),
   single: () => { const first = find(ui.sel).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(ui.sel)); bind(ui.sel, first); if (keep) { config.profiles.find(p => p.id === config.active_profile_id).bindings.find(b => cid(b.model, b.control_index) === ui.sel).awaiting_import_consent = true; } renderPanel(); },
   set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; }); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
-  put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, base: way => { if (layout.standing !== (way === 'standing')) { const off = turnBase(layout, connectedModels()); layoutChanged(off.length ? `${names(off)}放不下，先收在旁邊` : ''); } },
-  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(); if (detected) settle(layout, connectedModels()); layoutChanged(what === 'back' ? '已回到調整前的樣子' : '已回到預設的位置'); }
+  put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
+  base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged('模組跟著底座一起轉了。想全部擺正，按「回到預設」'); } },
+  layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) settle(layout, connectedModels()); layoutChanged(what === 'back' ? '已回到調整前的樣子' : '已回到預設的位置'); }
 };
 document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (name !== 'reconnect' && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
 document.addEventListener('input', event => {

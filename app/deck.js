@@ -3,6 +3,7 @@
 // policy allows no inline styles.
 import { ICONS } from './icons.js';
 import { MODULES, cid, blockOf } from './model.js';
+import { placesOf, sizeOf, distance } from './mount.js';
 
 const COLORS = {
   red: ['#ffb3a8', '#ff5d55', '#a81f2c', '#5a1f2c'], amber: ['#ffe2a6', '#ffa92e', '#a85a00', '#553612'], green: ['#c0f5c9', '#3fce78', '#0d7a47', '#14492f'],
@@ -57,21 +58,34 @@ export function miniDeck(bindings) {
 
 /* ---------- where the modules sit: one base, 6 × 4 cells lying down or 4 × 6 standing ---------- */
 // The engine knows which modules are connected, not where they sit, so the user arranges them.
-//   at: the last place of every module, kept while it is away
+//   at: the last place of every module as the user sees it, [column, row, degrees clockwise], kept while it is away
 //   shown: what is on the base now
 //   preview: put on the base by the user although it is not connected
 //   off: connected, but taken off by the user
+// Only places where the contacts meet (mount.js) are ever used.
 const STORE = 'masterhub.layout.v1';
 export const grid = layout => layout.standing ? [4, 6] : [6, 4];
-export const defaultLayout = () => ({ standing: false, at: { M032LE: [0, 0], M4315: [0, 1], M003K: [4, 0], M131E: [4, 2] }, shown: [], preview: [], off: [] });
-const fits = (layout, model, [x, y]) => { const [cols, rows] = grid(layout), { w, h } = MODULES[model]; return x >= 0 && y >= 0 && x + w <= cols && y + h <= rows; };
-const overlap = (a, [ax, ay], b, [bx, by]) => ax < bx + MODULES[b].w && bx < ax + MODULES[a].w && ay < by + MODULES[b].h && by < ay + MODULES[a].h;
+export const defaultLayout = (standing = false) => ({ standing, at: standing ? { M4315: [0, 0, 0], M032LE: [0, 3, 0], M003K: [0, 4, 0], M131E: [2, 4, 0] } : { M032LE: [0, 0, 0], M4315: [0, 1, 0], M003K: [4, 0, 0], M131E: [4, 2, 0] }, shown: [], preview: [], off: [] });
+/** Every place where a module can sit, one direction or all of them. */
+export const placesFor = (layout, model, turn) => placesOf(model, layout.standing).filter(p => turn === undefined || p.turn === turn).map(p => [p.x, p.y, p.turn]);
+export const allowed = (layout, model, at) => !!at && placesFor(layout, model).some(p => p.every((n, i) => n === at[i]));
+const overlap = (a, [ax, ay, at], b, [bx, by, bt]) => { const p = sizeOf(a, at), q = sizeOf(b, bt); return ax < bx + q.w && bx < ax + p.w && ay < by + q.h && by < ay + p.h; };
 /** The modules on the base that are in the way of `model` at this place. */
 export const inTheWay = (layout, model, at) => layout.shown.filter(other => other !== model && overlap(model, at, other, layout.at[other]));
-const free = (layout, model, at) => fits(layout, model, at) && !inTheWay(layout, model, at).length;
-export function freePlace(layout, model) {
-  const [cols, rows] = grid(layout);
-  return range(rows).flatMap(y => range(cols).map(x => [x, y])).find(at => free(layout, model, at)) || null;
+const free = (layout, model, at) => allowed(layout, model, at) && !inTheWay(layout, model, at).length;
+/** The best of some places: turned as asked, otherwise upright, and as near as possible. */
+const best = (model, places, near) => places.map(at => ({ at, cost: (at[2] === near[2] ? 0 : at[2] ? 200 : 100) + distance(model, at, near) })).sort((a, b) => a.cost - b.cost)[0]?.at || null;
+/** The nearest place where the contacts meet, free or not. */
+export const nearestPlace = (layout, model, near) => best(model, placesFor(layout, model, near[2]), near);
+/** The nearest free place for a module, or null. */
+export const freePlace = (layout, model, near = layout.at[model] || [0, 0, 0]) => best(model, placesFor(layout, model).filter(at => free(layout, model, at)), near);
+/** Where a module can go when it turns clockwise to the next direction that fits: exactly here if possible. */
+export function turned(layout, model, at, taken = false) {
+  for (const by of [90, 180, 270]) {
+    const near = [at[0], at[1], (at[2] + by) % 360], places = placesFor(layout, model, near[2]).filter(p => taken || free(layout, model, p));
+    if (places.length) return places.find(p => p[0] === at[0] && p[1] === at[1]) || best(model, places, near);
+  }
+  return null;
 }
 const drop = (list, model) => list.filter(m => m !== model);
 export function takeOffBase(layout, model, connected) {
@@ -83,12 +97,12 @@ export function putOnBase(layout, model, at, connected) {
   layout.at[model] = at; layout.shown = [...drop(layout.shown, model), model]; layout.off = drop(layout.off, model); layout.preview = drop(layout.preview, model);
   if (!connected.has(model)) layout.preview.push(model);
 }
-/** Puts a module where others sit. Those move to where it came from or to another free place, or come off. */
+/** Puts a module where others sit. Those move to where it came from or to the nearest free place, or come off. */
 export function exchange(layout, model, at, connected) {
   const from = layout.shown.includes(model) ? layout.at[model] : null, others = inTheWay(layout, model, at), result = { moved: [], off: [] };
   layout.shown = layout.shown.filter(m => !others.includes(m)); putOnBase(layout, model, at, connected);
   for (const other of others) {
-    const place = from && free(layout, other, from) ? from : freePlace(layout, other);
+    const own = layout.at[other], place = freePlace(layout, other, from ? [from[0], from[1], own[2]] : own);
     if (place) { layout.at[other] = place; layout.shown.push(other); result.moved.push(other); } else { takeOffBase(layout, other, connected); result.off.push(other); }
   }
   return result;
@@ -99,32 +113,61 @@ export function settle(layout, connected) {
   layout.shown = layout.shown.filter(m => !result.gone.includes(m)); layout.preview = layout.preview.filter(m => !connected.has(m)); layout.off = layout.off.filter(m => connected.has(m));
   for (const model of Object.keys(MODULES)) {
     if (!connected.has(model) || layout.shown.includes(model) || layout.off.includes(model)) continue;
-    const place = layout.at[model] && free(layout, model, layout.at[model]) ? layout.at[model] : freePlace(layout, model);
+    const place = freePlace(layout, model);
     if (place) { layout.at[model] = place; layout.shown.push(model); result.placed.push(model); } else result.noRoom.push(model);
   }
   return result;
 }
-export function turnBase(layout, connected) {
-  const models = [...layout.shown].sort((a, b) => MODULES[b].w - MODULES[a].w || layout.at[a][1] - layout.at[b][1] || layout.at[a][0] - layout.at[b][0]), left = [];
-  layout.standing = !layout.standing; layout.at = {}; layout.shown = [];
-  for (const model of models) { const place = freePlace(layout, model); if (place) { layout.at[model] = place; layout.shown.push(model); } else { takeOffBase(layout, model, connected); left.push(model); } }
-  return left;
+/** Turns the base with everything on it, a quarter counterclockwise to stand and back to lie down. Nothing changes its place on the base. */
+export function turnBase(layout) {
+  for (const [model, [x, y, turn]] of Object.entries(layout.at)) {
+    const { w, h } = sizeOf(model, turn);
+    layout.at[model] = layout.standing ? [6 - y - h, x, (turn + 90) % 360] : [y, 6 - x - w, (turn + 270) % 360];
+  }
+  layout.standing = !layout.standing;
 }
+/** Moves modules as little as possible so that all contacts meet. Returns those that find no place. */
+function repair(layout) {
+  const models = [...layout.shown];
+  let least = Infinity, found = null;
+  const look = (done, cost) => {
+    if (cost >= least) return;
+    const model = models[done.length]; if (!model) { least = cost; found = done; return; }
+    const near = layout.at[model];
+    const places = placesFor(layout, model).map(at => ({ at, cost: cost + (at[2] === near[2] ? 0 : 3) + distance(model, at, near) })).sort((a, b) => a.cost - b.cost);
+    for (const { at, cost: sum } of places) if (!done.some((other, i) => overlap(model, at, models[i], other))) look([...done, at], sum);
+  };
+  look([], 0);
+  if (found) { models.forEach((model, i) => { layout.at[model] = found[i]; }); return []; }
+  const left = models.at(-1); layout.shown = drop(layout.shown, left); layout.preview = drop(layout.preview, left);
+  return [...repair(layout), left];
+}
+/** The saved arrangement. `repaired`: modules that had to move, because older versions allowed places where the contacts do not meet. */
 export function loadLayout() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORE)), layout = { ...defaultLayout(), standing: saved.standing === true, at: {} };
-    for (const [model, at] of Object.entries(saved.at)) if (MODULES[model] && Array.isArray(at) && at.every(Number.isInteger) && fits(layout, model, at)) layout.at[model] = at;
-    for (const model of saved.shown) if (layout.at[model] && !layout.shown.includes(model) && free(layout, model, layout.at[model])) layout.shown.push(model);
-    for (const list of ['preview', 'off']) layout[list] = saved[list].filter(model => MODULES[model]);
-    return layout;
-  } catch { return defaultLayout(); }
+  let saved; try { saved = JSON.parse(localStorage.getItem(STORE)); } catch { /* nothing usable is saved */ }
+  const layout = defaultLayout(saved?.standing === true), list = name => Array.isArray(saved?.[name]) ? [...new Set(saved[name])].filter(model => MODULES[model]) : [];
+  // Before modules could be turned, a place was only [column, row].
+  for (const model of Object.keys(MODULES)) { const at = saved?.at?.[model]; if (Array.isArray(at) && (at.length === 2 || at.length === 3) && at.every(Number.isInteger)) layout.at[model] = [at[0], at[1], [90, 180, 270].includes(at[2]) ? at[2] : 0]; }
+  for (const name of ['shown', 'preview', 'off']) layout[name] = list(name);
+  for (const model of layout.shown) layout.at[model] ||= [0, 0, 0];
+  for (const model of Object.keys(layout.at)) if (!layout.shown.includes(model) && !allowed(layout, model, layout.at[model])) layout.at[model] = best(model, placesFor(layout, model), layout.at[model]);
+  const before = structuredClone(layout.at), left = repair(layout);
+  return { layout, repaired: [...layout.shown.filter(m => layout.at[m].some((n, i) => n !== before[m][i])), ...left] };
 }
 export function saveLayout(layout) { try { localStorage.setItem(STORE, JSON.stringify(layout)); return true; } catch { return false; } }
 
 /* ---------- the picture ---------- */
-const KNOBS = [[52.5, 63.4], [147.5, 63.4], [100, 137.2]];
-const picture = (file, w, h) => `<image href="device/${file}-0.webp" width="${w}" height="${h}" preserveAspectRatio="none"/>`;
-const FILES = { M4315: 'keys', M032LE: 'rollers', M003K: 'knobs', M131E: 'dial', M005S: 'faders' };
+// Every module is drawn upright and then turned as a whole, with its controls and lights, so a control
+// keeps its number. Only text and key pictures are turned back, so that they stay readable.
+const KNOBS = [[147.5, 136.6], [52.5, 136.6], [100, 62.8]];
+const picture = (file, w, h) => `<image href="device/${file}.webp" width="${w}" height="${h}" preserveAspectRatio="none"/>`;
+const FILES = { M4315: 'keys-0', M032LE: 'rollers-0', M003K: 'knobs-180', M131E: 'dial-0', M005S: 'faders-0' };
+// HubDeck draws the three knobs with the single one at the bottom. Upright it is at the top, so the picture
+// lit for half a turn is turned by that much.
+const outside = model => { const image = picture(FILES[model], MODULES[model].w * 100, MODULES[model].h * 100); return model === 'M003K' ? `<g transform="rotate(180 100 100)">${image}</g>` : image; };
+/** Turns what is drawn upright into its place. */
+export const facing = (model, turn) => { const { w, h } = MODULES[model]; return { 0: '', 90: `translate(${h * 100} 0) rotate(90)`, 180: `translate(${w * 100} ${h * 100}) rotate(180)`, 270: `translate(0 ${w * 100}) rotate(270)` }[turn]; };
+const still = (model, turn) => `<g transform="${facing(model, turn)}">${outside(model)}${model === 'M005S' ? range(5).map(i => `<g transform="translate(${31 + i * 72} 82)">${picture('fadercap-0', 50, 36)}</g>`).join('') : ''}</g>`;
 const caption = (x, y, text, color = '#e9e6ee', size = 13) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" class="cap" fill="${color}">${esc([...text].length > 7 ? `${[...text].slice(0, 6).join('')}…` : text)}</text>`;
 function hits(model) {
   const hit = (index, shape) => `<g class="hit" data-c="${cid(model, index)}" tabindex="0" role="button">${shape('ring')}${shape('area')}</g>`;
@@ -134,9 +177,11 @@ function hits(model) {
   if (model === 'M032LE') return [45, 217].map((x, i) => hit(i, c => `<rect class="${c}" x="${x - 5}" y="25" width="148" height="50" rx="10"/>`)).join('');
   return range(5).map(i => hit(i, c => `<rect class="${c}" x="${28 + i * 72}" y="18" width="56" height="164" rx="12"/>`)).join('');
 }
-function hold(model) {
-  const { name, w, h } = MODULES[model];
-  return `<g class="hold" data-hold="${model}" tabindex="0" role="button" aria-label="${name}，按 Enter 或方向鍵選新位置，按 Delete 拿下來"><rect x="7" y="7" width="${w * 100 - 14}" height="${h * 100 - 14}" rx="17"/><text x="${w * 50}" y="${h * 50 + 6}">${name}</text></g><g class="takeoff" data-off="${model}" role="button" tabindex="0" aria-label="把${name}拿下來"><circle cx="${w * 100 - 24}" cy="24" r="15"/><path transform="translate(${w * 100 - 34} 14) scale(.83)" d="M18 6 6 18M6 6l12 12"/></g>`;
+const TURNS = { 0: '正的', 90: '向右轉了 90 度', 180: '倒過來', 270: '向左轉了 90 度' };
+export const turnName = turn => TURNS[turn];
+function hold(model, turn) {
+  const { name } = MODULES[model], { w, h } = sizeOf(model, turn), x = w * 100 - 24, y = h * 100 - 24;
+  return `<g class="hold" data-hold="${model}" tabindex="0" role="button" aria-label="${name}，${TURNS[turn]}。按 Enter 或方向鍵選新位置，按 R 轉方向，按 Delete 拿下來"><rect x="7" y="7" width="${w * 100 - 14}" height="${h * 100 - 14}" rx="17"/><text x="${w * 50}" y="${h * 50 + 6}">${name}</text></g><g class="takeoff" data-off="${model}" role="button" tabindex="0" aria-label="把${name}拿下來"><circle cx="${x}" cy="24" r="15"/><path transform="translate(${x - 10} 14) scale(.83)" d="M18 6 6 18M6 6l12 12"/></g><g class="turner" data-turn="${model}" role="button" tabindex="0" aria-label="把${name}轉方向"><circle cx="${x}" cy="${y}" r="15"/><g transform="translate(${x - 10} ${y - 10}) scale(.83)">${ICONS['rotate-cw']}</g></g>`;
 }
 // The state is written out and has a shape of its own, so that it does not depend on colour.
 export const STATES = { on: ['✓', '已接上'], preview: ['◌', '只是預覽'], simulated: ['✓', '模擬的'], unknown: ['?', '無法確認'] };
@@ -148,22 +193,39 @@ export function drawBase(layout, stateOf, arranging, placing) {
   const cells = range(cols * rows).map(i => `<rect class="cell" x="${(i % cols) * 100 + 8}" y="${Math.floor(i / cols) * 100 + 8}" width="84" height="84" rx="12"/>`).join('');
   return `<svg id="deck" class="${arranging ? 'arranging' : ''}" viewBox="-46 -38 ${w + 92} ${h + 78}" role="group" aria-label="${arranging ? '排模組位置' : '你的裝置'}">
 ${rim(20, 30, 'class="glow" filter="url(#f-glow)"')}${rim(20, 30, 'fill="url(#board)" filter="url(#f-shadow)"')}${rim(18.5, 28.5, 'class="rim"')}${rim(7, 19, 'fill="#060608"')}${cells}
-${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y] = layout.at[model], state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="art"><g class="under"></g>${picture(FILES[model], MODULES[model].w * 100, MODULES[model].h * 100)}<g class="over"></g></g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${MODULES[model].w * 100 - 10}" height="${MODULES[model].h * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model) : hits(model)}${tag(state)}</g>`; }).join('')}<rect id="landing" rx="17" visibility="hidden"/>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="幫${MODULES[placing].name}選位置。用方向鍵移動，按 Enter 放下，按 Esc 取消"/>` : ''}</svg>`;
+${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y, turn] = layout.at[model], { w: mw, h: mh } = sizeOf(model, turn), state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="body" transform="${facing(model, turn)}"><g class="art"><g class="under"></g>${outside(model)}<g class="over"></g></g>${arranging ? '' : hits(model)}</g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${mw * 100 - 10}" height="${mh * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model, turn) : ''}${tag(state)}</g>`; }).join('')}<g id="places"></g><g id="landing"></g>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="幫${MODULES[placing].name}選位置。用方向鍵移動，按 R 轉方向，按 Enter 放下，按 Esc 取消"/>` : ''}</svg>`;
+}
+/** Lights up every place where the contacts meet, as a dot where the middle of the module goes. */
+export const drawPlaces = (layout, model, turn) => placesFor(layout, model, turn).map(at => { const { w, h } = sizeOf(model, turn), taken = inTheWay(layout, model, at).length; return `<circle class="spot ${taken ? 'taken' : ''}" cx="${(at[0] + w / 2) * 100}" cy="${(at[1] + h / 2) * 100}" r="${taken ? 9 : 13}"/>`; }).join('');
+/** Shows a module where it would land. */
+export function drawLanding(layout, model, at) {
+  const { w, h } = sizeOf(model, at[2]);
+  return `<g class="${inTheWay(layout, model, at).length ? 'no' : ''}" transform="translate(${at[0] * 100} ${at[1] * 100})"><g opacity=".5">${still(model, at[2])}</g><rect x="4" y="4" width="${w * 100 - 8}" height="${h * 100 - 8}" rx="17"/></g>`;
 }
 /** A small picture for a module that is not on the base. */
-export const moduleThumb = model => { const { w, h } = MODULES[model], k = 26; return `<svg class="thumb" width="${w * k}" height="${h * k}" viewBox="0 0 ${w * 100} ${h * 100}" aria-hidden="true">${picture(FILES[model], w * 100, h * 100)}${model === 'M005S' ? range(5).map(i => `<g transform="translate(${31 + i * 72} 82)">${picture('fadercap', 50, 36)}</g>`).join('') : ''}</svg>`; };
+export const moduleThumb = (model, turn = 0) => { const { w, h } = sizeOf(model, turn), k = 26; return `<svg class="thumb" width="${w * k}" height="${h * k}" viewBox="0 0 ${w * 100} ${h * 100}" aria-hidden="true">${still(model, turn)}</svg>`; };
 
-/** Redraws only what changes. `view`: { find, pc, turns, faders, pictureOf, editing } */
+/** Redraws only what changes. `view`: { find, pc, turns, faders, pictureOf, editing, turnOf } */
 export function paint(root, view) {
   const put = (model, part, html) => { const e = root.querySelector(`#m-${model} .${part}`); if (e && e.drawn !== html) { e.innerHTML = html; e.drawn = html; } };
-  const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : '';
-  const turn = id => (view.turns[id] || 0) * 14;
-  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return `<svg x="${x}" y="${y}" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id))}</svg>`; }).join(''));
+  const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : view.editing ? '還沒設定' : '';
+  const spin = id => (view.turns[id] || 0) * 14;
+  // `html` is drawn around 0, 0 and stays upright; x, y are on the upright module.
+  const upright = (model, x, y, html) => `<g transform="translate(${x} ${y}) rotate(${-view.turnOf(model)})">${html}</g>`;
+  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id))}</svg>`); }).join(''));
   put('M4315', 'over', view.editing ? range(15).filter(i => !view.find(cid('M4315', i))).map(i => { const [x, y] = KEY(i); return `<g class="addkey" transform="translate(${x + 17.5} ${y + 17.5}) scale(.75)">${ICONS.plus}</g>`; }).join('') : '');
   const dial = cid('M131E', 0), db = view.find(dial);
-  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${db ? `<svg x="49" y="49" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial)).replaceAll('y="62"', 'y="58"')}</svg>` : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
-  put('M131E', 'over', `<rect x="98.5" y="18" width="3" height="8" rx="1.5" fill="#fff" opacity=".85" transform="rotate(${turn(dial)} 100 100)"/>`);
-  put('M003K', 'over', KNOBS.map(([x, y], i) => { const id = cid('M003K', i), b = view.find(id); return `<g transform="translate(${x - 50} ${y - 50})" mask="url(#knobled)" opacity="${b ? 1 : .35}"><rect width="100" height="100" fill="${light(b)[1]}"/></g><line x1="${x}" y1="${y - 8}" x2="${x}" y2="${y - 16}" stroke="#fff" stroke-width="2.2" stroke-linecap="round" transform="rotate(${turn(id)} ${x} ${y})"/>${caption(x, y + 45, text(b) || (view.editing ? '還沒設定' : ''), light(b)[0])}`; }).join(''));
-  put('M032LE', 'over', [45, 217].map((x, i) => { const id = cid('M032LE', i), phase = (((view.turns[id] || 0) * .2) % 1 + 1) % 1; return `<path stroke="#fff" stroke-opacity=".13" d="${range(14).map(n => 50 + 18 * Math.sin(-Math.PI / 2 + (n + phase) * Math.PI / 14)).filter(y => y > 33 && y < 67).map(y => `M${x + 1} ${y.toFixed(1)}h136`).join('')}"/>${caption(x + 69, 55, text(view.find(id)) || (view.editing ? '還沒設定' : ''), '#e9e6ee', 14)}`; }).join(''));
-  put('M005S', 'over', range(5).map(i => { const id = cid('M005S', i), b = view.find(id), x = 56 + i * 72, y = 156 - 1.14 * (view.faders[id] ?? 50); return `<clipPath id="fc${i}"><rect x="${x - 30}" y="${y}" width="60" height="${200 - y}"/></clipPath><g clip-path="url(#fc${i})" opacity="${b ? 1 : .35}"><g transform="translate(${x - 30} 0)" mask="url(#faderled)"><rect width="60" height="200" fill="${light(b)[1]}"/></g></g><rect x="${x - 22}" y="${y - 11}" width="44" height="28" rx="10" fill="#000" opacity=".35"/><g transform="translate(${x - 25} ${y - 18.5})">${picture('fadercap', 50, 36)}</g>${caption(x, 186, text(b) || (view.editing ? '還沒設定' : ''), light(b)[0], 12.5)}`; }).join(''));
+  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial)).replaceAll('y="62"', 'y="58"')}</svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
+  put('M131E', 'over', upright('M131E', 100, 100, `<rect x="-1.5" y="-82" width="3" height="8" rx="1.5" fill="#fff" opacity=".85" transform="rotate(${spin(dial)})"/>`));
+  put('M003K', 'over', KNOBS.map(([x, y], i) => {
+    const id = cid('M003K', i), b = view.find(id), turn = view.turnOf('M003K'), low = { 0: y, 90: x, 180: 200 - y, 270: 200 - x }[turn];
+    return `<g transform="translate(${x - 50} ${y - 50})" mask="url(#knobled)" opacity="${b ? 1 : .35}"><rect width="100" height="100" fill="${light(b)[1]}"/></g>${upright('M003K', x, y, `<line y1="-8" y2="-16" stroke="#fff" stroke-width="2.2" stroke-linecap="round" transform="rotate(${spin(id)})"/>${caption(0, Math.min(45, 184 - low), text(b), light(b)[0])}`)}`;
+  }).join(''));
+  put('M032LE', 'over', [45, 217].map((x, i) => { const id = cid('M032LE', i), phase = (((view.turns[id] || 0) * .2) % 1 + 1) % 1; return `<path stroke="#fff" stroke-opacity=".13" d="${range(14).map(n => 50 + 18 * Math.sin(-Math.PI / 2 + (n + phase) * Math.PI / 14)).filter(y => y > 33 && y < 67).map(y => `M${x + 1} ${y.toFixed(1)}h136`).join('')}"/>${upright('M032LE', x + 69, 50, caption(0, 5, text(view.find(id)), '#e9e6ee', view.turnOf('M032LE') % 180 ? 12 : 14))}`; }).join(''));
+  put('M005S', 'over', range(5).map(i => {
+    const id = cid('M005S', i), b = view.find(id), x = 56 + i * 72, y = 156 - 1.14 * (view.faders[id] ?? 50);
+    // Below the track; the middle of it when it lies on its side, so that the text does not run over the next one.
+    const [from, below] = { 0: [182, 4], 180: [14, 0] }[view.turnOf('M005S')] || [100, 39], words = upright('M005S', x, from, caption(0, below, text(b), light(b)[0], 12.5));
+    return `<clipPath id="fc${i}"><rect x="${x - 30}" y="${y}" width="60" height="${200 - y}"/></clipPath><g clip-path="url(#fc${i})" opacity="${b ? 1 : .35}"><g transform="translate(${x - 30} 0)" mask="url(#faderled)"><rect width="60" height="200" fill="${light(b)[1]}"/></g></g><rect x="${x - 22}" y="${y - 11}" width="44" height="28" rx="10" fill="#000" opacity=".35"/><g transform="translate(${x - 25} ${y - 18.5})">${picture('fadercap-0', 50, 36)}</g>${words}`;
+  }).join(''));
 }

@@ -1086,6 +1086,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
         "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
+        "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
         "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
         "/notice.txt" => (
             "text/plain; charset=utf-8",
@@ -1103,7 +1104,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             WEBP,
             include_bytes!("../../../app/device/knobled-light.webp"),
         ),
-        "/device/knobs-0.webp" => (WEBP, include_bytes!("../../../app/device/knobs-0.webp")),
+        "/device/knobs-180.webp" => (WEBP, include_bytes!("../../../app/device/knobs-180.webp")),
         "/device/rollers-0.webp" => (WEBP, include_bytes!("../../../app/device/rollers-0.webp")),
         _ => return None,
     })

@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Modules are detected while the page is open and shown as connected, preview only, or unknown. They can be arranged on the base by dragging, clicking or keyboard, exchanged when there is no room, and previewed while not connected. Places are remembered in the browser only.
+- Modules can be turned, by button or with R, and sit only where their contacts meet the base (pad data from cmh-sdk 0.1.1), lying down or standing. Pictures, lights, click areas and gestures turn along while control numbers stay the same. Arrangements saved earlier are moved to the nearest place that fits.
 - Trying controls inside the page, simulated from the saved settings without sending the engine anything to run.
 - `NOTICE.md` with the licences of the HubDeck pictures and Lucide icons, in the portable package and in the console's 關於 view.
 - **Modular 14-crate pure-Rust workspace**:

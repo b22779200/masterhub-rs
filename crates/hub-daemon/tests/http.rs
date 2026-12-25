@@ -776,7 +776,7 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
         }
     }
     let notice = include_str!("../../../NOTICE.md");
-    for part in ["HubDeck", "Lucide", "MIT License", "ISC License"] {
+    for part in ["HubDeck", "cmh-sdk", "Lucide", "MIT License", "ISC License"] {
         assert!(notice.contains(part), "{part}");
     }
 }

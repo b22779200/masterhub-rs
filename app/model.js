@@ -12,12 +12,11 @@ export const BASE = 'M0064';
 export const HAS_SCREEN = ['M4315', 'M131E'];
 export const cid = (model, index) => `${model}:${index}`;
 export const parseCid = id => { const [model, index] = id.split(':'); return { model, index: Number(index) }; };
+// The names hold for every direction a module can be turned to, so they do not say left or right.
 export function controlName(id) {
   const { model, index } = parseCid(id);
-  if (model === 'M003K') return ['左上旋鈕', '右上旋鈕', '下方旋鈕'][index];
-  if (model === 'M032LE') return index ? '右邊滾輪' : '左邊滾輪';
   if (model === 'M131E') return '螢幕旋鈕';
-  return `${MODULES[model].control} ${index + 1}`;
+  return `${MODULES[model].control} ${index + 1}${id === 'M003K:2' ? '（單獨那顆）' : ''}`;
 }
 
 const hotkey = (...keys) => ({ type: 'hotkey', keys });

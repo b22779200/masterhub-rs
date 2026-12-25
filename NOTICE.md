@@ -9,13 +9,17 @@ under their own licences.
 | 素材 / Work | 位置 / Where | 來源 / Source | 授權 / Licence |
 | --- | --- | --- | --- |
 | 模組外殼圖（8 張）/ Module pictures | `app/device/` | HubDeck, https://github.com/Przemotar/hubdeck (`7a93edd`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
+| 底座接口位置與模組形狀 / Contact pads and module shapes | `app/mount.js` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
 | Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
 
 圖檔與圖示內容沒有修改；圖示由獨立 SVG 檔整理成一個 JavaScript 檔。沒有使用 HubDeck 的程式碼、通訊協定或驅動程式。
 The pictures and icon shapes are unchanged. No HubDeck code, protocol or driver is used.
 
-HubDeck、Lucide 與 Cooler Master 都沒有參與或背書本專案。
-This project is not affiliated with or endorsed by HubDeck, Lucide or Cooler Master.
+cmh-sdk 的接口位置表改寫成 JavaScript，並只列出完全在底座內的位置。
+The pad table of cmh-sdk is rewritten in JavaScript and limited to places fully on the base.
+
+HubDeck、cmh-sdk、Lucide 與 Cooler Master 都沒有參與或背書本專案。
+This project is not affiliated with or endorsed by HubDeck, cmh-sdk, Lucide or Cooler Master.
 
 ## HubDeck
 
@@ -41,6 +45,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## cmh-sdk
+
+```text
+MIT License
+
+Copyright (c) 2026 infinitygp
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ## Lucide

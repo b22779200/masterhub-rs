@@ -12,4 +12,8 @@
 
 沒接上的模組也能放上來預覽：![預覽沒接上的模組](screenshots/preview.jpg)
 
+| 拖拉時亮出可放的位置 | 模組轉方向 | 底座直放 |
+| --- | --- | --- |
+| ![拖拉時的亮點](screenshots/places.jpg) | ![轉了方向的模組](screenshots/turned.jpg) | ![直放的底座](screenshots/standing.jpg) |
+
 第三方素材：HubDeck 模組外殼圖（MIT）、Lucide 圖示（ISC／MIT），全文見根目錄的 [NOTICE.md](../../NOTICE.md)。
