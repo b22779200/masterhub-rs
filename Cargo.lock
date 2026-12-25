@@ -216,6 +216,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-probe"
+version = "0.1.0"
+dependencies = [
+ "hub-hal",
+ "hub-modules",
+ "hub-win32",
+ "serde_json",
+]
+
+[[package]]
 name = "hub-profiles"
 version = "0.1.0"
 dependencies = [
