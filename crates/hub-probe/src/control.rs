@@ -92,11 +92,13 @@ pub fn run(options: &Options, output: &mut impl Write) -> Result<(), &'static st
     } else {
         (open_real(ask()?)?, Vec::new())
     };
-    let (send, lines) = std::sync::mpsc::channel();
+    let (send, lines) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         // Ends with stdin, and then so does the session.
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if send.send(line).is_err() {
+            // PowerShell can put a byte order mark in front of the first line.
+            let line = line.trim_start_matches('\u{feff}');
+            if !line.trim().is_empty() && send.send(line.into()).is_err() {
                 break;
             }
         }

@@ -187,7 +187,7 @@ mod control {
 
     #[test]
     fn a_session_records_tests_and_gives_the_modules_back_when_stdin_ends() {
-        let input = "record M4315 1\nnonsense PRIVATE\nbacklight M131E 30\n";
+        let input = "\u{feff}record M4315 1\n\nnonsense PRIVATE\nbacklight M131E 30\n";
         let output = control(&[], input);
         assert!(output.status.success());
         let text = safe_text(&output);
