@@ -56,6 +56,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-macros"
+version = "0.1.0"
+dependencies = [
+ "hub-actions",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "hub-modules"
 version = "0.1.0"
 dependencies = [
