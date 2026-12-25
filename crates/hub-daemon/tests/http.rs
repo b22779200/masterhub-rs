@@ -1747,7 +1747,7 @@ fn idle_native_server_stops_and_joins_watcher_gracefully() {
         .unwrap();
     write!(
         stream,
-        "GET /api/health HTTP/1.1\r\nHost: {address}\r\n\r\n"
+        "GET /api/health HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
     )
     .unwrap();
     let mut response = String::new();
@@ -1755,6 +1755,63 @@ fn idle_native_server_stops_and_joins_watcher_gracefully() {
     assert!(response.starts_with("HTTP/1.1 200"));
     stop.store(true, Ordering::Release);
     receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    worker.join().unwrap();
+}
+
+/// Reads one answer from a connection that stays open.
+fn read_answer(stream: &mut TcpStream) -> (String, Vec<u8>) {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    let size = head.split_once("Content-Length: ").unwrap().1;
+    let mut body = vec![0; size.split("\r\n").next().unwrap().parse().unwrap()];
+    stream.read_exact(&mut body).unwrap();
+    (head, body)
+}
+
+#[test]
+fn one_connection_takes_many_requests_and_a_silent_one_holds_up_nobody() {
+    use std::sync::{atomic::AtomicBool, Arc};
+    use std::time::{Duration, Instant};
+    let mut f = Fixture::new(false);
+    let address = f.server.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let requested = Arc::clone(&stop);
+    let worker = std::thread::spawn(move || f.server.serve_until(&requested).unwrap());
+    let connect = || {
+        let stream = TcpStream::connect(address).unwrap();
+        let limit = Some(Duration::from_secs(5));
+        stream.set_read_timeout(limit).unwrap();
+        stream
+    };
+    // Browsers open connections before they have anything to say.
+    let _silent = [connect(), connect(), connect()];
+    let mut stream = connect();
+    let begun = Instant::now();
+    for _ in 0..20 {
+        write!(
+            stream,
+            "GET /api/health HTTP/1.1\r\nHost: {address}\r\n\r\n"
+        )
+        .unwrap();
+        let (head, body) = read_answer(&mut stream);
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains("Connection: keep-alive"));
+        assert!(serde_json::from_slice::<Value>(&body).is_ok());
+    }
+    assert!(begun.elapsed() < Duration::from_secs(2));
+
+    // What is too big is refused with an answer, not with a broken connection.
+    let size = 1_000_000;
+    write!(stream, "POST /api/wall/tiles HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {size}\r\n\r\n").unwrap();
+    stream.write_all(&vec![b'x'; size]).unwrap();
+    let (head, _) = read_answer(&mut stream);
+    assert!(head.starts_with("HTTP/1.1 413") && head.contains("Connection: close"));
+    assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+    stop.store(true, Ordering::Release);
     worker.join().unwrap();
 }
 
@@ -2441,7 +2498,11 @@ impl Daemon {
     fn assert_serves(&self) {
         let mut stream = TcpStream::connect(self.address.as_ref().unwrap()).unwrap();
         let host = self.address.as_ref().unwrap();
-        write!(stream, "GET /api/health HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        write!(
+            stream,
+            "GET /api/health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200"));

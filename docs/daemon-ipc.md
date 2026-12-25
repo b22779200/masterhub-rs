@@ -209,7 +209,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 前端與 HTTP 之間僅透過 `app.js` 的 `api()` adapter 連接。未來 Tauri v2 可將視窗指向這個 loopback 頁面，或以打包資源搭配獨立 transport adapter；本次不帶入 Tauri 相依套件或安裝流程。若需獨立開發前端，可用任何本機靜態伺服器提供 `app/` 並將 `API_BASE` 指向 daemon 的 loopback URL。直接雙擊 `file://` 不受支援，因為不允許 `null` 來源。
 
-HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB、待轉換影片每段 2 MiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，使用 `Connection: close`。慢速或閒置連線可能短暫延遲其他連線，此初版適用單機低流量設定介面。
+HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB、待轉換影片每段 2 MiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，連線會保持開啟，供瀏覽器重複使用；60 秒沒有新請求，或請求帶有 `Connection: close` 就關閉，同時最多 64 條。還沒送出請求的連線不會擋住別人，送到一半的慢速請求仍可能短暫延遲其他連線。
 
 只接受實際 loopback Host，CORS 只回覆明確的 `http(s)://localhost[:port]` 或 `http(s)://127.0.0.1[:port]` 來源；拒絕 `null`、任意網域及 localhost 偽裝後綴。寫入需要 `application/json`。不帶 Origin 的本機 CLI 可呼叫，沒有遠端驗證或權限管理；本機可信程式可管理設定。頁面附 CSP，禁止外部腳本及被第三方頁面嵌入。
 

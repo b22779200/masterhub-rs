@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Building needs Rust 1.88.
 
 ### Fixed
+- **The console said now and then that the engine cannot be reached, and came back by itself.** The engine closed the connection after every answer, so the browser made several new ones a second, and Windows left about one in a hundred of them unanswered. Connections now stay open. One that says nothing no longer holds up the others, and a request that is too big gets its answer instead of a broken connection.
 - **The song on the dial looked different in the console.** The page was not allowed to show the cover, and moved a long title at a speed of its own. It now plays the pictures that the engine draws for the dial, in step with it (`GET /api/media/now-playing/face/<speed>`). Without a track it shows the icon of the action, as the dial does.
 - **Films on the keys ran at about half their speed and kept one core busy.** The engine listed all programs before every picture, to see whether the official software runs. For pictures it now uses an answer of the last half second; every other command still asks each time.
 - `taskkill` without `/F`, and any other program that asks politely, now ends the engine: it saves, releases held keys and gives the modules back. Before, it either found no window to ask or closed only the hidden window that waits for the end of the session.

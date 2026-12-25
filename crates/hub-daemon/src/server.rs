@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{self, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -36,6 +36,9 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const MAX_BODY: usize = 262_144;
+/// Open connections, and how long one may stay without a request. A browser has up to six for each window.
+const MAX_VISITORS: usize = 64;
+const VISIT: Duration = Duration::from_secs(60);
 pub(crate) type ApiResult = Result<Value, (u16, &'static str)>;
 
 /// Native action backend with a constant-space virtual sink for simulation.
@@ -541,6 +544,7 @@ impl Server {
     fn serve_loop(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
         let mut refresh = Instant::now();
+        let mut visitors = Vec::new();
         while !stop.load(Ordering::Acquire) && !self.exit_requested {
             if self.native_tray.is_some() {
                 if Instant::now() >= refresh {
@@ -561,39 +565,81 @@ impl Server {
                     }
                 }
             }
-            match self.serve_one() {
-                Ok(()) => (),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(e) => {
-                    // A client disconnect must not terminate the settings service.
-                    eprintln!("connection failed: {}", e.kind());
-                }
+            if !self.serve_visitors(&mut visitors) {
+                std::thread::sleep(Duration::from_millis(20));
             }
         }
         self.shutdown();
         Ok(())
     }
 
+    /// Answers at most one request of every open connection. Returns whether there was any.
+    ///
+    /// Connections stay open. A browser that has to make a new one for each request fails now and
+    /// then, because Windows does not answer the attempt. One that says nothing holds up nobody.
+    fn serve_visitors(&mut self, visitors: &mut Vec<(TcpStream, Instant)>) -> bool {
+        while let Ok((stream, _)) = self.listener.accept() {
+            if visitors.len() >= MAX_VISITORS {
+                visitors.remove(0);
+            }
+            visitors.push((stream, Instant::now()));
+        }
+        let mut served = false;
+        // The one that waited longest is at the front.
+        for (mut stream, since) in std::mem::take(visitors) {
+            let said = stream
+                .set_nonblocking(true)
+                .and_then(|()| stream.peek(&mut [0]));
+            match said {
+                Ok(0) => (),
+                Ok(_) => {
+                    served = true;
+                    match self.answer(&mut stream, true) {
+                        Ok(true) => visitors.push((stream, Instant::now())),
+                        Ok(false) => (),
+                        // A client disconnect must not terminate the settings service.
+                        Err(e) => eprintln!("connection failed: {}", e.kind()),
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if since.elapsed() < VISIT {
+                        visitors.push((stream, since));
+                    }
+                }
+                Err(_) => (),
+            }
+        }
+        visitors.sort_by_key(|(_, since)| *since);
+        served
+    }
+
     /// Processes one connection; dispatcher changes are serialized with foreground polling.
     pub fn serve_one(&mut self) -> io::Result<()> {
         let (mut stream, _) = self.listener.accept()?;
+        self.answer(&mut stream, false).map(|_| ())
+    }
+
+    /// Answers one request. Returns whether the connection stays open for another one.
+    fn answer(&mut self, stream: &mut TcpStream, keep: bool) -> io::Result<bool> {
         stream.set_nonblocking(false)?;
+        stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        let request = match read_request(&mut stream) {
+        let request = match read_request(stream) {
             Ok(request) => request,
             Err((status, message)) => {
-                return respond(
-                    &mut stream,
-                    status,
-                    "application/json",
-                    json!({"error":message}).to_string().as_bytes(),
-                    None,
-                )
+                let body = json!({"error":message}).to_string();
+                let kind = "application/json";
+                respond(stream, status, kind, body.as_bytes(), None, false)?;
+                hang_up(stream);
+                return Ok(false);
             }
         };
+        let keep = keep && request.keep;
+        self.reply(stream, &request, keep).map(|()| keep)
+    }
+
+    fn reply(&mut self, stream: &mut TcpStream, request: &Request, keep: bool) -> io::Result<()> {
         let port = self.local_addr()?.port();
         let allowed_host = |value: &str| {
             value == format!("localhost:{port}")
@@ -607,25 +653,26 @@ impl Server {
                 .is_some_and(|o| !allowed_origin(o))
         {
             return respond(
-                &mut stream,
+                stream,
                 403,
                 "application/json",
                 b"{\"error\":\"local origin required\"}",
                 None,
+                keep,
             );
         }
         let origin = request.origin.as_deref();
         if request.method == "OPTIONS" {
-            return respond(&mut stream, 204, "application/json", b"", origin);
+            return respond(stream, 204, "application/json", b"", origin, keep);
         }
         if request.method == "GET" {
             if let Some((kind, body)) = asset(&request.path) {
-                return respond(&mut stream, 200, kind, body, origin);
+                return respond(stream, 200, kind, body, origin, keep);
             }
             let film = request.path.strip_prefix(PIECES);
             if let Some(id) = film.and_then(|path| path.strip_suffix("/film")) {
                 if let Ok(film) = self.converter.film(id) {
-                    return respond(&mut stream, 200, "video/mp4", &film, origin);
+                    return respond(stream, 200, "video/mp4", &film, origin, keep);
                 }
             }
         }
@@ -641,18 +688,19 @@ impl Server {
         {
             Err((415, "another content type is required"))
         } else {
-            self.route(&request)
+            self.route(request)
         };
         let (status, body) = match result {
             Ok(value) => (200, value),
             Err((status, error)) => (status, json!({"error":error})),
         };
         respond(
-            &mut stream,
+            stream,
             status,
             "application/json; charset=utf-8",
             body.to_string().as_bytes(),
             origin,
+            keep,
         )
     }
 
@@ -1657,6 +1705,8 @@ struct Request {
     origin: Option<String>,
     content_type: String,
     body: Vec<u8>,
+    /// Whether the connection may stay open afterwards.
+    keep: bool,
 }
 fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> {
     let start = Instant::now();
@@ -1700,6 +1750,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
         origin: None,
         content_type: String::new(),
         body: Vec::new(),
+        keep: true,
     };
     let mut headers = std::collections::HashSet::new();
     let mut length = 0;
@@ -1714,6 +1765,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
             "host" => request.host = value.into(),
             "origin" => request.origin = Some(value.into()),
             "content-type" => request.content_type = value.into(),
+            "connection" => request.keep = !value.eq_ignore_ascii_case("close"),
             "content-length" => {
                 length = value
                     .parse::<usize>()
@@ -1760,10 +1812,23 @@ fn respond(
     kind: &str,
     body: &[u8],
     origin: Option<&str>,
+    keep: bool,
 ) -> io::Result<()> {
+    let connection = if keep { "keep-alive" } else { "close" };
     let cors = origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")).unwrap_or_default();
-    write!(stream,"HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:*; style-src 'self'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len())?;
-    stream.write_all(body)
+    // In one piece, so that the end does not wait for the other side to confirm the beginning.
+    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:*; style-src 'self'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
+    answer.extend_from_slice(body);
+    stream.write_all(&answer)
+}
+
+/// Lets the other side finish what it is sending. Closing at once would take the answer from it.
+fn hang_up(stream: &mut TcpStream) {
+    let end = Instant::now() + Duration::from_secs(1);
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let mut rest = [0; 65_536];
+    while Instant::now() < end && stream.read(&mut rest).is_ok_and(|n| n > 0) {}
 }
 
 impl Drop for Server {
