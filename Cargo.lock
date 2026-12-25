@@ -143,6 +143,7 @@ dependencies = [
  "hub-flow",
  "hub-hal",
  "hub-integrations",
+ "hub-macros",
  "hub-modules",
  "hub-profiles",
  "hub-tray",

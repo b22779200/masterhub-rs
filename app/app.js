@@ -12,6 +12,7 @@ const paths = {
 };
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.empty}</svg>`;
 paths.obs = '<rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4M6 10h6m-6 4h4"/>';
+paths.output = '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>';
 paths.discord = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/>';
 paths.streamlabs = '<circle cx="12" cy="12" r="2.5"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>';
 // Keys that act in another app: the id of the app, its heading, and [action, label, payload].
@@ -41,11 +42,16 @@ const iconName = id => services.find(service => id.startsWith(`${service.app}-`)
 const actions = [
   { id: 'play', label: '播放／暫停', action: () => ({ type: 'media', command: 'PlayPause' }) },
   { id: 'next', label: '下一首', action: () => ({ type: 'media', command: 'NextTrack' }) },
-  { id: 'mute', label: '靜音', action: () => ({ type: 'media', command: 'VolumeMute' }) },
-  { id: 'volume', label: '調整音量', action: () => ({ type: 'audio', target: 'DefaultOutput', op: { StepPercent: 5 } }) },
   { id: 'keyboard', label: '快捷鍵', action: () => ({ type: 'hotkey', keys: ['Ctrl', 'Shift', 'M'] }) },
   { id: 'web', label: '開啟網頁', action: () => ({ type: 'open_url', url: 'https://example.com' }) },
-  { id: 'page', label: '切換設定頁', action: () => ({ type: 'switch_profile', profile_id: config.active_profile_id }) }
+  { id: 'page', label: '切換設定頁', action: () => ({ type: 'switch_profile', profile_id: config.active_profile_id }) },
+  { id: 'mute', label: '靜音', heading: '音量與音訊', action: () => ({ type: 'media', command: 'VolumeMute' }) },
+  { id: 'volume', label: '調整音量', action: () => ({ type: 'audio', target: 'DefaultOutput', op: { StepPercent: 5 } }) },
+  { id: 'output', label: '一鍵切換預設輸出（耳機／喇叭）', action: () => {
+    const device = audioDevices.outputs.find(item => !item.ambiguous);
+    if (!device) { status('找不到可以切換的喇叭或耳機。請接上裝置，再按「重新連線」。', true); return null; }
+    return { type: 'audio', target: 'DefaultOutput', op: { SwitchDefaultOutput: device.name } };
+  } }
 ];
 const modules = [
   ['M4315', '15 鍵面板', 15, 'keypad', '按鍵'], ['M003K', '3 旋鈕', 3, 'knobs', '旋鈕'],
@@ -55,6 +61,7 @@ const modules = [
 actions.push(...services.flatMap(service => service.actions));
 let config, selected = { model: 'M4315', index: 0 }, connected = false, busy = false, native = false;
 let trayPaused = false;
+let audioDevices = { outputs: [], inputs: [], all: [], failed: false };
 const secrets = [['obs', 'password'], ['discord', 'token'], ['streamlabs', 'token']];
 // Session-only previews: bounded to 32 keys, never written into shared profiles.
 const iconPreviews = new Map();
@@ -65,6 +72,7 @@ function actionId(b) {
   if (!b || !b.action.type) return '';
   if (b.action.type === 'external_plugin' && services.some(service => service.app === b.action.plugin_id)) return `${b.action.plugin_id}-${b.action.action}`;
   if (b.action.type === 'media') return ({ PlayPause: 'play', NextTrack: 'next', VolumeMute: 'mute' })[b.action.command] || '';
+  if (b.action.type === 'audio' && b.action.op.SwitchDefaultOutput !== undefined) return 'output';
   return ({ audio: 'volume', hotkey: 'keyboard', open_url: 'web', switch_profile: 'page' })[b.action.type] || '';
 }
 // In a plain list the heading is missing, and two apps have a scene.
@@ -145,14 +153,15 @@ function renderActions() {
   }
   for (const item of actions) {
     const service = services.find(service => service.actions[0] === item);
-    if (service) { const heading = document.createElement('h3'); heading.className = 'service-heading'; heading.textContent = service.heading; $('actions').append(heading); }
+    if (service || item.heading) { const heading = document.createElement('h3'); heading.className = 'service-heading'; heading.textContent = item.heading || service.heading; $('actions').append(heading); }
     const button = document.createElement('button'); button.className = 'action'; button.innerHTML = icon(iconName(item.id));
     const label = document.createElement('span'); label.textContent = item.label; button.append(label);
     button.classList.toggle('chosen', id === item.id); button.setAttribute('aria-pressed', String(id === item.id));
-    button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (action.type === 'audio' && selected.model === 'M005S') action.op = { SetPercent: 50 }; if (sequence) { const next = structuredClone(current.action); next.steps.push({ action }); saveBinding(current.label, next); } else saveBinding(item.label, action); }; $('actions').append(button);
+    button.disabled = !connected || busy; button.onclick = () => { const action = item.action(); if (!action) return; if (item.id === 'volume' && selected.model === 'M005S') action.op = { SetPercent: 50 }; if (sequence) { const next = structuredClone(current.action); next.steps.push({ action }); saveBinding(current.label, next); } else saveBinding(item.label, action); }; $('actions').append(button);
   }
   if (sequence) {
     const hint = document.createElement('p'); hint.textContent = '點上方按鈕加入動作，再加入等待。由上往下執行，每次修改都會儲存。'; $('details').append(hint);
+    recorderPanel(current);
     current.action.steps.forEach((step, index) => {
       const row = document.createElement('fieldset'), legend = document.createElement('legend'); legend.textContent = `第 ${index + 1} 步`; row.append(legend);
       const update = replacement => { const next = structuredClone(current.action); next.steps[index] = replacement; saveBinding(current.label, next); };
@@ -165,7 +174,7 @@ function renderActions() {
         const id = actionId({ action: step.action }), existing = actions.some(item => item.id === id) ? id : '';
         if (!existing) { const option = document.createElement('option'); option.value = ''; option.textContent = '保留目前動作'; choice.append(option); }
         for (const item of actions) { const option = document.createElement('option'); option.value = item.id; option.textContent = stepLabel(item); choice.append(option); }
-        choice.value = existing; choice.onchange = () => update({ action: actions.find(a => a.id === choice.value).action() }); label.append(choice); row.append(label);
+        choice.value = existing; choice.onchange = () => { const action = actions.find(a => a.id === choice.value)?.action(); if (action) update({ action }); else choice.value = existing; }; label.append(choice); row.append(label);
         actionFields(step.action, action => update({ action }), row);
       }
       for (const [text, offset] of [['上移', -1], ['下移', 1], ['移除', 0]]) {
@@ -196,30 +205,178 @@ function actionFields(action, save, container) {
     input.onchange = () => { if (!input.value.trim()) return status(`請填寫${text}。`, true); const next = structuredClone(action); next.payload[field] = input.value.trim(); save(next); };
     label.append(input); container.append(label); return;
   }
-  if (!['keyboard', 'web', 'page', 'volume'].includes(id)) return;
+  if (id === 'volume' || id === 'output') return audioFields(action, save, container);
+  if (!['keyboard', 'web', 'page'].includes(id)) return;
   const label = document.createElement('label'); let input;
-  label.textContent = ({ keyboard: '組合鍵（以 + 分隔）', web: '網頁網址', page: '要切換到哪一頁？', volume: '音量數值（-100–100）' })[id];
+  label.textContent = ({ keyboard: '組合鍵（以 + 分隔）', web: '網頁網址', page: '要切換到哪一頁？' })[id];
   if (id === 'page') {
     input = document.createElement('select');
     for (const p of config.profiles) { const option = document.createElement('option'); option.value = p.id; option.textContent = p.name; input.append(option); }
     input.value = action.profile_id;
   } else {
-    input = document.createElement('input'); input.type = id === 'volume' ? 'number' : id === 'web' ? 'url' : 'text';
-    input.value = id === 'keyboard' ? action.keys.join(' + ') : id === 'web' ? action.url : action.op.SetPercent ?? action.op.StepPercent;
+    input = document.createElement('input'); input.type = id === 'web' ? 'url' : 'text';
+    input.value = id === 'keyboard' ? action.keys.join(' + ') : action.url;
   }
   input.onchange = () => {
     const next = structuredClone(action);
     if (id === 'keyboard') { next.keys = input.value.split('+').map(k => k.trim()).filter(Boolean); if (!next.keys.length) return status('請輸入至少一個按鍵。', true); }
     if (id === 'web') { try { if (!['http:', 'https:'].includes(new URL(input.value).protocol)) throw new Error(); } catch { return status('請輸入以 https:// 或 http:// 開頭的網址。', true); } next.url = input.value; }
     if (id === 'page') next.profile_id = input.value;
-    if (id === 'volume') { const n = Number(input.value), absolute = 'SetPercent' in action.op; if (!Number.isInteger(n) || n < (absolute ? 0 : -100) || n > 100) return status('請輸入有效的音量數值。', true); next.op = absolute ? { SetPercent: n } : { StepPercent: n }; }
     save(next);
   };
   label.append(input); container.append(label);
 }
+const make = (tag, properties = {}, ...children) => { const element = Object.assign(document.createElement(tag), properties); element.append(...children); return element; };
+// A device is found by its name, so two with the same name cannot be told apart.
+function markAmbiguous(devices, all) {
+  const same = name => all.filter(other => other.name.trim().toLowerCase() === name.trim().toLowerCase()).length;
+  return devices.map(device => ({ name: device.name, ambiguous: same(device.name) > 1 }));
+}
+async function refreshAudio() {
+  try {
+    const { outputs, inputs } = await api('audio/endpoints');
+    audioDevices = { outputs: markAmbiguous(outputs, outputs), inputs: markAmbiguous(inputs, inputs), all: [...outputs, ...inputs], failed: false };
+  } catch { audioDevices = { outputs: [], inputs: [], all: [], failed: true }; }
+}
+// Devices as choices; a saved one that is not plugged in stays visible.
+function deviceOptions(select, groups, saved, value) {
+  let found = saved === undefined;
+  for (const [title, devices] of groups) {
+    if (!devices.length) continue;
+    const group = make('optgroup', { label: title });
+    for (const { name, ambiguous } of devices) {
+      group.append(make('option', { value: value(name), textContent: ambiguous ? `${name}（有同名裝置，請先在 Windows 改名）` : name, disabled: ambiguous }));
+      found ||= name === saved;
+    }
+    select.append(group);
+  }
+  if (!found) select.append(make('option', { value: value(saved), textContent: `${saved}（目前沒有接上）` }));
+}
+function audioFields(action, save, container) {
+  const field = (text, input) => { container.append(make('label', { textContent: text }, input)); return input; };
+  const change = edit => { const next = structuredClone(action); edit(next); save(next); };
+  if (action.op.SwitchDefaultOutput !== undefined) {
+    const saved = action.op.SwitchDefaultOutput, select = field('按一下，聲音就改從哪裡出來？', make('select'));
+    deviceOptions(select, [['這台電腦的喇叭與耳機', audioDevices.outputs]], saved, name => name);
+    select.value = saved;
+    select.onchange = () => change(next => { next.op = { SwitchDefaultOutput: select.value }; });
+    container.append(make('p', { textContent: '選好就會儲存。一顆按鍵固定換到一個裝置；想在耳機與喇叭之間來回，請用兩顆按鍵各選一個。' }));
+  } else {
+    const { target, op } = action, app = target.NamedApp, endpoint = target.NamedEndpoint;
+    const select = field('要調整哪個聲音？', make('select'));
+    for (const [value, text] of [['DefaultOutput', '預設輸出（喇叭或耳機）'], ['DefaultInput', '預設麥克風'], ['ForegroundApp', '目前使用中視窗的 App'], ['app', '指定 App 名稱…']]) select.append(make('option', { value, textContent: text }));
+    const named = devices => markAmbiguous(devices, audioDevices.all);
+    deviceOptions(select, [['這台電腦的喇叭與耳機', named(audioDevices.outputs)], ['這台電腦的麥克風', named(audioDevices.inputs)]], endpoint, name => `device:${name}`);
+    const current = app !== undefined ? 'app' : endpoint !== undefined ? `device:${endpoint}` : target;
+    const input = make('input', { value: app || '', placeholder: '例如 Spotify.exe', maxLength: 128 });
+    const appLabel = make('label', { textContent: 'App 的檔名', hidden: app === undefined }, input);
+    container.append(appLabel);
+    select.value = current;
+    select.onchange = () => {
+      appLabel.hidden = select.value !== 'app';
+      // Nothing to save until the app has a name.
+      if (select.value === 'app') { status('請填寫 App 的檔名，填好就會儲存。'); return input.focus(); }
+      change(next => { next.target = select.value.startsWith('device:') ? { NamedEndpoint: select.value.slice(7) } : select.value; });
+    };
+    input.onchange = () => {
+      const name = input.value.trim();
+      if (!name || /[\\/:*?"<>|]/.test(name)) return status('請只填 App 的檔名，例如 Spotify.exe，不要填完整路徑。', true);
+      change(next => { next.target = { NamedApp: name }; });
+    };
+    const kind = op === 'ToggleMute' ? 'mute' : op.SetPercent !== undefined ? 'set' : 'step';
+    const how = field('怎麼調整？', make('select'));
+    for (const [value, text] of [['step', '調大或調小'], ['set', '直接調到固定音量'], ['mute', '靜音／取消靜音']]) how.append(make('option', { value, textContent: text }));
+    how.value = kind;
+    how.onchange = () => change(next => { next.op = { step: { StepPercent: 5 }, set: { SetPercent: 50 }, mute: 'ToggleMute' }[how.value]; });
+    if (kind !== 'mute') {
+      const min = kind === 'set' ? 0 : -100;
+      const amount = field(kind === 'set' ? '音量（0–100）' : '每次調整多少？（負數是調小，-100–100）', make('input', { type: 'number', min, max: 100, value: op.SetPercent ?? op.StepPercent }));
+      amount.onchange = () => {
+        const n = Number(amount.value);
+        if (!amount.value || !Number.isInteger(n) || n < min || n > 100) return status('請輸入有效的音量數值。', true);
+        change(next => { next.op = kind === 'set' ? { SetPercent: n } : { StepPercent: n }; });
+      };
+    }
+  }
+  if (audioDevices.failed) container.append(make('p', { textContent: '暫時讀不到這台電腦的音訊裝置，已儲存的設定不受影響。' }));
+  container.append(make('button', { textContent: '重新整理裝置清單', onclick: async () => {
+    if (busy || !connected) return;
+    lock(true); await refreshAudio(); lock(false); renderActions();
+    status(audioDevices.failed ? '暫時讀不到音訊裝置，請稍後再試。' : '裝置清單已更新。', audioDevices.failed);
+  } }));
+}
+// The same limits as hub-macros.
+const recordLimits = { steps: 256, sequenceSteps: 512, delayMs: 60000, totalDelayMs: 300000 };
+const totalDelay = steps => steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0);
+// Browser key codes and the names that hub-win32 can press.
+const keyNames = { Enter: 'Enter', NumpadEnter: 'Enter', Escape: 'Esc', Space: 'Space', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down' };
+const isModifier = ({ key, code }) => /^(Control|Shift|Alt|Meta|OS)(Left|Right)$/.test(code) || ['Control', 'Shift', 'Alt', 'AltGraph', 'Meta'].includes(key);
+const heldModifiers = event => [['ctrlKey', 'Ctrl'], ['altKey', 'Alt'], ['shiftKey', 'Shift'], ['metaKey', 'Win']].filter(([flag]) => event[flag]).map(([, name]) => name);
+function keyName({ key, code }) {
+  // Windows goes by the letter of the layout. An input method hides it, so then by position.
+  if (/^[a-z]$/i.test(key)) return key.toUpperCase();
+  // Keys that a program sends, MasterHub's own included, can come without a position.
+  const id = code || (key === ' ' ? 'Space' : /^[0-9]$/.test(key) ? `Digit${key}` : key);
+  return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id];
+}
+function recorderPanel(current) {
+  const steps = current.action.steps, panel = make('section', { className: 'recorder' });
+  panel.setAttribute('aria-label', '按鍵錄製');
+  const show = make('p', { className: 'recorder-keys' }), note = make('p');
+  note.setAttribute('role', 'status');
+  const start = make('button', { textContent: '開始錄製' }), stop = make('button', { textContent: '停止錄製並儲存', hidden: true }), cancel = make('button', { textContent: '放棄這次錄製', hidden: true });
+  note.textContent = '按「開始錄製」後，直接在鍵盤上照順序按一遍；按了什麼、中間停多久都會記下來。';
+  const listeners = new AbortController();
+  let recorded = [], last = null, pending = null, keys = 0;
+  const finish = (save, reason = '') => {
+    listeners.abort(); lock(false);
+    if (!save || !keys) { renderActions(); return status(save ? `${reason}沒有錄到按鍵，設定沒有變更。` : '已放棄這次錄製，設定沒有變更。'); }
+    const next = structuredClone(current.action); next.steps.push(...recorded);
+    return saveBinding(current.label, next).then(() => { if (reason && !$('save-status').classList.contains('error')) status(`${reason}已儲存前面錄到的 ${keys} 個按鍵。`); });
+  };
+  const add = (names, time) => {
+    const wait = last === null ? 0 : Math.min(Math.round(time - last), recordLimits.delayMs), added = wait > 0 ? [{ delay_ms: wait }] : [];
+    added.push({ action: { type: 'hotkey', keys: names } });
+    if (totalDelay(steps) + totalDelay(recorded) + wait > recordLimits.totalDelayMs) return finish(true, '等待時間合計已滿五分鐘，錄製自動停止。');
+    if (steps.length + recorded.length + added.length > recordLimits.sequenceSteps) return finish(true, '步驟已滿，錄製自動停止。');
+    recorded.push(...added); last = time; keys++;
+    show.textContent = recorded.slice(-9).map(step => step.action ? step.action.keys.join(' + ') : `等 ${step.delay_ms} 毫秒`).join(' → ');
+    note.textContent = `已錄到 ${keys} 個按鍵。`;
+    if (keys >= recordLimits.steps) finish(true, `已錄滿 ${recordLimits.steps} 個按鍵，錄製自動停止。`);
+  };
+  // Runs before the page and the browser see the key.
+  const take = event => { event.preventDefault(); event.stopImmediatePropagation(); };
+  const down = event => {
+    take(event);
+    if (event.repeat) return;
+    if (isModifier(event)) { pending = heldModifiers(event); return; }
+    pending = null;
+    const name = keyName(event);
+    if (!name) { note.textContent = '這個鍵目前不能用在巨集，已略過。可以用英文字母、數字列、F1–F24、方向鍵與常用編輯鍵。'; return; }
+    add([...heldModifiers(event), name], event.timeStamp);
+  };
+  // A modifier that was pressed and released by itself is a key of its own.
+  const up = event => { take(event); if (isModifier(event) && pending?.length) { const names = pending; pending = null; add(names, event.timeStamp); } };
+  start.onclick = () => {
+    if (busy || !connected) return;
+    if (steps.length >= recordLimits.sequenceSteps) return status('步驟已滿，請先移除一些再錄製。', true);
+    // Keeps every other control and save still until the recording ends.
+    lock(true);
+    start.hidden = true; stop.hidden = cancel.hidden = false; stop.disabled = cancel.disabled = false; stop.focus();
+    panel.classList.add('recording'); note.textContent = '錄製中，請開始按鍵。'; status('正在錄製按鍵…');
+    const options = { capture: true, signal: listeners.signal };
+    addEventListener('keydown', down, options); addEventListener('keyup', up, options); addEventListener('keypress', take, options);
+    addEventListener('blur', () => finish(true, '已離開這個視窗，錄製自動停止。'), { signal: listeners.signal });
+    addEventListener('beforeunload', event => event.preventDefault(), { signal: listeners.signal });
+  };
+  stop.onclick = () => finish(true); cancel.onclick = () => finish(false);
+  start.disabled = busy || !connected;
+  panel.append(make('h3', { textContent: '按鍵錄製' }), note, show, start, stop, cancel, make('small', { textContent: `${steps.length ? '錄到的步驟會接在現有步驟後面。' : ''}錄製時按鍵不會觸發這個網頁的功能；切換到別的視窗就會自動停止並儲存。Ctrl+W、Ctrl+T、Ctrl+N、Alt+Tab、Windows 鍵等由瀏覽器或 Windows 先收走，請不要在錄製時按，改用「快捷鍵」動作輸入。請不要錄密碼。` }));
+  $('details').append(panel);
+}
 async function saveBinding(label, action) {
   if (busy || !connected) return;
-  if (action.steps && (action.steps.length > 512 || action.steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0) > 300000)) return status('步驟太多或等待超過五分鐘，請減少後再試。', true);
+  if (action.steps && (action.steps.length > recordLimits.sequenceSteps || totalDelay(action.steps) > recordLimits.totalDelayMs)) return status('步驟太多或等待超過五分鐘，請減少後再試。', true);
   lock(true); status('正在儲存…');
   const next = structuredClone(config), p = next.profiles.find(p => p.id === next.active_profile_id);
   p.bindings = p.bindings.filter(b => b.model !== selected.model || b.control_index !== selected.index);
@@ -239,6 +396,7 @@ async function connect() {
     $('preview').checked = health.dispatch_mode === 'editing_preview';
     renderProfiles();
     await refreshTray();
+    await refreshAudio();
     await refreshIntegrations();
     await refreshAutostart();
     $('result').textContent = native ? '已開啟實機控制。請按實體按鍵操作；OBS、Discord 與 Streamlabs 按鍵需先在上方保存連線設定。' : '虛擬體驗只模擬動作，不會改動電腦。';
