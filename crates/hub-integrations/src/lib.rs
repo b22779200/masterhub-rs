@@ -13,7 +13,7 @@
 //! - [`DiscordPipeRunner`] and [`StreamlabsPipeRunner`]: move their messages over the named
 //!   pipe of the app on this computer. A [`PipeConnector`] can put anything else in its place.
 //!
-//! Twitch has an action model only.
+//! - [`TwitchClient`]: builds Helix requests and tracks responses and rate limits without I/O.
 
 mod action;
 mod base64;
@@ -28,6 +28,7 @@ mod services;
 mod session;
 mod streamlabs;
 mod timed;
+mod twitch;
 mod ws;
 
 pub use action::{IntegrationAction, IntegrationKind};
@@ -53,6 +54,7 @@ pub use services::{DiscordAction, StreamlabsAction, TwitchAction, VoiceMode};
 pub use streamlabs::{
     encode_streamlabs_line, StreamlabsClient, StreamlabsLineDecoder, MAX_STREAMLABS_LINE_BYTES,
 };
+pub use twitch::{TwitchClient, TwitchError, TwitchRequest, TwitchState};
 
 use thiserror::Error;
 
