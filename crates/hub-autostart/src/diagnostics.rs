@@ -14,7 +14,8 @@ pub struct DiagnosticReport {
     pub version: &'static str,
     pub os: &'static str,
     pub arch: &'static str,
-    pub modules: Vec<ModuleSummary>,
+    /// `None` when the devices could not be listed.
+    pub modules: Option<Vec<ModuleSummary>>,
     pub official_software: OfficialSoftware,
     /// `None` when the configuration could not be loaded.
     pub config: Option<ConfigSummary>,
@@ -72,7 +73,7 @@ pub struct RiskSummary {
 
 impl DiagnosticReport {
     pub fn collect(
-        devices: &[DeviceDescriptor],
+        devices: Option<&[DeviceDescriptor]>,
         coexistence: &CoexistenceStatus,
         config: Option<&AppConfig>,
     ) -> Self {
@@ -81,7 +82,7 @@ impl DiagnosticReport {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
-            modules: devices.iter().map(ModuleSummary::new).collect(),
+            modules: devices.map(|devices| devices.iter().map(ModuleSummary::new).collect()),
             official_software: OfficialSoftware {
                 running: coexistence.official_running,
                 programs: coexistence.detected_processes.len(),

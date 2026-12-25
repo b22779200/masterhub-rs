@@ -138,6 +138,7 @@ name = "hub-daemon"
 version = "0.1.0"
 dependencies = [
  "hub-actions",
+ "hub-autostart",
  "hub-display",
  "hub-flow",
  "hub-hal",

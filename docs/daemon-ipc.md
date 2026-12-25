@@ -17,6 +17,8 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 預設為 `virtual`、連接埠 `17890`、目前目錄的 `profiles.json`。程式只監聽 `127.0.0.1`，不提供改成其他位址的選項。設定可能含私人網址或標籤，請將個人設定放在已忽略的 `work/`，不要提交至公開倉庫。原有 `--diagnose`、`--virtual-self-test` 保留。
 
+同一位使用者一次只能執行一份 `--serve`，不論模式與連接埠；第二份會在接觸裝置與設定檔之前顯示說明並以代碼 1 結束。測試或刻意多開時加上 `--allow-multiple-instances`，兩份都用實機模式會讓按鍵重複反應。
+
 ## 支援範圍
 
 - 虛擬模式提供 M0064、M4315、M003K、M032LE、M131E、M005S 六模組；經由虛擬 transport 注入報告，再經 `StandardModuleCodec` 與 `FlowDispatcher` 處理。
@@ -40,6 +42,9 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `POST /api/profiles/import/commit` | 確認已檢查的 `review_id`，只新增或自動更名，原子存檔並熱更新；詳見控制台整合文件 |
 | `GET /api/integrations/obs/status` | 本機 endpoint、port、password_configured、最後連線 state 與白話 last_error，永不回傳密碼 |
 | `PUT /api/integrations/obs/config` | 本機 port、選填 password 或 clear_password；密碼只寫憑證庫，不寫 profiles.json |
+| `GET /api/autostart/status` | `{"status":"disabled"}`、`enabled`、`outdated`（登錄的是另一個位置）或 `unsupported`（不是 Windows）；讀不到時回傳 `503` 或 `422` 與可直接顯示的白話原因 |
+| `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的指令固定是實機模式加系統匣，並帶入完整的 `--config` 路徑 |
+| `GET /api/diagnostics/bundle` | 去敏診斷報告，只有數字、是非與程式內建的字詞；列不出裝置時 `modules` 為 `null` |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
 | `POST /api/simulate/foreground` | `{ "process_name": "obs64.exe" }`、`{ "process_name": null }` 或 JSON `null`；回傳 `active_profile_id` 與 `switched`；原生模式回傳 `409` |

@@ -1,7 +1,9 @@
+use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::native_hid_loop::NativeHidLoop;
 use crate::obs_connection::{ObsConnection, ObsSender};
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
+use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{HidTransport, ModuleModel, VirtualHubTransport};
 use hub_integrations::{IntegrationAction, OsSecretStore, SecretStore};
@@ -14,7 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{self, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -89,6 +91,7 @@ pub struct Server {
     paused: bool,
     exit_requested: bool,
     obs: ObsConnection,
+    autostart: Autostart,
     pending_imports: HashMap<String, (Instant, PendingImport)>,
     next_review: u64,
 }
@@ -96,21 +99,43 @@ pub struct Server {
 impl Server {
     /// Always binds IPv4 loopback; port zero is supported for integration tests.
     pub fn bind(port: u16, native: bool, path: PathBuf) -> io::Result<Self> {
-        Self::bind_with_secret_store(port, native, path, Box::new(OsSecretStore::new()))
+        Self::bind_with(
+            port,
+            native,
+            path,
+            Box::new(OsSecretStore::new()),
+            Box::new(autostart::of_this_user),
+        )
     }
 
     /// Test callers must inject MemorySecretStore to avoid the real user's credential vault.
+    /// Autostart reports "unsupported", so the real startup list is out of reach.
     pub fn bind_with_secret_store(
         port: u16,
         native: bool,
         path: PathBuf,
         secrets: Box<dyn SecretStore>,
     ) -> io::Result<Self> {
-        let path = if path.is_absolute() {
-            path
-        } else {
-            std::env::current_dir()?.join(path)
-        };
+        Self::bind_with(
+            port,
+            native,
+            path,
+            secrets,
+            Box::new(autostart::unsupported),
+        )
+    }
+
+    /// Everything that belongs to the signed-in user comes from the caller.
+    pub fn bind_with(
+        port: u16,
+        native: bool,
+        path: PathBuf,
+        secrets: Box<dyn SecretStore>,
+        autostart: AutostartFactory,
+    ) -> io::Result<Self> {
+        // Windows starts programs in a folder of its own choice, so autostart needs all of it.
+        let path = path::absolute(path)?;
+        let autostart = Autostart::new(autostart, &path);
         let obs = ObsConnection::new(path.with_file_name("obs-local.json"), secrets)?;
         let store = AtomicProfileStore::new(path);
         let config = store.load_or_recover().map_err(io::Error::other)?;
@@ -163,6 +188,7 @@ impl Server {
             paused: false,
             exit_requested: false,
             obs,
+            autostart,
             pending_imports: HashMap::new(),
             next_review: 0,
         })
@@ -332,6 +358,9 @@ impl Server {
             ("POST", "/api/profiles/import/commit") => return self.commit_import(&req.body),
             ("GET", "/api/integrations/obs/status") => return self.obs.status(),
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
+            ("GET", "/api/autostart/status") => return self.autostart.status(),
+            ("PUT", "/api/autostart") => return self.autostart.configure(&req.body),
+            ("GET", "/api/diagnostics/bundle") => return self.diagnostics(),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
             ("GET", "/api/tray/state") => return self.tray_state(),
             ("POST", "/api/tray/command") => return self.tray_command(&req.body),
@@ -469,6 +498,21 @@ impl Server {
             }
             _ => Err((404, "route not found")),
         }
+    }
+
+    /// Works without the devices too: that they cannot be listed is worth reporting.
+    fn diagnostics(&self) -> ApiResult {
+        let devices = if self.native {
+            self.native_transport.discover()
+        } else {
+            VirtualHubTransport::full_six_module_kit().discover()
+        };
+        let report = DiagnosticReport::collect(
+            devices.ok().as_deref(),
+            &OfficialSoftwareProbe::scan(),
+            Some(&self.config),
+        );
+        serde_json::from_str(&report.to_clean_json()).map_err(|_| (500, "無法產生診斷報告"))
     }
 
     fn inspect_import(&mut self, body: &[u8]) -> ApiResult {
@@ -1040,6 +1084,8 @@ pub struct ServeOptions {
     pub port: u16,
     pub native: bool,
     pub tray: bool,
+    /// For tests and for running a second copy on purpose.
+    pub allow_multiple_instances: bool,
     pub path: PathBuf,
 }
 impl ServeOptions {
@@ -1048,12 +1094,17 @@ impl ServeOptions {
             port: 17890,
             native: false,
             tray: false,
+            allow_multiple_instances: false,
             path: PathBuf::from("profiles.json"),
         };
         let mut args = args.iter();
         while let Some(key) = args.next() {
             if key == "--tray" {
                 options.tray = true;
+                continue;
+            }
+            if key == "--allow-multiple-instances" {
+                options.allow_multiple_instances = true;
                 continue;
             }
             let value = args.next().ok_or("server option requires a value")?;
@@ -1074,8 +1125,26 @@ impl ServeOptions {
     }
 }
 
+fn claim_instance(name: &str) -> Result<SingleInstanceGuard, &'static str> {
+    SingleInstanceGuard::acquire_named(name).map_err(|error| match error {
+        InstanceError::AlreadyRunning => {
+            "MasterHub 已經在執行，這次不再多開一份，以免兩份程式同時控制裝置。\
+             請使用原本那一份；想重新啟動，請先結束它。"
+        }
+        InstanceError::InvalidName | InstanceError::Unavailable => {
+            "無法確認 MasterHub 是否已經在執行，為了保護裝置先不啟動。請重新登入電腦後再試。"
+        }
+    })
+}
+
 pub fn serve_args(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = ServeOptions::parse(args)?;
+    // Before anything opens a device or a file, and until everything is closed again.
+    let _instance = if options.allow_multiple_instances {
+        None
+    } else {
+        Some(claim_instance(DAEMON_INSTANCE_NAME)?)
+    };
     let mut server = Server::bind(options.port, options.native, options.path)?;
     let _shutdown = crate::shutdown::ConsoleShutdown::install()?;
     if options.tray {
@@ -1236,6 +1305,16 @@ mod tests {
             1
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_second_instance_gets_a_plain_message_until_the_first_ends() {
+        let name = format!("masterhub-daemon-test-{}", std::process::id());
+        let first = claim_instance(&name).unwrap();
+        let message = claim_instance(&name).unwrap_err();
+        assert!(message.contains("已經在執行") && !message.contains("  "));
+        drop(first);
+        drop(claim_instance(&name).unwrap());
     }
 
     #[test]

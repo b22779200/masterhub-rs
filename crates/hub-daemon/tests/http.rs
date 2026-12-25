@@ -1,11 +1,18 @@
+use hub_autostart::{
+    AutostartManager, MemoryRegistry, RegistryBackend, RegistryError, SingleInstanceGuard,
+    VALUE_NAME,
+};
+use hub_daemon::autostart::AutostartFactory;
 use hub_daemon::server::Server;
 use hub_flow::{AppConfig, AtomicProfileStore};
 use hub_integrations::MemorySecretStore;
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -62,6 +69,12 @@ fn tiny_png() -> Vec<u8> {
     chunk(&mut png, b"IEND", &[]);
     png
 }
+fn new_config_path() -> PathBuf {
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir()
+        .join(format!("masterhub-ipc-{}-{number}", std::process::id()))
+        .join("profiles.json")
+}
 struct Fixture {
     server: Server,
     path: PathBuf,
@@ -71,15 +84,17 @@ impl Fixture {
         Self::with_store(native, Box::new(MemorySecretStore::new()))
     }
     fn with_store(native: bool, secrets: Box<dyn hub_integrations::SecretStore>) -> Self {
-        let path = std::env::temp_dir()
-            .join(format!(
-                "masterhub-ipc-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ))
-            .join("profiles.json");
+        let path = new_config_path();
         Self {
             server: Server::bind_with_secret_store(0, native, path.clone(), secrets).unwrap(),
+            path,
+        }
+    }
+    fn with_autostart(autostart: AutostartFactory) -> Self {
+        let path = new_config_path();
+        let secrets = Box::new(MemorySecretStore::new());
+        Self {
+            server: Server::bind_with(0, false, path.clone(), secrets, autostart).unwrap(),
             path,
         }
     }
@@ -400,6 +415,13 @@ fn health_devices_and_embedded_app_are_available() {
         assert!(response.starts_with("HTTP/1.1 200"));
         assert!(response.contains("Content-Security-Policy:"));
     }
+    // The report test below holds what the page says about the report.
+    let page = f.raw(format!(
+        "GET / HTTP/1.1\r\nHost: {}\r\n\r\n",
+        f.server.local_addr().unwrap()
+    ));
+    assert!(page.contains("開機自動啟動") && page.contains("下載去敏診斷報告"));
+    assert!(page.contains("已自動移除所有個人路徑、密碼與硬體序號，可安心回報問題"));
 }
 
 #[test]
@@ -778,6 +800,9 @@ fn serve_mode_options_validate_native_and_virtual_flags() {
     .unwrap();
     assert!(options.native);
     assert!(options.tray);
+    assert!(!options.allow_multiple_instances);
+    let several = ServeOptions::parse(&args(&["--allow-multiple-instances", "--port", "0"]));
+    assert!(several.unwrap().allow_multiple_instances);
     assert!(!ServeOptions::parse(&[]).unwrap().tray);
     assert!(
         ServeOptions::parse(&args(&["--mode", "virtual", "--tray"]))
@@ -1300,4 +1325,279 @@ fn obs_reports_a_real_runner_connection_failure_without_blocking_http() {
         std::thread::sleep(Duration::from_millis(10));
     }
     peer.join().unwrap();
+}
+
+/// The startup list of nobody. The test keeps a second handle to look inside.
+#[derive(Debug, Clone, Default)]
+struct SharedRegistry(Arc<Mutex<MemoryRegistry>>);
+impl RegistryBackend for SharedRegistry {
+    fn read(&self, name: &str) -> Result<Option<String>, RegistryError> {
+        self.0.lock().unwrap().read(name)
+    }
+    fn write(&mut self, name: &str, value: &str) -> Result<(), RegistryError> {
+        self.0.lock().unwrap().write(name, value)
+    }
+    fn delete(&mut self, name: &str) -> Result<bool, RegistryError> {
+        self.0.lock().unwrap().delete(name)
+    }
+}
+
+/// The path as Windows would write it, so the same test runs on every system.
+fn windows_path(path: &Path) -> String {
+    let path = path.to_str().unwrap();
+    if cfg!(windows) {
+        path.to_string()
+    } else {
+        format!("C:{}", path.replace('/', "\\"))
+    }
+}
+
+fn mock_autostart(registry: &SharedRegistry) -> AutostartFactory {
+    let registry = registry.clone();
+    Box::new(move |config| {
+        let program = Path::new(r"C:\hub\hub-daemon.exe");
+        let config = windows_path(config);
+        let manager = AutostartManager::new(registry, program, Some(Path::new(&config)))?;
+        Ok(Box::new(manager))
+    })
+}
+
+#[test]
+fn autostart_is_switched_on_corrected_and_switched_off() {
+    let mut registry = SharedRegistry::default();
+    registry.write("OtherApp", "other.exe").unwrap();
+    let mut f = Fixture::with_autostart(mock_autostart(&registry));
+    let status = |f: &mut Fixture| f.request("GET", "/api/autostart/status", Value::Null);
+    let switch = |f: &mut Fixture, on| f.request("PUT", "/api/autostart", json!({"enabled":on}));
+    let is = |status: &str| (200, json!({ "status": status }));
+
+    assert_eq!(status(&mut f), is("disabled"));
+    assert_eq!(
+        registry.read(VALUE_NAME),
+        Ok(None),
+        "looking changes nothing"
+    );
+    assert_eq!(switch(&mut f, false), is("disabled"));
+    assert_eq!(switch(&mut f, true), is("enabled"));
+    assert_eq!(status(&mut f), is("enabled"));
+    let command = registry.read(VALUE_NAME).unwrap().unwrap();
+    assert!(command.starts_with(r#""C:\hub\hub-daemon.exe" --serve --mode native --tray --config"#));
+    assert!(command
+        .trim_end_matches('"')
+        .ends_with(&windows_path(&f.path)));
+
+    registry
+        .write(VALUE_NAME, r"C:\old\hub-daemon.exe")
+        .unwrap();
+    assert_eq!(status(&mut f), is("outdated"));
+    assert_eq!(switch(&mut f, true), is("enabled"));
+    assert_eq!(registry.read(VALUE_NAME), Ok(Some(command)));
+    assert_eq!(switch(&mut f, false), is("disabled"));
+    assert_eq!(registry.read(VALUE_NAME), Ok(None));
+    let other = registry.read("OtherApp");
+    assert_eq!(other, Ok(Some("other.exe".to_string())));
+}
+
+#[test]
+fn autostart_gets_the_complete_path_of_a_relative_configuration() {
+    let registry = SharedRegistry::default();
+    let mut f = Fixture::with_autostart(mock_autostart(&registry));
+    let relative = PathBuf::from("./no-such-folder/profiles.json");
+    let secrets = Box::new(MemorySecretStore::new());
+    f.server = Server::bind_with(0, false, relative, secrets, mock_autostart(&registry)).unwrap();
+    assert_eq!(
+        f.request("PUT", "/api/autostart", json!({"enabled":true}))
+            .0,
+        200
+    );
+    let complete = std::env::current_dir()
+        .unwrap()
+        .join("no-such-folder")
+        .join("profiles.json");
+    let command = registry.read(VALUE_NAME).unwrap().unwrap();
+    assert!(command
+        .trim_end_matches('"')
+        .ends_with(&windows_path(&complete)));
+}
+
+#[test]
+fn autostart_refuses_unclear_requests_and_tests_cannot_reach_the_real_list() {
+    let registry = SharedRegistry::default();
+    let mut f = Fixture::with_autostart(mock_autostart(&registry));
+    for body in [
+        json!({}),
+        json!([]),
+        json!(true),
+        json!({"enabled":"true"}),
+        json!({"enabled":1}),
+        json!({"enabled":true,"command":"other.exe"}),
+    ] {
+        assert_eq!(f.request("PUT", "/api/autostart", body).0, 400);
+    }
+    assert_eq!(registry.read(VALUE_NAME), Ok(None));
+
+    let mut plain = Fixture::new(true);
+    let (code, body) = plain.request("GET", "/api/autostart/status", Value::Null);
+    assert_eq!((code, body), (200, json!({"status":"unsupported"})));
+    let (code, body) = plain.request("PUT", "/api/autostart", json!({"enabled":true}));
+    assert_eq!(code, 501);
+    assert!(body["error"].as_str().unwrap().contains("不支援"));
+}
+
+/// The page promises that paths, passwords and serial numbers are gone.
+#[test]
+fn diagnostics_bundle_holds_only_known_words_and_numbers() {
+    fn texts<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+        match value {
+            Value::String(text) => found.push(text),
+            Value::Array(items) => items.iter().for_each(|item| texts(item, found)),
+            Value::Object(map) => map.values().for_each(|item| texts(item, found)),
+            _ => {}
+        }
+    }
+    const PRIVATE: &str = r"C:\Users\example\secret token=hunter2 #SERIAL42";
+    let mut f = Fixture::new(false);
+    let mut config = f.config();
+    config["active_profile_id"] = json!(PRIVATE);
+    config["profiles"] = json!([{
+        "id":PRIVATE, "name":PRIVATE, "match_process":PRIVATE,
+        "bindings":[
+            {"model":"M4315","control_index":0,"label":PRIVATE,
+             "action":{"type":"launch_app","program":PRIVATE,"args":[PRIVATE]}},
+            {"model":"M4315","control_index":1,"label":PRIVATE,
+             "action":{"type":"external_plugin","plugin_id":PRIVATE,"action":PRIVATE,"payload":{PRIVATE:PRIVATE}}},
+            {"model":"M4315","control_index":2,"label":PRIVATE,
+             "action":{"type":"open_url","url":PRIVATE}},
+        ]
+    }]);
+    let (code, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(code, 200, "{saved}");
+    let secret = json!({"port":4455,"password":"hunter2"});
+    assert_eq!(
+        f.request("PUT", "/api/integrations/obs/config", secret).0,
+        200
+    );
+
+    let (code, bundle) = f.request("GET", "/api/diagnostics/bundle", Value::Null);
+    assert_eq!(code, 200);
+    let mut found = Vec::new();
+    texts(&bundle, &mut found);
+    found.sort_unstable();
+    let mut known = vec![
+        "masterhub-rs",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        "M0064",
+        "M4315",
+        "M003K",
+        "M032LE",
+        "M131E",
+        "M005S",
+    ];
+    known.sort_unstable();
+    assert_eq!(found, known);
+    let shown = bundle.to_string().to_lowercase();
+    for private in [
+        "users", "example", "secret", "hunter2", "serial", "4455", "sim-",
+    ] {
+        assert!(!shown.contains(private), "{private} in {shown}");
+    }
+    assert_eq!(bundle["config"]["bindings"], 3);
+    assert_eq!(bundle["config"]["profiles_for_programs"], 1);
+    assert_eq!(bundle["config"]["risks"]["launch_program"], 1);
+    assert!(bundle["official_software"]["running"].is_boolean());
+    // Real devices, whatever is connected here, or none on this system.
+    let (code, native) = Fixture::new(true).request("GET", "/api/diagnostics/bundle", Value::Null);
+    assert_eq!(code, 200);
+    assert!(native["modules"].is_array() || native["modules"].is_null());
+}
+
+/// The real program with a configuration of its own. It is gone when this is dropped.
+struct Daemon {
+    process: Child,
+    path: PathBuf,
+    /// `None` when the program ended without serving.
+    address: Option<String>,
+}
+impl Daemon {
+    fn start(change: impl FnOnce(&mut Command)) -> Self {
+        let path = new_config_path();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hub-daemon"));
+        command
+            .args(["--serve", "--port", "0", "--config"])
+            .arg(&path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        change(&mut command);
+        let mut process = command.spawn().unwrap();
+        let mut line = String::new();
+        BufReader::new(process.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let address = line.trim().strip_prefix("Settings: http://");
+        Self {
+            process,
+            path,
+            address: address.map(str::to_string),
+        }
+    }
+
+    fn assert_refused(mut self) {
+        assert_eq!(self.address, None);
+        assert_eq!(self.process.wait().unwrap().code(), Some(1));
+        let mut message = String::new();
+        let mut stderr = self.process.stderr.take().unwrap();
+        stderr.read_to_string(&mut message).unwrap();
+        assert!(message.contains("MasterHub 已經在執行"), "{message}");
+        assert!(!message.contains("panicked") && !message.contains("profiles.json"));
+        assert!(!self.path.exists());
+    }
+
+    fn assert_serves(&self) {
+        let mut stream = TcpStream::connect(self.address.as_ref().unwrap()).unwrap();
+        let host = self.address.as_ref().unwrap();
+        write!(stream, "GET /api/health HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 200"));
+    }
+}
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(self.path.parent().unwrap());
+    }
+}
+
+#[test]
+fn a_second_daemon_ends_with_a_plain_message_unless_it_is_allowed() {
+    // When a real one runs on this computer, that one holds the place, and the rest is equal.
+    let _held = SingleInstanceGuard::acquire();
+    Daemon::start(|_| {}).assert_refused();
+    let allow = |command: &mut Command| {
+        command.arg("--allow-multiple-instances");
+    };
+    let (one, two) = (Daemon::start(allow), Daemon::start(allow));
+    one.assert_serves();
+    two.assert_serves();
+}
+
+/// Only here can the test give the program a place of its own for the lock.
+#[cfg(not(windows))]
+#[test]
+fn a_running_daemon_keeps_the_place_until_it_ends() {
+    let folder = new_config_path().with_file_name("run");
+    std::fs::create_dir_all(&folder).unwrap();
+    let own = |command: &mut Command| {
+        command.env("XDG_RUNTIME_DIR", &folder);
+    };
+    let first = Daemon::start(own);
+    first.assert_serves();
+    Daemon::start(own).assert_refused();
+    first.assert_serves();
+    drop(first);
+    Daemon::start(own).assert_serves();
+    let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }

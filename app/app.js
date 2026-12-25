@@ -3,7 +3,7 @@ const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
 const api = async (path, method = 'GET', body) => {
   const response = await fetch(`${API_BASE}/api/${path}`, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const result = await response.json();
-  if (!response.ok) throw new Error(response.status === 409 ? '設定已更新，請按「重新連線」再試一次。' : response.status === 422 ? '此動作尚待允許，請先確認匯入的設定。' : '無法完成操作，請確認背景服務仍在執行。');
+  if (!response.ok) throw Object.assign(new Error(response.status === 409 ? '設定已更新，請按「重新連線」再試一次。' : response.status === 422 ? '此動作尚待允許，請先確認匯入的設定。' : '無法完成操作，請確認背景服務仍在執行。'), { detail: result.error });
   return result;
 };
 const $ = id => document.getElementById(id);
@@ -216,6 +216,7 @@ async function connect() {
     renderProfiles();
     await refreshTray();
     await refreshObs();
+    await refreshAutostart();
     $('result').textContent = native ? '已開啟實機控制。請按實體按鍵操作；OBS 按鍵需先在上方保存連線設定。' : '虛擬體驗只模擬動作，不會改動電腦。';
     status(health.official_software.official_running ? '偵測到官方軟體同時執行。' : '設定已載入，選個動作開始吧。');
   } catch { $('connection').textContent = '尚未連接'; $('signal').classList.remove('online'); status('請啟動 hub-daemon --serve，再按「重新連線」。', true); }
@@ -363,14 +364,17 @@ async function commitImport(decision) {
 }
 $('import-safe').onclick = () => commitImport('safe_only');
 $('import-all').onclick = () => commitImport('approve_all');
+function download(data, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a'); link.href = url; link.download = name;
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 $('export-clean').onclick = async () => {
   if (busy || !connected) return;
   lock(true);
   try {
     const result = await api('config/export');
-    const url = URL.createObjectURL(new Blob([JSON.stringify(result.config, null, 2)], { type: 'application/json' }));
-    const link = document.createElement('a'); link.href = url; link.download = 'masterhub-clean.json';
-    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    download(result.config, 'masterhub-clean.json');
     $('sharing-status').textContent = `已匯出乾淨設定檔，自動清理 ${result.cleaned_count} 處私密欄位。分享前請再確認檔案內容。`;
   } catch { $('sharing-status').textContent = '無法產生乾淨設定檔，請重新連線後再試。'; }
   finally { lock(false); }
@@ -402,5 +406,39 @@ $('obs-form').onsubmit = async event => {
     $('obs-status').textContent += ' 設定已保存，稍後按「查看連線狀態」確認結果。';
   } catch { $('obs-status').textContent = '未能完成保存，請確認連接埠與憑證保管庫權限後再試。'; }
   finally { delete body.password; lock(false); }
+};
+// Shows what Windows has, which can differ from what was asked for.
+function showAutostart(state) {
+  const input = $('autostart');
+  input.checked = state === 'enabled';
+  // `lock` leaves a control with a boundary switched off.
+  input.dataset.boundary = String(state === 'unsupported' || state === 'unknown');
+  $('autostart-status').textContent = ({
+    enabled: '已開啟。下次登入時會在背景啟動；如果出現黑色視窗，請縮到最小，不要關閉。',
+    disabled: '目前關閉，需要時再自己開啟程式。',
+    outdated: '程式或設定檔換過位置，之前的設定已經不適用。請重新開啟一次；不想使用的話，開啟後再關閉。',
+    unsupported: '這台電腦不支援開機自動啟動。'
+  })[state] || '暫時無法確認目前狀態，請按「重新連線」再試。';
+}
+async function refreshAutostart() {
+  try { showAutostart((await api('autostart/status')).status); }
+  catch (error) { showAutostart('unknown'); if (error.detail) $('autostart-status').textContent = error.detail; }
+}
+$('autostart').onchange = async () => {
+  const enabled = $('autostart').checked;
+  if (busy || !connected) { $('autostart').checked = !enabled; return; }
+  lock(true); $('autostart-status').textContent = '正在儲存…';
+  try { showAutostart((await api('autostart', 'PUT', { enabled })).status); }
+  catch (error) {
+    await refreshAutostart();
+    $('autostart-status').textContent = `沒有變更成功。${error.detail || '請確認程式仍在執行，再試一次。'}`;
+  } finally { lock(false); }
+};
+$('diagnostics').onclick = async () => {
+  if (busy || !connected) return;
+  lock(true);
+  try { download(await api('diagnostics/bundle'), 'masterhub-diagnostics.json'); $('diagnostics-status').textContent = '報告已下載，可以附在問題回報裡。'; }
+  catch { $('diagnostics-status').textContent = '無法產生報告，請按「重新連線」後再試。'; }
+  finally { lock(false); }
 };
 draw(); renderActions(); connect();

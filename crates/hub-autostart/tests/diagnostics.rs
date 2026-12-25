@@ -90,14 +90,16 @@ fn nothing_private_gets_into_the_report() {
         device(ModuleModel::Unknown("PID_SERIAL".to_string()), PRIVATE),
         device(ModuleModel::Unknown("PID_+123".to_string()), PRIVATE),
     ];
-    let report = DiagnosticReport::collect(&devices, &status(&[PRIVATE]), Some(&config()));
+    let report = DiagnosticReport::collect(Some(&devices), &status(&[PRIVATE]), Some(&config()));
     let shown = format!("{}{report:?}", report.to_clean_json()).to_lowercase();
     for private in [
         "users", "example", "secret", "hunter2", "usb#", "vid_", "serial", "oauth", "\\", "c:",
     ] {
         assert!(!shown.contains(private), "{private} in {shown}");
     }
-    assert!(report.modules[1..].iter().all(|m| m.product_id.is_none()));
+    assert!(report.modules.unwrap()[1..]
+        .iter()
+        .all(|m| m.product_id.is_none()));
 }
 
 /// Fails when somebody adds a field that takes over a text from outside.
@@ -115,7 +117,7 @@ fn every_text_in_the_json_is_a_known_word() {
         device(ModuleModel::M4315, PRIVATE),
         device(ModuleModel::Unknown(PRIVATE.to_string()), PRIVATE),
     ];
-    let report = DiagnosticReport::collect(&devices, &status(&[PRIVATE]), Some(&config()));
+    let report = DiagnosticReport::collect(Some(&devices), &status(&[PRIVATE]), Some(&config()));
     let json: Value = serde_json::from_str(&report.to_clean_json()).unwrap();
     let mut found = Vec::new();
     texts(&json, &mut found);
@@ -139,10 +141,11 @@ fn the_numbers_are_right() {
         device(ModuleModel::Unknown("PID_0ABC".to_string()), "x"),
     ];
     let processes = status(&["masterhub.exe", "masterplus.exe"]);
-    let report = DiagnosticReport::collect(&devices, &processes, Some(&config()));
-    assert_eq!(report.modules[0].model, "M4315");
-    assert_eq!(report.modules[0].capabilities, devices[0].capabilities);
-    assert_eq!(report.modules[1].product_id, Some(0x0ABC));
+    let report = DiagnosticReport::collect(Some(&devices), &processes, Some(&config()));
+    let modules = report.modules.unwrap();
+    assert_eq!(modules[0].model, "M4315");
+    assert_eq!(modules[0].capabilities, devices[0].capabilities);
+    assert_eq!(modules[1].product_id, Some(0x0ABC));
     assert!(report.official_software.running);
     assert_eq!(report.official_software.programs, 2);
 
@@ -168,11 +171,12 @@ fn the_numbers_are_right() {
 fn a_config_that_cannot_be_reviewed_still_gives_a_report() {
     let mut config = AppConfig::default_starter();
     config.profiles = vec![config.profiles[0].clone(); hub_profiles::MAX_IMPORT_PROFILES + 1];
-    let report = DiagnosticReport::collect(&[], &status(&[]), Some(&config));
+    let report = DiagnosticReport::collect(Some(&[]), &status(&[]), Some(&config));
     let summary = report.config.unwrap();
     assert_eq!(summary.profiles, hub_profiles::MAX_IMPORT_PROFILES + 1);
     assert_eq!(summary.risks, None);
 
-    let report = DiagnosticReport::collect(&[], &status(&[]), None);
+    let report = DiagnosticReport::collect(None, &status(&[]), None);
+    assert!(report.to_clean_json().contains(r#""modules": null"#));
     assert!(report.to_clean_json().contains(r#""config": null"#));
 }

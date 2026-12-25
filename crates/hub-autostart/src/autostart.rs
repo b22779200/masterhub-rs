@@ -54,6 +54,9 @@ impl AutostartManager {
     /// starts the program in a folder of its own choice, so the default, a file in the
     /// current folder, would not be the file that the user knows.
     pub fn for_this_program(config: Option<&Path>) -> Result<Self, AutostartError> {
+        if !cfg!(windows) {
+            return Err(RegistryError::UnsupportedPlatform.into());
+        }
         let program = std::env::current_exe().map_err(|_| AutostartError::ProgramNotFound)?;
         Self::new(HkcuRunKey::new(), &program, config)
     }

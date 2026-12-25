@@ -1,4 +1,5 @@
 //! Loopback-only, bounded synchronous HTTP settings service.
+pub mod autostart;
 mod foreground_watcher;
 mod native_hid_loop;
 mod obs_connection;
