@@ -9,6 +9,13 @@
   --card:#fffefa;
   --focus:#0b65c2
 }
+.tray-strip { display:flex; align-items:center; flex-wrap:wrap; gap:16px; padding:12px 16px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.tray-strip button { margin-left:auto; min-height:44px; padding:8px 20px; color:var(--ink); background:var(--accent); border:1px solid var(--green); border-radius:8px; }
+.obs-heading { grid-column:1/-1; margin:12px 0 0; font-size:18px; }
+.icon-upload { display:grid; gap:8px; margin:20px 0; }
+.icon-upload input { max-width:100%; }
+.icon-upload small { color:var(--muted); }
+.control canvas { width:48px; height:48px; object-fit:contain; }
 * {
   box-sizing:border-box
 }
