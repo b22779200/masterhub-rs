@@ -42,7 +42,7 @@ scan 輸出單一 JSON 物件，含 `schema_version`、`devices`、`official_sof
    ```
 
 4. 依序測試：M4315 各鍵按下／放開；M003K 三旋鈕左右各轉及按下／放開；M032LE 兩滾輪雙向；M131E 旋鈕雙向及按下／放開；M005S 五推桿由低至高再返回。M0064 底座可能沒有輸入手勢或封包，請直接註記「零輸入」；不要為了製造封包發送未知命令。
-5. JSON Lines 每行為一個 report，含 `elapsed_ms`、`logical_id`、`model`、原始位元組數 `len`、去敏後連續小寫十六進位 `hex`、`payload_redacted` 及 `semantic`。`semantic.status` 為 `decoded`、`unrecognized`、`unsupported` 或 `redacted`。`hex` 是模組送出的原始報告；沒有對應動作的報告，`events` 是空的。
+5. JSON Lines 每行為一個 report，含 `elapsed_ms`、`logical_id`、`model`、原始位元組數 `len`、去敏後連續小寫十六進位 `hex`、`payload_redacted` 及 `semantic`。`semantic.status` 為 `decoded`、`unrecognized`、`unsupported`、`redacted`，或 `damaged`（報告裡有不該出現的內容，部分按鍵可能無法解讀）。`hex` 是模組送出的原始報告；沒有對應動作的報告，`events` 是空的。
 
 `--listen` 未指定上限時，預設最多 1000 筆或 30000 ms。`--max-events 0` 或 `--timeout-ms 0` 會立即正常結束。沒有輸入時等到逾時，錄製途中可以接上模組。可用 Ctrl+C 提前停止；完整輸出行均為獨立 JSON，若中斷發生在寫入中請刪除最後一個不完整行。
 
@@ -63,7 +63,7 @@ quit
 
 模組接上、拔下或換位置時，會輸出一行 `devices`：`models` 是接上的型號，`placements` 是 SDK 由 USB 連接埠推算的欄、列、大小與旋轉角度，推算不出來時為 `null`。取得它不需要送任何指令。
 
-結束時，改過的燈光會回到 `rainbow`、亮度 100（模組開機時的預設）。最後一行的 `ended` 會列出已切回內建模式的模組。加上 `--virtual` 可用模擬模組練習；`--virtual --confirm` 可練習輸入代碼。
+結束時，改過的燈光會回到 `rainbow`、亮度 100（模組開機時的預設）。最後一行的 `ended` 會列出已切回內建模式的模組；加上 `--ended-file 路徑` 會另外寫成檔案，視窗被直接關閉時仍查得到。每次錄製結束的 `recorded` 會列出筆數、損壞筆數 `damaged` 與是否漏讀 `lost`。加上 `--virtual` 可用模擬模組練習；`--virtual --confirm` 可練習輸入代碼。
 
 ## 回報 GitHub Issue 與校對 quirks.toml
 

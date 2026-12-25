@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "hub-probe --scan [--virtual]
 hub-probe --listen [--virtual] [--max-events N] [--timeout-ms M]
-hub-probe --control [--virtual [--confirm]]
+hub-probe --control [--virtual [--confirm]] [--ended-file PATH]
 
 --scan     lists the modules. Opens nothing for reading or writing.
 --listen   prints input reports. Default limits: 1000 reports or 30000 ms.
@@ -27,6 +27,7 @@ hub-probe --control [--virtual [--confirm]]
 Real modules (Windows only) are switched to software control for --listen and --control, because
 they send no input otherwise, and back at the end. This asks for a code in the window first and
 never works without one. No elevation required. IDs change each invocation.
+--ended-file also writes the last line there, for when nobody can read the output any more.
 --virtual  uses simulated modules. --confirm asks for the code even then.";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +44,7 @@ struct Options {
     confirm: bool,
     max_events: u64,
     timeout: Duration,
+    ended_file: Option<std::path::PathBuf>,
 }
 
 impl Options {
@@ -53,6 +55,7 @@ impl Options {
         let mut confirm = false;
         let mut max_events = None;
         let mut timeout = None;
+        let mut ended_file = None;
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--scan" if mode.is_none() => mode = Some(Mode::Scan),
@@ -63,13 +66,18 @@ impl Options {
                 "--max-events" if max_events.is_none() => {
                     max_events = Some(number(args.next())?);
                 }
+                "--ended-file" if ended_file.is_none() => {
+                    ended_file = Some(args.next().ok_or(USAGE)?.into());
+                }
                 "--timeout-ms" if timeout.is_none() => timeout = Some(number(args.next())?),
                 _ => return Err(USAGE),
             }
         }
         let mode = mode.ok_or(USAGE)?;
         let limited = max_events.is_some() || timeout.is_some();
-        if (mode != Mode::Listen && limited) || (confirm && (mode != Mode::Control || !virtual_hub))
+        if (mode != Mode::Listen && limited)
+            || (mode != Mode::Control && ended_file.is_some())
+            || (confirm && (mode != Mode::Control || !virtual_hub))
         {
             return Err(USAGE);
         }
@@ -79,6 +87,7 @@ impl Options {
             confirm,
             max_events: max_events.unwrap_or(1000),
             timeout: Duration::from_millis(timeout.unwrap_or(30_000)),
+            ended_file,
         })
     }
 }
@@ -316,6 +325,8 @@ mod tests {
             vec!["--listen", "--max-events"],
             vec!["--control", "--max-events", "3"],
             vec!["--control", "--confirm"],
+            vec!["--control", "--ended-file"],
+            vec!["--listen", "--ended-file", "x"],
             vec!["--listen", "--virtual", "--confirm"],
             vec!["--listen", "--max-events", "18446744073709551616"],
         ] {

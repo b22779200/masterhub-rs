@@ -103,13 +103,16 @@ pub fn run(options: &Options, output: &mut impl Write) -> Result<(), &'static st
             }
         }
     });
-    Session::new(hub, modules).run(&lines, output, guard.stop())
+    let ended_file = options.ended_file.as_deref();
+    Session::new(hub, modules).run(&lines, output, ended_file, guard.stop())
 }
 
 struct Recording {
     since: Instant,
     until: Instant,
     reports: u64,
+    /// Reports with bytes that do not belong there.
+    damaged: u64,
     lost: bool,
 }
 
@@ -119,6 +122,8 @@ struct Session {
     hasher: OpaqueIdHasher,
     registry: ModuleRegistry,
     devices: Vec<DeviceDescriptor>,
+    /// Every module that was open at some time. One that left still has to report its loss.
+    seen: Vec<String>,
     looked: Option<Instant>,
     recording: Option<Recording>,
     /// What the backlight was before the first change.
@@ -134,6 +139,7 @@ impl Session {
             hasher: OpaqueIdHasher::with_random_session_salt(),
             registry: ModuleRegistry::new(),
             devices: Vec::new(),
+            seen: Vec::new(),
             looked: None,
             recording: None,
             backlights: Vec::new(),
@@ -153,6 +159,7 @@ impl Session {
             && start.elapsed() < options.timeout
             && !stop.load(Ordering::Acquire)
         {
+            self.look_for_modules(&mut std::io::sink())?;
             for raw in self.hub.take_raw() {
                 if count < options.max_events {
                     emit(output, &self.report(&raw, start))?;
@@ -172,6 +179,7 @@ impl Session {
         mut self,
         lines: &Receiver<String>,
         output: &mut impl Write,
+        ended_file: Option<&std::path::Path>,
         stop: &AtomicBool,
     ) -> Result<(), &'static str> {
         let result = self.serve(lines, output, stop);
@@ -180,15 +188,18 @@ impl Session {
         let models = |list: &[ModuleModel]| -> Vec<String> {
             list.iter().map(|m| safe_model(m).to_owned()).collect()
         };
-        let ended = emit(
-            output,
-            &json!({
-                "type": "ended",
-                "restored": models(&released.restored),
-                "failed": models(&released.failed),
-                "left_to_official_software": released.left_to_official_software,
-            }),
-        );
+        let line = json!({
+            "type": "ended",
+            "restored": models(&released.restored),
+            "failed": models(&released.failed),
+            "left_to_official_software": released.left_to_official_software,
+        });
+        // When the window is closed, whoever reads the output is gone before this is known.
+        let kept = ended_file.is_none_or(|path| std::fs::write(path, line.to_string()).is_ok());
+        let ended = emit(output, &line);
+        if !kept {
+            return Err("the result could not be written");
+        }
         if !released.failed.is_empty() {
             return Err("a module was not given back; unplug the base and plug it in again");
         }
@@ -226,10 +237,12 @@ impl Session {
         self.finish_recording(output)
     }
 
+    /// Not during a recording, which nothing may disturb.
     fn look_for_modules(&mut self, output: &mut impl Write) -> Result<(), &'static str> {
-        if self
-            .looked
-            .is_some_and(|at| at.elapsed() < LOOK_FOR_MODULES)
+        if self.recording.is_some()
+            || self
+                .looked
+                .is_some_and(|at| at.elapsed() < LOOK_FOR_MODULES)
         {
             return Ok(());
         }
@@ -239,6 +252,11 @@ impl Session {
         if !first && devices == self.devices {
             return Ok(());
         }
+        for device in &devices {
+            if !self.seen.contains(&device.logical_id) {
+                self.seen.push(device.logical_id.clone());
+            }
+        }
         self.devices = devices;
         emit(output, &device_line(&self.devices))
     }
@@ -246,17 +264,14 @@ impl Session {
     /// Fails once per loss. The frames themselves come with the raw reports.
     fn input_was_lost(&mut self) -> bool {
         let mut lost = false;
-        for device in self.hub.discover().unwrap_or_default() {
+        for id in &self.seen {
             loop {
-                match self.hub.poll_input(&device.logical_id) {
+                match self.hub.poll_input(id) {
                     Ok(Some(_)) => {}
                     Ok(None) => break,
                     Err(_) => lost = true,
                 }
             }
-        }
-        for device in &self.devices {
-            lost |= self.hub.poll_input(&device.logical_id).is_err();
         }
         lost
     }
@@ -266,16 +281,18 @@ impl Session {
         let Some(since) = self.recording.as_ref().map(|r| r.since) else {
             return Ok(());
         };
-        let mut reports = 0;
+        let (mut reports, mut damaged) = (0, 0);
         for raw in raw.iter().filter(|raw| raw.at >= since) {
             let mut line = self.report(raw, since);
             line["type"] = json!("report");
             emit(output, &line)?;
             reports += 1;
+            damaged += u64::from(raw.damaged);
         }
         let lost = self.input_was_lost();
         if let Some(recording) = &mut self.recording {
             recording.reports += reports;
+            recording.damaged += damaged;
             recording.lost |= lost;
             if Instant::now() >= recording.until {
                 return self.finish_recording(output);
@@ -290,7 +307,12 @@ impl Session {
         };
         emit(
             output,
-            &json!({"type": "recorded", "reports": recording.reports, "lost": recording.lost}),
+            &json!({
+                "type": "recorded",
+                "reports": recording.reports,
+                "damaged": recording.damaged,
+                "lost": recording.lost,
+            }),
         )
     }
 
@@ -306,10 +328,15 @@ impl Session {
         };
         let frames: Vec<&[u8]> = raw.frames.iter().map(|f| f.as_slice()).collect();
         let semantic = match self.registry.get(&raw.model) {
-            _ if redacted => json!({"status": "redacted", "events": []}),
+            _ if redacted && !raw.damaged => json!({"status": "redacted", "events": []}),
             Some(codec) => decode(codec, &id, &frames),
             None => json!({"status": "unsupported", "events": []}),
         };
+        let mut semantic = semantic;
+        if raw.damaged {
+            // Said as it is: what is missing here was spoiled on the way, not hidden by us.
+            semantic["status"] = json!("damaged");
+        }
         let elapsed = raw.at.saturating_duration_since(since);
         event_line(&raw.model, &id, &safe, redacted, semantic, elapsed)
     }
@@ -341,6 +368,7 @@ impl Session {
                     since,
                     until: since + Duration::from_secs(seconds),
                     reports: 0,
+                    damaged: 0,
                     lost: false,
                 });
                 if let Some((_, module)) = self.practice.iter().find(|(m, _)| *m == model) {
@@ -573,6 +601,92 @@ mod tests {
         assert!(!line.to_string().contains("sim-"));
     }
 
+    /// What went wrong on a real key panel: every list of the devices asked it for its name, and
+    /// the key report it was about to send was gone. While recording that happened all the time.
+    #[test]
+    fn nothing_is_listed_while_keys_are_recorded_so_none_is_lost() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        let (bus, lists) = (Simulator::new(), Arc::new(AtomicUsize::new(0)));
+        let keys = bus.plug(ModuleKind::Keys15, "keys");
+        let counted = Arc::clone(&lists);
+        let list = move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Vec::new())
+        };
+        let hub = CmhTransport::simulated_with_list(bus, || false, OPTIONS, list).unwrap();
+        let mut session = Session::new(hub, Vec::new());
+        let started = Instant::now();
+        while session.devices.is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            session.looked = None;
+            session.look_for_modules(&mut Vec::new()).unwrap();
+            std::thread::sleep(TICK);
+        }
+        try_line(&mut session, "record M4315 60").unwrap();
+
+        let done = AtomicBool::new(false);
+        let mut output = Vec::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // The panel sends nothing if it was asked for its name in the meantime.
+                let send = |report: &dyn Fn()| {
+                    let before = lists.load(Ordering::SeqCst);
+                    std::thread::sleep(TICK * 2);
+                    if lists.load(Ordering::SeqCst) == before {
+                        report();
+                    }
+                };
+                for key in 0..15 {
+                    send(&|| keys.press(key));
+                    send(&|| keys.release(key));
+                }
+                std::thread::sleep(TICK * 5);
+                done.store(true, Ordering::SeqCst);
+            });
+            while !done.load(Ordering::SeqCst) {
+                session.look_for_modules(&mut output).unwrap();
+                session.record(&mut output).unwrap();
+                std::thread::sleep(TICK);
+            }
+        });
+        session.finish_recording(&mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        for event in ["KeyPress", "KeyRelease"] {
+            assert_eq!(text.matches(event).count(), 15, "{event}");
+        }
+        assert!(text.contains(r#""reports":30"#) && text.contains(r#""lost":false"#));
+    }
+
+    #[test]
+    fn a_spoiled_report_is_called_that_and_its_text_stays_hidden() {
+        let session = Session::new(practice().unwrap().0, Vec::new());
+        let mut bytes = vec![0; 64];
+        bytes[..7].copy_from_slice(&[1, 0x34, 17, 0, 2, 15, 1]);
+        bytes[30..32].copy_from_slice(&[0x26, 3]);
+        for (index, letter) in "SYNTHETIC".bytes().enumerate() {
+            bytes[32 + 2 * index] = letter;
+        }
+        let since = Instant::now();
+        let mut raw = RawReport {
+            logical_id: "any".into(),
+            model: ModuleModel::M4315,
+            at: since,
+            bytes,
+            frames: Vec::new(),
+            damaged: true,
+        };
+        let line = session.report(&raw, since);
+        assert_eq!(line["semantic"]["status"], "damaged");
+        assert_eq!(line["payload_redacted"], true);
+        assert!(!line["hex"].as_str().unwrap().contains("53"));
+        // The keys in front of it could still be read.
+        raw.frames.push([1, 0, 1]);
+        let line = session.report(&raw, since);
+        assert_eq!(line["semantic"]["status"], "damaged");
+        assert_eq!(line["semantic"]["events"].as_array().unwrap().len(), 1);
+    }
+
     #[test]
     fn nothing_off_the_list_is_carried_out() {
         let mut session = session();
@@ -645,8 +759,13 @@ mod tests {
             }
         }
         let (_, lines) = std::sync::mpsc::channel();
-        let result = session.run(&lines, &mut Gone, &AtomicBool::new(false));
+        let file = std::env::temp_dir().join(format!("hub-probe-ended-{}", std::process::id()));
+        let result = session.run(&lines, &mut Gone, Some(&file), &AtomicBool::new(false));
         assert!(result.is_err());
+        let ended: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(ended["restored"].as_array().unwrap().len(), 2);
+        assert!(ended["failed"].as_array().unwrap().is_empty());
         assert!(!keys.in_software_mode());
     }
 }

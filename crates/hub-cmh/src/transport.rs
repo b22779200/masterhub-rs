@@ -35,6 +35,8 @@ pub struct RawReport {
     pub at: Instant,
     pub bytes: Vec<u8>,
     pub frames: Vec<[u8; 3]>,
+    /// The module sent something that does not belong there.
+    pub damaged: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,10 +107,13 @@ pub(crate) struct Request {
 #[derive(Clone)]
 pub struct CmhTransport(Arc<Inner>);
 
+type List = dyn Fn() -> Result<Vec<DeviceDescriptor>, HalError> + Send + Sync;
+
 struct Inner {
     options: Options,
-    names: Win32HidDiscovery,
-    hardware: bool,
+    /// What the system lists. Nothing for simulated modules.
+    list: Box<List>,
+    simulated: bool,
     shared: Arc<Shared>,
     requests: Mutex<mpsc::Sender<Request>>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -118,7 +123,10 @@ impl CmhTransport {
     /// Opens the modules of this computer. With `take_control` this sends commands to them.
     pub fn open(options: Options) -> io::Result<Self> {
         let gate = Gate::new(|| OfficialSoftwareProbe::scan().official_running);
-        Self::start(Source::Hardware, gate, options)
+        let names = Win32HidDiscovery::default();
+        let list = names.clone();
+        let list = Box::new(move || list.discover());
+        Self::start(Source::Hardware, gate, options, names, list)
     }
 
     /// `official_running` stands in for the official software.
@@ -128,19 +136,37 @@ impl CmhTransport {
         official_running: impl Fn() -> bool + Send + Sync + 'static,
         options: Options,
     ) -> io::Result<Self> {
-        Self::start(Source::Simulated(bus), Gate::new(official_running), options)
+        Self::simulated_with_list(bus, official_running, options, || Ok(Vec::new()))
     }
 
-    fn start(source: Source, gate: Gate, options: Options) -> io::Result<Self> {
+    /// `list` stands in for the list of the system, to see when it is asked for.
+    #[cfg(feature = "simulator")]
+    pub fn simulated_with_list(
+        bus: cmh_sdk::simulator::Simulator,
+        official_running: impl Fn() -> bool + Send + Sync + 'static,
+        options: Options,
+        list: impl Fn() -> Result<Vec<DeviceDescriptor>, HalError> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let gate = Gate::new(official_running);
         let names = Win32HidDiscovery::default();
+        Self::start(Source::Simulated(bus), gate, options, names, Box::new(list))
+    }
+
+    fn start(
+        source: Source,
+        gate: Gate,
+        options: Options,
+        names: Win32HidDiscovery,
+        list: Box<List>,
+    ) -> io::Result<Self> {
         let shared = Arc::<Shared>::default();
         let (requests, receiver) = mpsc::channel();
-        let hardware = matches!(source, Source::Hardware);
+        let simulated = !matches!(source, Source::Hardware);
         let worker = worker::Worker {
             source,
             gate: Arc::new(gate),
             options,
-            names: names.clone(),
+            names,
             shared: Arc::clone(&shared),
             requests: receiver,
         };
@@ -149,8 +175,8 @@ impl CmhTransport {
             .spawn(move || worker.run())?;
         Ok(Self(Arc::new(Inner {
             options,
-            names,
-            hardware,
+            list,
+            simulated,
             shared,
             requests: Mutex::new(requests),
             thread: Mutex::new(Some(thread)),
@@ -253,11 +279,7 @@ fn usual_capabilities(model: &ModuleModel) -> HidCapabilities {
 impl HidTransport for CmhTransport {
     /// The modules that are plugged in, also while they are left to the official software.
     fn discover(&self) -> Result<Vec<DeviceDescriptor>, HalError> {
-        let mut listed = if self.0.hardware {
-            self.0.names.discover()?
-        } else {
-            Vec::new()
-        };
+        let mut listed = (self.0.list)()?;
         let state = self.0.shared.lock();
         let open = |id: &str| state.slots.get(id).filter(|slot| slot.open);
         let missing: Vec<_> = state
@@ -269,7 +291,7 @@ impl HidTransport for CmhTransport {
                 model: slot.model.clone(),
                 display_name: format!("MasterHUB {}", slot.model.as_code()),
                 capabilities: usual_capabilities(&slot.model),
-                simulated: !self.0.hardware,
+                simulated: self.0.simulated,
                 placement: None,
             })
             .collect();

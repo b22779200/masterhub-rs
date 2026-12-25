@@ -5,12 +5,19 @@
 //! - Never hardcodes input/output/feature report byte lengths.
 //! - Never exposes raw USB HID device paths or serial numbers outside this module.
 //! - Never opens a device for reading or writing: reports travel through `hub-cmh` only.
+//! - Never asks a device for its USB strings (product, manufacturer, serial number). The key panel
+//!   answers with the memory it sends its key reports from: while it was asked for its name, presses
+//!   and releases went missing, and pieces of the name turned up inside key reports.
 
 #[cfg(windows)]
 use crate::privacy::OpaqueIdHasher;
 #[cfg(windows)]
 use hub_hal::HidCapabilities;
 use hub_hal::{DeviceDescriptor, HalError, ModuleModel};
+#[cfg(windows)]
+use std::collections::HashMap;
+#[cfg(windows)]
+use std::sync::{Arc, Mutex, PoisonError};
 
 pub const COOLER_MASTER_VID: u16 = 0x2516;
 
@@ -24,6 +31,9 @@ pub struct Win32HidDiscovery {
     vid: u16,
     #[cfg(windows)]
     hasher: OpaqueIdHasher,
+    /// What Windows said about each device path, so that a device is looked up only once.
+    #[cfg(windows)]
+    known: Arc<Mutex<HashMap<String, HidCapabilities>>>,
 }
 
 impl Default for Win32HidDiscovery {
@@ -41,6 +51,8 @@ impl Win32HidDiscovery {
             vid,
             #[cfg(windows)]
             hasher: OpaqueIdHasher::with_random_session_salt(),
+            #[cfg(windows)]
+            known: Arc::default(),
         }
     }
 
@@ -65,35 +77,22 @@ impl Win32HidDiscovery {
         })
     }
 
-    /// The product ID decides where it is known: a display module can report a garbled name for a
-    /// while. The name covers revisions with another ID.
-    pub fn classify_product_name(product: &str, pid: u16) -> ModuleModel {
-        if let Some(model) = Self::model_of_product_id(pid) {
-            return model;
-        }
-        let upper = product.to_ascii_uppercase();
-        if upper.contains("M0064") || upper.contains("BASE") {
-            ModuleModel::M0064
-        } else if ["M4315", "15-KEY", "15KEY", "15XKEY"]
-            .iter()
-            .any(|name| upper.contains(name))
-        {
-            ModuleModel::M4315
-        } else if ["M003K", "3-KNOB", "3XKNOB", "ENCODER"]
-            .iter()
-            .any(|name| upper.contains(name))
-        {
-            ModuleModel::M003K
-        } else if upper.contains("M032LE") || upper.contains("ROLLER") {
-            ModuleModel::M032LE
-        } else if upper.contains("M131E") || upper.contains("IPS") || upper.contains("DIAL") {
-            ModuleModel::M131E
-        } else if upper.contains("M005S") || upper.contains("FADER") || upper.contains("SLIDER") {
-            ModuleModel::M005S
-        } else {
-            ModuleModel::Unknown(format!("PID_{pid:04X}"))
-        }
+    pub fn classify_product_id(pid: u16) -> ModuleModel {
+        Self::model_of_product_id(pid)
+            .unwrap_or_else(|| ModuleModel::Unknown(format!("PID_{pid:04X}")))
     }
+}
+
+/// Vendor and product ID in a device path. Windows writes them there itself, so nothing has to be
+/// asked of the device.
+#[cfg(windows)]
+fn usb_ids(path: &str) -> Option<(u16, u16)> {
+    let path = path.to_ascii_lowercase();
+    let after = |key: &str| {
+        let start = path.find(key)? + key.len();
+        u16::from_str_radix(path.get(start..start + 4)?, 16).ok()
+    };
+    Some((after("vid_")?, after("pid_")?))
 }
 
 impl Win32HidDiscovery {
@@ -125,14 +124,16 @@ impl Win32HidDiscovery {
             SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W,
         };
         use windows::Win32::Devices::HumanInterfaceDevice::{
-            HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid, HidD_GetPreparsedData,
-            HidD_GetProductString, HidP_GetCaps, HIDD_ATTRIBUTES, HIDP_CAPS, PHIDP_PREPARSED_DATA,
+            HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps,
+            HIDP_CAPS, PHIDP_PREPARSED_DATA,
         };
         use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows::Win32::Storage::FileSystem::{
             CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
         };
 
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut present = HashMap::new();
         let mut descriptors = Vec::new();
 
         // SAFETY: Standard SetupAPI + HidD read-only device enumeration with explicit cleanup.
@@ -203,86 +204,71 @@ impl Win32HidDiscovery {
                 let wide = std::slice::from_raw_parts(path_ptr, len);
                 let raw_path = OsString::from_wide(wide).to_string_lossy().into_owned();
 
-                // Open with 0 desired access (metadata/capability query only — works even if another
-                // process holds read/write access, and requires zero elevation).
-                let handle = CreateFileW(
-                    PCWSTR(path_ptr),
-                    0,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    None,
-                    OPEN_EXISTING,
-                    FILE_ATTRIBUTE_NORMAL,
-                    None,
-                );
-                let Ok(handle) = handle else {
+                let Some((vid, pid)) = usb_ids(&raw_path) else {
                     continue;
                 };
-                if handle == INVALID_HANDLE_VALUE {
+                if vid != self.vid {
                     continue;
                 }
 
-                let mut attrs = HIDD_ATTRIBUTES {
-                    Size: std::mem::size_of::<HIDD_ATTRIBUTES>() as u32,
-                    ..Default::default()
-                };
-                let ok_attrs = HidD_GetAttributes(handle, &mut attrs);
-                if ok_attrs && attrs.VendorID == self.vid {
-                    let mut product_buf = [0u16; 128];
-                    let product_name = if HidD_GetProductString(
-                        handle,
-                        product_buf.as_mut_ptr() as *mut _,
-                        (product_buf.len() * 2) as u32,
-                    ) {
-                        let plen = product_buf
-                            .iter()
-                            .position(|&c| c == 0)
-                            .unwrap_or(product_buf.len());
-                        String::from_utf16_lossy(&product_buf[..plen])
-                            .trim()
-                            .to_string()
-                    } else {
-                        String::new()
+                let capabilities = if let Some(capabilities) = known.get(&raw_path) {
+                    capabilities.clone()
+                } else {
+                    // Open with 0 desired access (capability query only — works even if another
+                    // process holds read/write access, and requires zero elevation). Windows
+                    // answers it from what it read when the device was plugged in.
+                    let handle = CreateFileW(
+                        PCWSTR(path_ptr),
+                        0,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        None,
+                        OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL,
+                        None,
+                    );
+                    let Ok(handle) = handle else {
+                        continue;
                     };
-
-                    let mut preparsed = PHIDP_PREPARSED_DATA::default();
-                    if HidD_GetPreparsedData(handle, &mut preparsed) {
-                        let mut caps = HIDP_CAPS::default();
-                        let caps_ok = HidP_GetCaps(preparsed, &mut caps).is_ok();
-                        let _ = HidD_FreePreparsedData(preparsed);
-
-                        if caps_ok {
-                            let model = Win32HidDiscovery::classify_product_name(
-                                &product_name,
-                                attrs.ProductID,
-                            );
-                            let logical_id = self.logical_id(&model, &raw_path);
-                            // Export only a known model label, never arbitrary firmware strings.
-                            let display_name = format!("MasterHUB {}", model.as_code());
-                            let capabilities = HidCapabilities {
-                                input_report_bytes: usize::from(caps.InputReportByteLength),
-                                output_report_bytes: usize::from(caps.OutputReportByteLength),
-                                feature_report_bytes: usize::from(caps.FeatureReportByteLength),
-                                usage_page: caps.UsagePage,
-                                usage: caps.Usage,
-                            };
-                            descriptors.push(DeviceDescriptor {
-                                logical_id,
-                                model,
-                                display_name,
-                                capabilities,
-                                simulated: false,
-                                placement: None,
-                            });
-                        }
+                    if handle == INVALID_HANDLE_VALUE {
+                        continue;
                     }
-                }
+                    let mut preparsed = PHIDP_PREPARSED_DATA::default();
+                    let mut caps = HIDP_CAPS::default();
+                    let mut caps_ok = false;
+                    if HidD_GetPreparsedData(handle, &mut preparsed) {
+                        caps_ok = HidP_GetCaps(preparsed, &mut caps).is_ok();
+                        let _ = HidD_FreePreparsedData(preparsed);
+                    }
+                    let _ = CloseHandle(handle);
+                    if !caps_ok {
+                        continue;
+                    }
+                    HidCapabilities {
+                        input_report_bytes: usize::from(caps.InputReportByteLength),
+                        output_report_bytes: usize::from(caps.OutputReportByteLength),
+                        feature_report_bytes: usize::from(caps.FeatureReportByteLength),
+                        usage_page: caps.UsagePage,
+                        usage: caps.Usage,
+                    }
+                };
 
-                let _ = CloseHandle(handle);
+                let model = Self::classify_product_id(pid);
+                descriptors.push(DeviceDescriptor {
+                    logical_id: self.logical_id(&model, &raw_path),
+                    // Only a known model label.
+                    display_name: format!("MasterHUB {}", model.as_code()),
+                    model,
+                    capabilities: capabilities.clone(),
+                    simulated: false,
+                    placement: None,
+                });
+                present.insert(raw_path, capabilities);
             }
 
             let _ = SetupDiDestroyDeviceInfoList(dev_info);
         }
 
+        *known = present;
         Ok(descriptors)
     }
 }
@@ -301,58 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn product_classifier_identifies_all_six_modules_and_unknown() {
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("Cooler Master M0064 Base", 0x0001),
-            ModuleModel::M0064
-        );
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("MasterHUB M4315", 0x0002),
-            ModuleModel::M4315
-        );
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("MasterHUB M003K", 0x0003),
-            ModuleModel::M003K
-        );
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("MasterHUB M032LE", 0x0004),
-            ModuleModel::M032LE
-        );
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("MasterHUB M131E", 0x0005),
-            ModuleModel::M131E
-        );
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("MasterHUB M005S", 0x0006),
-            ModuleModel::M005S
-        );
-        assert_eq!(
-            Win32HidDiscovery::classify_product_name("Future Module", 0x0ABC),
-            ModuleModel::Unknown("PID_0ABC".to_string())
-        );
-    }
-
-    /// Product names as connected modules reported them. The key panel has an IPS screen too.
-    #[test]
-    fn product_classifier_knows_the_names_that_real_modules_report() {
-        for (product, model) in [
-            ("Base, 4x6", ModuleModel::M0064),
-            ("15xKey w/ IPS, 4x3", ModuleModel::M4315),
-            ("3xKnob, 2x2", ModuleModel::M003K),
-            ("2xRoller, 4x1", ModuleModel::M032LE),
-            ("5xFader, 4x2", ModuleModel::M005S),
-            ("1xDial w/ IPS, 2x2", ModuleModel::M131E),
-        ] {
-            assert_eq!(
-                Win32HidDiscovery::classify_product_name(product, 0),
-                model,
-                "{product}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_garbled_name_does_not_hide_a_known_product() {
+    fn the_product_id_tells_the_model() {
         for (pid, model) in [
             (0x01F6, ModuleModel::M0064),
             (0x01FE, ModuleModel::M4315),
@@ -360,12 +295,25 @@ mod tests {
             (0x0202, ModuleModel::M003K),
             (0x0204, ModuleModel::M032LE),
             (0x0206, ModuleModel::M131E),
+            (0x0ABC, ModuleModel::Unknown("PID_0ABC".into())),
         ] {
-            let garbled = "ial w/ IPS, 2x2 ROLLER";
-            assert_eq!(
-                Win32HidDiscovery::classify_product_name(garbled, pid),
-                model
-            );
+            assert_eq!(Win32HidDiscovery::classify_product_id(pid), model);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_ids_come_from_the_path_and_not_from_the_device() {
+        let path = r"\\?\HID#VID_2516&PID_01FE&MI_00#example#{class}";
+        assert_eq!(usb_ids(path), Some((0x2516, 0x01FE)));
+        for other in [
+            "",
+            "vid_",
+            "vid_2516",
+            "vid_25&pid_01fe",
+            "vid_2516&pid_é1fe",
+        ] {
+            assert_eq!(usb_ids(other), None, "{other}");
         }
     }
 

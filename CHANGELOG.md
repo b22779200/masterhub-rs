@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `quirks.toml`: `M4315`, `M032LE` and `M131E` have no lights.
 - Building needs Rust 1.88.
 
+### Fixed
+- **Lost key presses on the M4315.** Listing the devices asked every module for its USB strings, many times a second, and the key panel drops or spoils key reports while it answers. The model now comes from the product ID, and the SDK lists the modules when Windows announces a change instead of every second. Found in the first recording on hardware; the fix still has to be confirmed there.
+- `hub-probe` calls a spoiled report `damaged` instead of `redacted`, and does not list devices during a recording. `--ended-file` keeps the result of giving the modules back when the window is closed.
+
 ### Removed
 - `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
 

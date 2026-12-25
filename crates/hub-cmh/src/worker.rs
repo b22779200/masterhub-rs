@@ -16,6 +16,14 @@ use std::time::{Duration, Instant};
 const GATE_AGE: Duration = Duration::from_millis(500);
 const POLL: Duration = Duration::from_millis(200);
 const RETRY: Duration = Duration::from_secs(1);
+/// The SDK reads the USB strings of every module whenever it lists them, and the key panel loses
+/// input while it is asked for one. So the SDK waits for Windows to announce a change instead of
+/// listing them every second, and only looks this often by itself.
+const RESCAN: Duration = Duration::from_secs(60 * 60);
+/// How often our own list, which asks nothing of the modules, is compared with what is open.
+const COMPARE: Duration = Duration::from_secs(1);
+/// How long a listed module may stay closed before Windows is taken to have announced nothing.
+const OVERLOOKED: Duration = Duration::from_secs(5);
 
 pub(crate) enum Source {
     Hardware,
@@ -59,17 +67,21 @@ pub(crate) struct Worker {
 
 impl Worker {
     pub fn run(self) {
+        let mut patience = OVERLOOKED;
         while !self.shared.stop.load(Ordering::Acquire) {
             if self.gate.closed(GATE_AGE) {
                 self.refuse_for(POLL, "the official software is running");
             } else if let Ok(deck) = self.open_deck() {
-                Session {
+                let overlooked = Session {
                     worker: &self,
                     deck,
                     unconfirmed: Vec::new(),
+                    refused: Vec::new(),
                     give_back: self.options.take_control,
                 }
-                .run();
+                .run(Overlooked::new(patience));
+                // Should opening everything again not help, it is tried less and less often.
+                patience = if overlooked { patience * 2 } else { OVERLOOKED };
             } else {
                 self.refuse_for(RETRY, "Windows cannot list the modules");
             }
@@ -78,9 +90,7 @@ impl Worker {
 
     fn open_deck(&self) -> cmh_sdk::Result<Deck> {
         let gate = Arc::clone(&self.gate);
-        let options = DeckOptions::default()
-            .software_mode(self.options.take_control)
-            .raw_reports(self.options.raw_reports)
+        let options = deck_options(self.options)
             // Asked before every module that would be opened, so none is taken from the official
             // software that has just been started.
             .filter(move |_| !gate.closed(GATE_AGE));
@@ -107,8 +117,42 @@ impl Worker {
     }
 
     fn id(&self, info: &ModuleInfo) -> String {
-        let path = info.interface.path.to_string_lossy();
-        self.names.logical_id(&model(info.kind), &path)
+        self.id_of(&info.interface)
+    }
+
+    fn id_of(&self, interface: &cmh_sdk::HidInterface) -> String {
+        let path = interface.path.to_string_lossy();
+        self.names.logical_id(&model(interface.kind), &path)
+    }
+}
+
+fn deck_options(options: Options) -> DeckOptions {
+    DeckOptions::default()
+        .software_mode(options.take_control)
+        .raw_reports(options.raw_reports)
+        .device_events(true)
+        .rescan_interval(RESCAN)
+}
+
+/// Notices when Windows did not announce a module.
+struct Overlooked {
+    patience: Duration,
+    since: Option<Instant>,
+}
+impl Overlooked {
+    fn new(patience: Duration) -> Self {
+        Self {
+            patience,
+            since: None,
+        }
+    }
+    /// `missing`: whether a module is listed that is neither open nor known to refuse.
+    fn check(&mut self, missing: bool, now: Instant) -> bool {
+        if !missing {
+            self.since = None;
+            return false;
+        }
+        now.duration_since(*self.since.get_or_insert(now)) >= self.patience
     }
 }
 
@@ -118,18 +162,28 @@ struct Session<'a> {
     deck: Deck,
     /// Modules with a screen that did not confirm software control. They may have switched.
     unconfirmed: Vec<cmh_sdk::HidInterface>,
+    /// Modules that could not be opened. The SDK keeps trying.
+    refused: Vec<String>,
     give_back: bool,
 }
 
 impl Session<'_> {
-    fn run(mut self) {
+    /// Whether it ended because a module was overlooked.
+    fn run(mut self, mut overlooked: Overlooked) -> bool {
         let worker = self.worker;
+        let mut compare = Instant::now();
         worker.shared.lock().waker = Some(self.deck.waker());
         while !worker.shared.stop.load(Ordering::Acquire) {
             if worker.gate.closed(GATE_AGE) {
                 // The official software sets the modules up itself. A command now would undo that.
                 self.give_back = false;
-                return;
+                return false;
+            }
+            if matches!(worker.source, Source::Hardware) && compare <= Instant::now() {
+                compare = Instant::now() + COMPARE;
+                if overlooked.check(self.misses_a_module(), Instant::now()) {
+                    return true;
+                }
             }
             match self.deck.poll(POLL) {
                 Ok(events) => self.take(events),
@@ -146,6 +200,19 @@ impl Session<'_> {
                 let _ = request.reply.send(result);
             }
         }
+        false
+    }
+
+    fn misses_a_module(&self) -> bool {
+        let Ok(listed) = self.worker.names.discover() else {
+            return false;
+        };
+        let open: Vec<_> = self.deck.modules().map(|i| self.worker.id(i)).collect();
+        listed.iter().any(|device| {
+            !matches!(device.model, ModuleModel::Unknown(_))
+                && !open.contains(&device.logical_id)
+                && !self.refused.contains(&device.logical_id)
+        })
     }
 
     fn take(&mut self, events: Vec<DeckEvent>) {
@@ -158,6 +225,7 @@ impl Session<'_> {
                 DeckEvent::Connected(info) => {
                     let id = worker.id(&info);
                     self.unconfirmed.retain(|i| i.path != info.interface.path);
+                    self.refused.retain(|refused| *refused != id);
                     if info.kind == ModuleKind::Faders5 {
                         resting.push((id.clone(), 5));
                     }
@@ -192,6 +260,7 @@ impl Session<'_> {
                     if let Some(info) = self.deck.info(&id) {
                         let logical_id = worker.id(info);
                         state.keep_raw(RawReport {
+                            damaged: has_a_tail(&report),
                             logical_id,
                             model: model(kind),
                             at,
@@ -236,18 +305,24 @@ impl Session<'_> {
                 }
                 // After a loss the SDK reports what is held now, so only the wheel steps in the
                 // gap are gone. An unreadable report may have been the release of a key.
-                DeckEvent::Undecodable { id, .. } => {
+                DeckEvent::Undecodable { id, at, .. } => {
                     let id = self.deck.info(&id).map(|info| worker.id(info));
+                    if let Some(raw) = state.raw.back_mut() {
+                        raw.damaged |= Some(&raw.logical_id) == id.as_ref() && raw.at == at;
+                    }
                     if let Some(slot) = id.and_then(|id| state.slots.get_mut(&id)) {
                         slot.lost = true;
                     }
                 }
-                DeckEvent::OpenFailed { interface, .. }
-                    if interface.kind.capabilities().display.is_some() =>
-                {
-                    self.unconfirmed.push(interface);
+                DeckEvent::OpenFailed { interface, .. } => {
+                    self.refused.push(worker.id_of(&interface));
+                    if interface.kind.capabilities().display.is_some() {
+                        self.unconfirmed.push(interface);
+                    }
                 }
                 DeckEvent::OpenFailedLeft { interface, .. } => {
+                    let id = worker.id_of(&interface);
+                    self.refused.retain(|refused| *refused != id);
                     self.unconfirmed.retain(|i| i.path != interface.path);
                 }
                 _ => {}
@@ -361,7 +436,17 @@ pub(crate) fn led(effect: LightEffect) -> LedMode {
 }
 
 pub(crate) fn model(kind: ModuleKind) -> ModuleModel {
-    Win32HidDiscovery::classify_product_name("", kind.product_id())
+    Win32HidDiscovery::classify_product_id(kind.product_id())
+}
+
+/// Whether anything follows the payload, whose length is in the third and fourth byte. Modules fill
+/// their reports with zeros.
+fn has_a_tail(report: &[u8]) -> bool {
+    let [_, _, low, high, rest @ ..] = report else {
+        return false;
+    };
+    let length = usize::from(u16::from_le_bytes([*low, *high]));
+    rest.iter().skip(length).any(|byte| *byte != 0)
 }
 
 fn place(info: &ModuleInfo) -> Option<ModulePlacement> {
@@ -541,6 +626,48 @@ mod tests {
         }
     }
 
+    /// Every listing by the SDK asks each module for three strings, during which the key panel loses
+    /// input. By default the SDK does that once a second on Windows.
+    #[test]
+    fn modules_are_not_listed_on_a_timer() {
+        let options = format!(
+            "{:?}",
+            deck_options(Options {
+                take_control: true,
+                raw_reports: false,
+            })
+        );
+        assert!(options.contains("device_events: true"), "{options}");
+        assert!(options.contains("rescan: Some(3600s)"), "{options}");
+    }
+
+    #[test]
+    fn a_module_that_windows_did_not_announce_is_noticed_after_a_while() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut overlooked = Overlooked::new(OVERLOOKED);
+        assert!(!overlooked.check(true, after(0)));
+        assert!(!overlooked.check(true, after(4)));
+        // It was only slow to open.
+        assert!(!overlooked.check(false, after(5)));
+        assert!(!overlooked.check(true, after(6)));
+        assert!(!overlooked.check(true, after(10)));
+        assert!(overlooked.check(true, after(11)));
+    }
+
+    #[test]
+    fn foreign_bytes_after_a_report_are_noticed() {
+        let mut report = [0; 64];
+        report[..7].copy_from_slice(&[1, 0x34, 17, 0, 2, 15, 1]);
+        assert!(!has_a_tail(&report));
+        report[20] = 1;
+        assert!(!has_a_tail(&report), "the last key");
+        // The start of a USB string: its length, its type and its first letter.
+        report[60..].copy_from_slice(&[0x26, 3, 0x31, 0]);
+        assert!(has_a_tail(&report));
+        assert!(!has_a_tail(&[1, 2]));
+    }
+
     /// The SDK has to know the same modules as `hub-hal`, or a check there would mean nothing.
     #[test]
     fn both_sides_agree_on_what_the_modules_have() {
@@ -567,7 +694,17 @@ mod tests {
                 } else if path.extension().is_some_and(|e| e == "rs" || e == "toml") {
                     let text = std::fs::read_to_string(&path).unwrap();
                     let own = path.components().any(|c| c.as_os_str() == "hub-cmh");
-                    let words = ["HidD_Set", "HidD_GetFeature", "HidD_GetInput", "hidapi"];
+                    // Asking for a string costs input, see `hub_win32::hid`.
+                    let words = [
+                        "HidD_Set",
+                        "HidD_GetFeature",
+                        "HidD_GetInput",
+                        "HidD_GetProductString",
+                        "HidD_GetManufacturerString",
+                        "HidD_GetSerialNumberString",
+                        "HidD_GetIndexedString",
+                        "hidapi",
+                    ];
                     let sdk = !own && text.contains(concat!("cmh", "-sdk ="))
                         || text.contains("cmh_sdk::") && !own;
                     if sdk || (!own && words.iter().any(|word| text.contains(word))) {
@@ -576,9 +713,11 @@ mod tests {
                 }
             }
         }
-        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        // Not `hub-cmh/..`, or every file would count as one of this crate.
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crates = crates.parent().unwrap();
         let mut found = Vec::new();
-        visit(&crates, &mut found);
+        visit(crates, &mut found);
         assert!(found.is_empty(), "{found:?}");
         let lock = std::fs::read_to_string(crates.join("../Cargo.lock")).unwrap();
         let reviewed = "name = \"cmh-sdk\"\nversion = \"0.1.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"a950fd618328cfb7e76df37d3e62657be9d2f001b58edbeec8e96561526b1c31\"";

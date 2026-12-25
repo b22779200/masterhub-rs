@@ -50,7 +50,7 @@
 - **M4315、M131E**：讀取韌體版本，並切換到軟體控制。兩者在內建模式不回報按鍵與旋轉。切換後面板會先變黑，直到收到圖片。
 - **M005S**：讀取五支推桿的位置。
 - **M0064、M003K、M032LE**：不送任何指令。
-- 列出裝置時，Windows 會讀取 USB 名稱字串。
+- SDK 列出裝置時，會向每個模組讀取 USB 的製造商、產品與序號字串。見下方「列出裝置會造成漏鍵」。
 
 ### 不能呼叫的部分
 
@@ -65,9 +65,18 @@
 - 每個模組有自己的讀取執行緒與開啟中的連線，Windows 端再緩衝 64 筆，不會像先前的輪詢方式那樣在兩次讀取之間漏掉按鍵。
 - 以共用讀寫方式開啟，不獨占裝置。
 - 緩衝滿或報告無法解讀時，`hub-cmh` 回報一次錯誤，背景引擎會放開所有按住的快捷鍵。SDK 之後會補報目前仍按住的按鍵。
-- 每秒檢查一次裝置清單；重新接上會再次切換到軟體控制。
+- 由 Windows 通知裝置插拔後才重新列出裝置；重新接上會再次切換到軟體控制。
 - SDK 結束時**不會**切回內建模式，由 `hub-cmh` 補上：正常結束、Ctrl+C、關閉視窗、登出與關機時都會切回，有沒有主控台視窗或系統匣圖示都一樣，最多等 4.5 秒。程式被強制結束、當機、斷電或強制關機時做不到，重新插拔底座 USB 即可恢復。
 - 原廠軟體執行時不開啟任何模組；使用中才啟動原廠軟體，會立刻放手且不再送指令。
+
+## 列出裝置會造成漏鍵
+
+第一次實機錄製（2026-12-25）發現 M4315 漏掉大約一半的按下與放開，另有幾筆報告夾著 `26 03` 與一段文字。那是 USB 字串的開頭：長度 38 位元組、類型 3，接著是 18 個字的產品名稱。面板被詢問名稱時，會弄壞或漏掉正要送出的按鍵報告；同一段時間的 M003K 沒有遺漏。當時還沒有傳過圖片，所以與圖片無關。
+
+- 我們自己的裝置清單（`hub-win32`）原本每次都詢問產品名稱，錄製時每秒數十次。現在型號由 Windows 路徑中的產品編號判斷，完全不向裝置要字串，測試會擋下這些函式。
+- SDK 在 Windows 預設每秒列出一次，每次向每個模組讀三個字串。現在改用 SDK 提供的 Windows 插拔通知，每小時才自行列出一次。SDK 註明這項通知尚未在實機驗證，所以 `hub-cmh` 每秒以自己的清單比對，有模組超過 5 秒沒開啟就重新開啟全部。
+- 仍會讀取字串的時機：啟動時、任何 HID 裝置插拔時，以及有模組打不開而每秒重試時。這些時刻 M4315 仍可能漏鍵。
+- 因果關係由資料內容推得，修正後的結果**尚待實機錄製確認**。
 
 ## 模組的位置
 
@@ -75,4 +84,4 @@ SDK 能由 USB 連接埠的順序推算模組在底座 6×4 格上的欄、列�
 
 ## English summary
 
-Reviewed 2026-12-25 from source and with the SDK's simulator only; nothing was sent to real hardware. The published crate matches its public repository, opens no network connections, runs no programs and has no known advisories. It offers neither raw reports nor firmware, factory or storage commands, and `hub-cmh` narrows it further to the table above. Opening a key panel or a dial switches it to software control, and `hub-cmh` switches it back at the end because the SDK does not.
+Reviewed 2026-12-25 from source and with the SDK's simulator only; nothing was sent to real hardware. The published crate matches its public repository, opens no network connections, runs no programs and has no known advisories. It offers neither raw reports nor firmware, factory or storage commands, and `hub-cmh` narrows it further to the table above. Opening a key panel or a dial switches it to software control, and `hub-cmh` switches it back at the end because the SDK does not. The first recording on hardware lost key reports of the M4315 whenever it was asked for its USB strings, which both our own device list and the SDK's did on a timer. Neither does any more; confirmation on hardware is pending.
