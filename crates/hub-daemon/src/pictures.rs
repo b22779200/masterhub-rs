@@ -19,8 +19,8 @@ use hub_display::{
     DisplayTarget, FitMode, LoopMode, RenderedFrame, SourceImage,
 };
 use hub_flow::{
-    AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, Light, MarqueeSpeed,
-    Profile,
+    AppConfig, Binding, BindingAction, DialFace, FlowDispatcher, Gesture, KeyFace, Light,
+    MarqueeSpeed, Profile, Resting,
 };
 use hub_hal::{display_size, DeviceCommand, HidTransport, ModuleModel};
 use hub_modules::ControlId;
@@ -84,7 +84,7 @@ const BUILT_IN_COLUMNS: u32 = 10;
 /// The modules that show pictures.
 const SCREENS: [ModuleModel; 2] = [ModuleModel::M4315, ModuleModel::M131E];
 /// The built-in pictures are as large as a key.
-const KEY_SIDE: u32 = 72;
+pub(crate) const KEY_SIDE: u32 = 72;
 /// Of a key that does nothing.
 const BLANK: [u8; 3] = [0x11, 0x10, 0x15];
 
@@ -249,7 +249,7 @@ pub(crate) fn is_name(text: &str) -> bool {
     text.len() == 32 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn fit(image: &SourceImage, side: u32) -> Option<RenderedFrame> {
+pub(crate) fn fit(image: &SourceImage, side: u32) -> Option<RenderedFrame> {
     let target =
         DisplayTarget::new(side, side, ColorFormat::Rgba8, ByteOrder::LittleEndian).ok()?;
     Some(render(image, &target, FitMode::CenterCrop, [0; 3]))
@@ -560,6 +560,9 @@ struct Wishes {
     /// dispatcher is busy with the very movement that needs it.
     moved: [Option<Wanted>; 3],
     lights: Vec<Light>,
+    /// Keys that show a value instead of their picture.
+    key_faces: Vec<KeyFace>,
+    resting: Option<Resting>,
 }
 impl Wishes {
     fn of<B: ActionBackend>(dispatcher: &FlowDispatcher<B>) -> Self {
@@ -580,6 +583,8 @@ impl Wishes {
             screens: SCREENS.iter().map(on).collect(),
             moved: GESTURES.map(|gesture| moved(gesture).as_ref().map(Wanted::of)),
             lights: page.map(|p| p.lights.clone()).unwrap_or_default(),
+            key_faces: page.map(|p| p.key_faces.clone()).unwrap_or_default(),
+            resting: page.and_then(|p| p.resting.clone()),
         }
     }
 }
@@ -590,6 +595,7 @@ const MOVED: Duration = Duration::from_millis(1500);
 enum Source {
     Blank,
     Reading(Reading),
+    KeyReading(Reading),
     TimerFace {
         label: String,
         phase: &'static str,
@@ -709,11 +715,16 @@ impl Artist {
                 )
                 .ok()
             }
-            Source::Reading(reading) => {
+            Source::Reading(reading) | Source::KeyReading(reading) => {
                 if self.1.is_none() {
                     self.1 = Pen::new();
                 }
-                let frame = fit(&self.1.as_ref()?.draw(reading)?, side)?;
+                let pen = self.1.as_ref()?;
+                let image = match source {
+                    Source::KeyReading(_) => pen.draw_key(reading)?,
+                    _ => pen.draw(reading)?,
+                };
+                let frame = fit(&image, side)?;
                 AnimatedIcon::new(
                     vec![AnimationFrame {
                         frame,
@@ -1233,6 +1244,24 @@ impl<T: HidTransport> Keeper<T> {
                 .map(|(m, keys)| (m.clone(), of(m, keys)))
                 .collect()
         };
+        // Not while the film is there: the keys would change behind it for nothing.
+        let after = wishes.resting.as_ref().filter(|_| film.is_none());
+        let resting = self.wall.rest(now, after.map(|resting| resting.seconds));
+        let resting = after.filter(|_| resting);
+        for keys in sources.get_mut(&ModuleModel::M4315).into_iter() {
+            let faces = resting.map_or(&wishes.key_faces, |resting| &resting.faces);
+            for (slot, source) in keys.iter_mut().enumerate() {
+                // A running timer is something that somebody waits for.
+                if matches!(source, Source::TimerFace { .. }) {
+                    continue;
+                }
+                match faces.iter().find(|one| usize::from(one.slot) == slot) {
+                    Some(one) => *source = Source::KeyReading(self.gauges.read(one.face)),
+                    None if resting.is_some() => *source = Source::Blank,
+                    None => (),
+                }
+            }
+        }
         if show_now_playing {
             if let Some(track) = self.now_playing.current() {
                 sources.insert(
@@ -2110,6 +2139,45 @@ mod tests {
         assert_eq!(shown(&mut bench, None, None).0, unknown);
         let (icon, _) = shown(&mut bench, Some(Gesture::Press), None);
         assert!(matches!(icon, Source::BuiltIn { .. }));
+    }
+
+    #[test]
+    fn keys_show_values_always_or_while_nobody_uses_them() {
+        let mut bench = Bench::new();
+        let face = |slot, face| KeyFace { slot, face };
+        bench.bind(3, "播放", play());
+        bench.config.profiles[0].key_faces = vec![face(3, DialFace::Volume)];
+        assert_eq!(bench.after(0), ALL);
+        let source = |bench: &Bench, slot: usize| bench.keeper.panels[PANEL].bound[slot].clone();
+        let volume = Source::KeyReading(Reading::Percent(Word::Volume, Some(35)));
+        assert_eq!(source(&bench, 3), Some(volume.clone()));
+        assert!(
+            bench.after(1).is_empty(),
+            "the same number is not sent again"
+        );
+
+        // The usual picture is back as soon as the key shows no value.
+        bench.config.profiles[0].key_faces.clear();
+        assert_eq!(bench.after(0), [3]);
+
+        bench.config.profiles[0].resting = Some(Resting {
+            seconds: 30,
+            faces: vec![face(0, DialFace::Volume)],
+        });
+        bench.keeper.wall.touch();
+        bench.now = Instant::now();
+        assert!(bench.after(10).is_empty());
+        assert_eq!(bench.after(25), [0, 3]);
+        assert_eq!(source(&bench, 0), Some(volume));
+        assert_eq!(source(&bench, 3), Some(Source::Blank));
+        // The first press only brings the pictures back, the next one is for the key.
+        assert!(bench.keeper.wall.touch() && !bench.keeper.wall.touch());
+        bench.now = Instant::now();
+        assert_eq!(bench.after(0), [0, 3]);
+        // Without it, a press is never kept from the key.
+        bench.config.profiles[0].resting = None;
+        bench.after(100);
+        assert!(!bench.keeper.wall.touch());
     }
 
     #[test]

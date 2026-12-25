@@ -748,6 +748,41 @@ fn a_page_says_what_the_dial_shows_and_how_the_lights_shine() {
 }
 
 #[test]
+fn a_page_says_which_values_its_keys_show() {
+    let mut f = Fixture::new(false);
+    let mut config = f.config();
+    config["profiles"][0]["key_faces"] = json!([{"slot":4,"face":"cpu_load"}]);
+    config["profiles"][0]["resting"] =
+        json!({"seconds":30,"faces":[{"slot":0,"face":"clock"},{"slot":14,"face":"download"}]});
+    let (status, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["profiles"][0]["key_faces"][0]["slot"], 4);
+    let wrong = [
+        ("key_faces", json!([{"slot":15,"face":"clock"}])),
+        ("key_faces", json!([{"slot":1,"face":"now_playing"}])),
+        (
+            "key_faces",
+            json!([{"slot":1,"face":"clock"},{"slot":1,"face":"memory"}]),
+        ),
+        ("resting", json!({"seconds":1,"faces":[]})),
+    ];
+    for (field, value) in wrong {
+        let mut config = saved.clone();
+        config["profiles"][0][field] = value;
+        assert_eq!(f.request("PUT", "/api/config", config).0, 400, "{field}");
+    }
+    let (status, faces) = f.request("GET", "/api/key-faces/cpu_load,download", Value::Null);
+    assert_eq!(status, 200);
+    assert!(faces["cpu_load"].is_string() && faces["download"].is_string());
+    for name in ["temperatures", "secret", ""] {
+        let path = format!("/api/key-faces/{name}");
+        assert_eq!(f.request("GET", &path, Value::Null).0, 400, "{name}");
+    }
+    let activity = f.request("GET", "/api/activity", Value::Null).1;
+    assert_eq!(activity["resting"], false);
+}
+
+#[test]
 fn brightness_and_programs_never_touch_this_computer_in_a_test() {
     let level = |level: Value| json!({"level":level});
     let modules = json!({"keys":80,"dial":60,"dim_after_seconds":300,"dim_to":5});

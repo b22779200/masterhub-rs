@@ -166,7 +166,14 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-export const DIAL_FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量']];
+export const DIAL_FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度']];
+/** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
+export const KEY_FACES = DIAL_FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
+/** Bytes a second as gauges.rs writes them: thousands, or tenths of a million. */
+export function speedReading(up, bytes) {
+  const kilo = bytes === null || bytes < 999500, tenths = Math.floor((bytes + 50000) / 100000);
+  return { word: `${up ? '上傳' : '下載'} ${kilo ? 'KB' : 'MB'}/s`, text: bytes === null ? '--' : kilo ? String(Math.floor((bytes + 500) / 1000)) : tenths < 1000 ? (tenths / 10).toFixed(1) : String(Math.floor((tenths + 5) / 10)), level: 0, color: 'cyan', ink: up ? 'amber' : 'cyan' };
+}
 const heat = degrees => degrees === null ? 'soft' : degrees >= 90 ? 'red' : degrees >= 80 ? 'amber' : 'green';
 /** The picture of a number as the engine draws it (gauges.rs), for `dialFace` in deck.js. `level`: a number or null. */
 export const levelReading = (word, level, muted = false) => ({ word: muted ? '靜音' : word, text: level === null ? '--' : `${level}%`, level: level ?? 0, color: muted ? 'red' : 'cyan' });
@@ -177,6 +184,7 @@ export function readingOf(face, { volume, readings, nowPlaying }, now = new Date
   // Without a track the dial keeps the icon of its action.
   if (face === 'now_playing') return nowPlaying?.available ? { nowPlaying: true } : undefined;
   const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
+  if (face === 'download' || face === 'upload') return speedReading(face === 'upload', get(face));
   if (face === 'temperatures') return { two: [{ word: 'CPU', ...degrees('cpu_temperature') }, { word: 'GPU', ...degrees('gpu_temperature') }] };
   const word = { cpu_temperature: 'CPU 溫度', gpu_temperature: 'GPU 溫度', cpu_load: 'CPU 使用率', gpu_load: 'GPU 使用率', memory: '記憶體' }[face];
   return /_temperature$/.test(face) ? { word, level: get(face) ?? 0, ...degrees(face) } : levelReading(word, get(face));

@@ -765,6 +765,9 @@ impl Server {
                     .now_playing
                     .face(&path["/api/media/now-playing/face/".len()..]);
             }
+            ("GET", path) if path.starts_with("/api/key-faces/") => {
+                return self.gauges.key_faces(&path["/api/key-faces/".len()..]);
+            }
             ("GET", "/api/live-state") => return Ok(self.live_state()),
             ("POST", "/api/timers/toggle") => return self.toggle_timer(&req.body),
             ("POST", "/api/timers/reset") => return self.reset_timer(&req.body),
@@ -956,7 +959,8 @@ impl Server {
         let volume = self.native.then(|| (self.volume)()).flatten();
         let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
         json!({"events": activity::describe(&self.activity), "volume": volume,
-            "readings": self.gauges.describe(self.dial_face()), "panels": self.panels()})
+            "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
+            "resting": self.wall.is_resting()})
     }
 
     fn dial_face(&self) -> Option<hub_flow::DialFace> {
@@ -1588,6 +1592,11 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         if !hub_flow::Light::all_exist(&profile.lights) {
             return Err((400, "invalid or duplicate light"));
         }
+        if !hub_flow::KeyFace::all_exist(&profile.key_faces)
+            || (profile.resting.as_ref()).is_some_and(|resting| !resting.is_possible())
+        {
+            return Err((400, "invalid or duplicate key value"));
+        }
         let mut controls = std::collections::HashSet::new();
         for binding in &profile.bindings {
             match &binding.action {
@@ -2043,6 +2052,8 @@ mod tests {
             lights: Vec::new(),
             dial: None,
             marquee_speed: None,
+            key_faces: Vec::new(),
+            resting: None,
         });
         server
             .dispatcher

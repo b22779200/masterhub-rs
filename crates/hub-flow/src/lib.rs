@@ -156,6 +156,45 @@ pub struct Profile {
     /// Scroll speed for long titles on the Now Playing dial face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marquee_speed: Option<MarqueeSpeed>,
+    /// Keys that always show a value instead of the picture of their action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_faces: Vec<KeyFace>,
+    /// What the keys show while nobody uses them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resting: Option<Resting>,
+}
+
+/// One key with a screen that shows a value of this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeyFace {
+    pub slot: u8,
+    pub face: DialFace,
+}
+impl KeyFace {
+    /// Whether every one of them is something that a key can show, and no key is there twice.
+    pub fn all_exist(faces: &[Self]) -> bool {
+        let keys = hub_hal::display_size(&ModuleModel::M4315).map_or(0, |(slots, _)| slots);
+        faces.iter().enumerate().all(|(at, one)| {
+            one.slot < keys
+                && one.face.fits_key()
+                && !faces[..at].iter().any(|other| other.slot == one.slot)
+        })
+    }
+}
+
+/// The keys without a value are dark meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resting {
+    /// How long no key was pressed before it begins.
+    pub seconds: u16,
+    pub faces: Vec<KeyFace>,
+}
+impl Resting {
+    pub const SECONDS: std::ops::RangeInclusive<u16> = 5..=3600;
+
+    pub fn is_possible(&self) -> bool {
+        Self::SECONDS.contains(&self.seconds) && KeyFace::all_exist(&self.faces)
+    }
 }
 
 /// Scroll speed for long song/video titles on the screen dial.
@@ -184,6 +223,15 @@ pub enum DialFace {
     Memory,
     /// Currently playing song title and album cover from Windows media session.
     NowPlaying,
+    /// What arrives from the network, and what leaves.
+    Download,
+    Upload,
+}
+impl DialFace {
+    /// Two temperatures or a song have no room on a key.
+    pub fn fits_key(self) -> bool {
+        !matches!(self, Self::Temperatures | Self::NowPlaying)
+    }
 }
 
 /// How a light shines.
@@ -287,6 +335,8 @@ impl AppConfig {
                 lights: Vec::new(),
                 dial: None,
                 marquee_speed: None,
+                key_faces: Vec::new(),
+                resting: None,
             }],
         }
     }

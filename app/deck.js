@@ -42,8 +42,9 @@ export function labelOnFace(label) {
 const nameSvg = label => { const { shown, size } = labelOnFace(label); return label ? `<text x="36" y="62" text-anchor="middle" font-size="${size}" class="face-label">${esc(shown)}</text>` : ''; };
 // The screen of the dial is round: what is drawn on it is smaller, so that the edge cuts nothing off.
 const within = (binding, html) => binding.model === 'M131E' ? `<g transform="translate(7.2 7.2) scale(.8)">${html}</g>` : html;
-/** 72 × 72. `pc` is the simulated computer while trying. `picture`: the id of an uploaded picture. */
-export function face(binding, pc, picture, timer) {
+/** 72 × 72. `shown`: the picture of a value that the key shows instead, as the engine draws it; 'dark' for none. `pc` is the simulated computer while trying. `picture`: the id of an uploaded picture. */
+export function face(binding, pc, picture, timer, shown) {
+  if (shown && !timer) return `<rect width="72" height="72" fill="#111015"/>${shown === 'dark' ? '' : `<foreignObject width="72" height="72" data-picture="${esc(shown)}"></foreignObject>`}`;
   if (!binding) return '<rect width="72" height="72" fill="#111015"/>';
   if (timer) {
     const tone = timer.phase === 'flashing' ? 'red' : timer.phase === 'paused' ? 'white' : 'amber';
@@ -80,7 +81,7 @@ export function dialFace(reading) {
     const singleSize = String(reading.text ?? '').length > 6 ? 28 : String(reading.text ?? '').length > 4 ? 52 : 76;
     inside = reading.time ? text(120, 68, 26, reading.day, TONES.soft) + text(120, 146, 74, reading.time) + text(120, 198, 30, reading.date, TONES.soft)
       : reading.two ? reading.two.map(({ word, text: words, color }, i) => text(36, 92 + i * 74, 22, word, TONES.soft, 'start') + text(148, 104 + i * 74, 56, words, TONES[color])).join('')
-        : arc(100, '#33313c') + (reading.level > 0 ? arc(Math.min(100, reading.level), TONES[reading.color]) : '') + text(120, 142, singleSize, reading.text) + text(120, 191, 26, reading.word, TONES.soft);
+        : arc(100, '#33313c') + (reading.level > 0 ? arc(Math.min(100, reading.level), TONES[reading.color]) : '') + text(120, 142, singleSize, reading.text, TONES[reading.ink]) + text(120, 191, 26, reading.word, TONES.soft);
   }
   return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
 }
@@ -270,8 +271,8 @@ export function paint(root, view) {
   const spin = id => (view.turns[id] || 0) * 14;
   // `html` is drawn around 0, 0 and stays upright; x, y are on the upright module.
   const upright = (model, x, y, html) => `<g transform="translate(${x} ${y}) rotate(${-view.turnOf(model)})">${html}</g>`;
-  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id))}</svg>`); }).join(''));
-  put('M4315', 'over', view.editing ? range(15).filter(i => !view.find(cid('M4315', i))).map(i => { const [x, y] = KEY(i); return `<g class="addkey" transform="translate(${x + 17.5} ${y + 17.5}) scale(.75)">${ICONS.plus}</g>`; }).join('') : '');
+  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id), view.shownOf?.(i))}</svg>`); }).join(''));
+  put('M4315', 'over', view.editing ? range(15).filter(i => !view.find(cid('M4315', i)) && !view.shownOf?.(i)).map(i => { const [x, y] = KEY(i); return `<g class="addkey" transform="translate(${x + 17.5} ${y + 17.5}) scale(.75)">${ICONS.plus}</g>`; }).join('') : '');
   const dial = cid('M131E', 0), db = view.find(dial);
   put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${view.reading ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102">${dialFace(view.reading)}</svg>`) : db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial), view.timerOf?.(dial))}</svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
   put('M131E', 'over', upright('M131E', 100, 100, `<rect x="-1.5" y="-82" width="3" height="8" rx="1.5" fill="#fff" opacity=".85" transform="rotate(${spin(dial)})"/>`));

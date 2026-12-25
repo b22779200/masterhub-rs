@@ -1,4 +1,4 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, editControl, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, editControl, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
@@ -59,6 +59,26 @@ function dialReading() {
   if (flash?.id === 'M131E:0') { if (flash.reading) return flash.reading; if (movedFace(p.bindings, flash.way)) return undefined; }
   return p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing } : { ...activity, nowPlaying: liveState.now_playing });
 }
+/* What keys show instead of their picture. The engine draws it; `values` has the name of the latest picture of each. */
+const values = new Map(), valueData = new Map();
+let valueCount = 0;
+const resting = () => !trying() && (ui.view === 'rest' || !!activity.resting);
+/** For `face` in deck.js: undefined for a key with its usual picture. */
+function shownOf(slot) {
+  const p = page(), rests = resting() && p?.resting, one = (rests ? rests.faces : p?.key_faces)?.find(f => f.slot === slot);
+  return one ? values.get(one.face) || 'dark' : rests ? 'dark' : undefined;
+}
+async function loadValues() {
+  const p = page(), wanted = [...new Set([...p?.key_faces || [], ...resting() && p?.resting?.faces || []].map(f => f.face))].sort(); if (!wanted.length) return;
+  const faces = await api(`key-faces/${wanted.join(',')}`);
+  await Promise.all(Object.entries(faces).map(async ([face, png]) => {
+    if (valueData.get(face) === png) return;
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' })), name = `value:${face}:${++valueCount}`;
+    valueData.set(face, png); images.set(name, image); images.delete(values.get(face)); values.set(face, name);
+  }));
+}
+/** The faces of a page with one of them changed; `face` is empty for the usual picture. */
+const withFace = (faces, slot, face) => [...(faces || []).filter(f => f.slot !== slot), ...face ? [{ slot, face }] : []].sort((a, b) => a.slot - b.slot);
 /** Changes the binding with this id, if there is one. */
 const editBinding = (next, id, edit, bindings = pageOf(next).bindings) => { if (parseCid(id).way) return editControl(bindings, id, next, all => { const b = bindingOf(all, id, next); if (b) edit(b); }); const b = bindingOf(bindings, id, next); if (b) edit(b); };
 const awaiting = b => !!(b?.awaiting_import_consent || b?.action.awaiting_import_consent);
@@ -221,11 +241,11 @@ function paintDeck() {
   if (!config) return;
   // While the dial shows for a moment what a movement did, so does the picture of it.
   const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
-  paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, reading: dialReading(), editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
+  paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading: dialReading(), editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
   fillPictures($('deckbox')); placeSong($('deckbox'));
   if (page()?.dial === 'now_playing') followSong(liveState.now_playing?.key, page().marquee_speed || 'normal', speed => api(`media/now-playing/face/${speed}`));
   for (const hit of document.querySelectorAll('.hit')) {
-    const id = hit.dataset.c, { model, index } = parseCid(id), b = find(id), ways = WAYS[model], does = !b ? '還沒設定' : ways ? `${b.label}，${ways.map(way => { const own = find(`${id}:${way}`); return `${wayName(b.model, way)}${own ? describe(own.action, config) : '還沒設定'}`; }).join('，')}` : `${b.label}，${describe(b.action, config, b.model)}`, face = id === 'M131E:0' && DIAL_FACES.find(([face]) => face === page().dial);
+    const id = hit.dataset.c, { model, index } = parseCid(id), b = find(id), ways = WAYS[model], does = !b ? '還沒設定' : ways ? `${b.label}，${ways.map(way => { const own = find(`${id}:${way}`); return `${wayName(b.model, way)}${own ? describe(own.action, config) : '還沒設定'}`; }).join('，')}` : `${b.label}，${describe(b.action, config, b.model)}`, face = id === 'M131E:0' ? DIAL_FACES.find(([face]) => face === page().dial) : model === 'M4315' && KEY_FACES.find(([face]) => page().key_faces?.some(f => f.slot === index && f.face === face));
     const muteAlert = liveState.muted && (b?.action?.type === 'media' && b.action.command === 'VolumeMute' || b?.action?.type === 'audio' && b.action.op === 'ToggleMute' && b.action.target === 'DefaultOutput');
     const timerAlert = b?.action?.type === 'timer' && liveState.timers?.some(t => t.model === model && t.control_index === index && t.phase === 'flashing');
     hit.classList.toggle('alert-active', !trying() && !!(muteAlert || timerAlert));
@@ -241,8 +261,8 @@ function fillPictures(root) {
 }
 
 /* ---------- frame ---------- */
-const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['wall', 'video', '十五屏拼圖牆'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
-const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['bright', 'sun', '螢幕亮度', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
+const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['wall', 'video', '十五屏拼圖牆'], ['rest', 'timer', '待機畫面'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
+const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['rest', 'timer', '待機畫面', '停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間'], ['bright', 'sun', '螢幕亮度', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
 function refresh() {
   $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
@@ -293,7 +313,7 @@ function renderPanel(top = false) {
   else {
     const active = document.activeElement, focus = active?.closest('#dynamic') && (active.dataset.do ? `[data-do="${CSS.escape(active.dataset.do)}"]` : active.dataset.field ? `[data-field="${active.dataset.field}"]` : '');
     const scroll = $('panel').scrollTop, box = $('dynamic');
-    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, arrange: renderArrange, module: renderModule, wall: renderWall, bright: renderBright, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
+    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, arrange: renderArrange, module: renderModule, wall: renderWall, rest: renderRest, bright: renderBright, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
     fillPictures(box); $('panel').scrollTop = scroll;
     if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
   }
@@ -359,6 +379,28 @@ function dialChoice(face) {
   return `<h3 id="dial-title">平常顯示什麼？</h3><div class="tiles faces" role="group" aria-labelledby="dial-title">${[['icon', '動作的圖示'], ['own', '自己的圖片'], ...DIAL_FACES].map(([kind, text]) => `<button class="tile" data-do="dial:${kind}" aria-pressed="${now === kind}">${text}</button>`).join('')}</div>${marqueeBox}
   <p class="soft">轉動時會直接顯示目前音量，例如 45%；停手 1.5 秒就回到平常的樣子。${degrees ? ' 溫度大約兩秒更新一次，80 度以上變橘色，90 度以上變紅色。' : ''}${graphics ? ' 顯示卡目前只讀得到 NVIDIA 的。' : ''}${degrees || graphics ? ' 讀不到的會顯示「--」。' : ''}</p>${config.profiles.length > 1 ? '<div class="row-buttons"><button data-do="dialall">每一組按鍵都這樣顯示</button></div>' : ''}`;
 }
+/** What a key with a screen shows: the picture of its action, or a value of this computer. */
+function keyChoice(id) {
+  const { index } = parseCid(id), now = page().key_faces?.find(f => f.slot === index)?.face || '';
+  return `<label class="field">這顆平常顯示什麼？<select id="key-face"><option value="">動作的圖示或自己的圖片</option>${KEY_FACES.map(([face, text]) => `<option value="${face}" ${face === now ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now ? '<p class="soft">數值會一直顯示在這顆鍵上，按下去還是做原本設定的事。大約兩秒更新一次；讀不到的會顯示「--」。</p>' : ''}`;
+}
+/** A useful start: the time in the middle, the processor on the left, the graphics card on the right. */
+const restFaces = () => [[0, 'cpu_temperature'], [2, 'clock'], [4, 'gpu_temperature'], [5, 'cpu_load'], [7, 'memory'], [9, 'gpu_load'], [10, 'download'], [12, 'volume'], [14, 'upload']].map(([slot, face]) => ({ slot, face }));
+const refreshValues = () => loadValues().then(paintDeck).catch(() => {});
+/** What all keys show while nobody uses them. */
+function renderRest(box) {
+  const { resting: rest } = page(), times = [[10, '10 秒'], [30, '30 秒'], [60, '1 分鐘'], [300, '5 分鐘'], [1800, '30 分鐘']], now = rest?.seconds ?? 30;
+  const pick = i => { const own = rest.faces.find(f => f.slot === i)?.face || ''; return `<label class="field">第 ${i + 1} 顆<select data-rest="${i}"><option value="">不顯示</option>${KEY_FACES.map(([face, text]) => `<option value="${face}" ${face === own ? 'selected' : ''}>${text}</option>`).join('')}</select></label>`; };
+  box.innerHTML = head('待機畫面', `「${esc(pageName(page()))}」這組按鍵停手一會兒，15 個螢幕就改成顯示你選的數值。`) + `<label class="check"><input id="rest-on" type="checkbox" ${rest ? 'checked' : ''}>使用待機畫面</label>` + (rest ? `
+    <label class="field">多久沒按就出現？<select id="rest-after">${[...times, ...times.some(([n]) => n === now) ? [] : [[now, `${now} 秒`]]].map(([n, words]) => `<option value="${n}" ${n === now ? 'selected' : ''}>${words}</option>`).join('')}</select></label>
+    <h3>每一顆顯示什麼？</h3><p class="soft">左邊的圖就是待機時的樣子。</p><div class="rest-keys">${[...Array(15).keys()].map(pick).join('')}</div>
+    <div class="row-buttons"><button data-do="restfill">幫我排好</button>${config.profiles.length > 1 ? '<button data-do="restall">每一組按鍵都這樣</button>' : ''}</div>` : '') +
+    '<ul class="bullets soft"><li>第一下按鍵只會叫回平常的畫面，再按一次才執行動作。旋鈕和滾輪不受影響。</li><li>拼圖牆正在播時，先播拼圖牆。</li><li>顯示卡目前只讀得到 NVIDIA 的；讀不到的會顯示「--」。</li></ul>';
+  const edit = fn => { change(next => fn(pageOf(next))); renderPanel(); refreshValues(); };
+  $('rest-on').onchange = event => edit(p => { if (event.target.checked) p.resting = { seconds: 30, faces: restFaces() }; else delete p.resting; });
+  if ($('rest-after')) $('rest-after').onchange = event => edit(p => { p.resting.seconds = Number(event.target.value); });
+  for (const select of box.querySelectorAll('[data-rest]')) select.onchange = () => edit(p => { p.resting.faces = withFace(p.resting.faces, Number(select.dataset.rest), select.value); });
+}
 const movedChip = way => movedLevel(page().bindings, way) ? `<svg class="chip" width="44" height="44" viewBox="0 0 240 240" aria-hidden="true">${dialFace(movedLevel(page().bindings, way) === 'volume' ? levelReading('音量', activity.volume?.percent ?? 45) : levelReading('亮度', bright?.computer?.[0] ?? 50))}</svg>` : chip(faceFor(`M131E:0:${way}`), 44, null, pictureOf(`M131E:0:${way}`));
 
 function renderControl(box) {
@@ -366,7 +408,8 @@ function renderControl(box) {
   const ways = WAYS[model], way = ways && wayName(model, ui.way);
   box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${face ? chip(face, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${way ? `${way}：` : ''}${b ? esc(describe(b.action, config, model)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次${way ? `「${way}」` : ''}</button>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
-  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const own = find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}整顆用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
+  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${model === 'M4315' ? keyChoice(id) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const own = find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}整顆用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
+  if ($('key-face')) $('key-face').onchange = event => { change(next => { const p = pageOf(next), faces = withFace(p.key_faces, parseCid(id).index, event.target.value); if (faces.length) p.key_faces = faces; else delete p.key_faces; }); renderPanel(); refreshValues(); };
   if (HAS_LIGHTS.includes(model) && !ui.pending) renderLight($('lights'), id);
   const editor = $('editor');
   if (ui.pending) {
@@ -938,6 +981,7 @@ async function pollActivity() {
     const [act, live] = await Promise.all([api('activity'), api('live-state').catch(() => liveState)]);
     activity = { ...act, saves: before };
     liveState = live;
+    await loadValues().catch(() => {});
     showSent(); showHeard(); paintDeck();
     if (ui.view === 'wall') await loadWall();
   } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
@@ -1518,6 +1562,8 @@ const DO = {
     Object.assign(ui, { moment: false, way: face.gesture || ui.way, picking: false, pending: null, step: null }); renderPanel(); $('picture-file')?.click();
   },
   marquee: speed => { change(next => { const p = pageOf(next); if (speed === 'normal') delete p.marquee_speed; else p.marquee_speed = speed; }); renderPanel(); },
+  restfill: () => { change(next => { pageOf(next).resting.faces = restFaces(); }); renderPanel(); refreshValues(); },
+  restall: () => { const { resting: rest } = page(); change(next => { for (const p of next.profiles) p.resting = structuredClone(rest); }); toast('每一組按鍵都改成這樣了'); },
   dialall: () => { const { dial, marquee_speed } = page(); change(next => { for (const p of next.profiles) { if (dial) p.dial = dial; else delete p.dial; if (marquee_speed) p.marquee_speed = marquee_speed; else delete p.marquee_speed; } }); toast('每一組都這樣顯示了，按「復原」可以拿回來'); },
   wallfile: () => $('wall-file').click(), wallspeed: speed => { film.speed = Number(speed); clearInterval(film.timer); renderPanel(); playFilm(); }, wallfit: how => { Object.assign(film, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); renderPanel(); }, wallcentre: () => { Object.assign(film, { zoom: 1, x: 0, y: 0 }); renderPanel(); },
   wallput: putWall, wallstop: () => { making = null; renderPanel(); }, wallclose: () => { closeFilm(); renderPanel(); },

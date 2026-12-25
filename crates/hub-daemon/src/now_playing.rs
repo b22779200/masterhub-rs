@@ -14,7 +14,7 @@ const REFRESH_PACE: Duration = Duration::from_secs(2);
 /// The side of the screen of the dial.
 const SIDE: u32 = 240;
 
-fn png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     let mut file = Vec::new();
     let mut encoder = png::Encoder::new(&mut file, width, height);
     encoder.set_color(png::ColorType::Rgba);

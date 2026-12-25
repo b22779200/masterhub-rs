@@ -3,6 +3,10 @@
 //! The engine draws it, because no page has to be open. Digits and words come from one picture that
 //! `scripts/draw-default-faces.mjs` makes.
 use crate::audio_devices::VolumeReader;
+use crate::now_playing::png;
+use crate::pictures::{fit, KEY_SIDE};
+use crate::preview::encode_base64;
+use crate::server::ApiResult;
 use hub_display::{
     decode_png, render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
 };
@@ -30,6 +34,10 @@ pub(crate) enum Word {
     Cpu,
     Gpu,
     Sunday,
+    DownloadKilo = 17,
+    DownloadMega,
+    UploadKilo,
+    UploadMega,
 }
 
 /// One picture of the dial, before it is drawn. Equal ones look the same.
@@ -39,6 +47,44 @@ pub(crate) enum Reading {
     Percent(Word, Option<u8>),
     Degrees(Word, Option<u8>),
     Temperatures(Option<u8>, Option<u8>),
+    /// `true` for what is sent.
+    Traffic(bool, Option<Speed>),
+}
+
+/// As it is written, so that a change nobody can read is none: thousands of bytes a second, or
+/// tenths of a million.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Speed {
+    Kilo(u16),
+    MegaTenths(u32),
+}
+impl Speed {
+    fn of(bytes: u32) -> Self {
+        if bytes < 999_500 {
+            return Self::Kilo(((bytes + 500) / 1000) as u16);
+        }
+        let tenths = (bytes + 50_000) / 100_000;
+        Self::MegaTenths(if tenths < 1000 {
+            tenths
+        } else {
+            (tenths + 5) / 10 * 10
+        })
+    }
+    fn text(self) -> String {
+        match self {
+            Self::Kilo(n) => n.to_string(),
+            Self::MegaTenths(n) if n < 1000 => format!("{}.{}", n / 10, n % 10),
+            Self::MegaTenths(n) => (n / 10).to_string(),
+        }
+    }
+}
+fn traffic_word(up: bool, speed: Option<Speed>) -> Word {
+    match (up, speed) {
+        (false, Some(Speed::MegaTenths(_))) => Word::DownloadMega,
+        (false, _) => Word::DownloadKilo,
+        (true, Some(Speed::MegaTenths(_))) => Word::UploadMega,
+        (true, _) => Word::UploadKilo,
+    }
 }
 
 #[derive(Default)]
@@ -129,6 +175,8 @@ impl Gauges {
             DialFace::GpuTemperature => Reading::Degrees(Word::GpuTemperature, now.gpu_temperature),
             DialFace::CpuLoad => Reading::Percent(Word::CpuLoad, now.cpu_load),
             DialFace::GpuLoad => Reading::Percent(Word::GpuLoad, now.gpu_load),
+            DialFace::Download => Reading::Traffic(false, now.download.map(Speed::of)),
+            DialFace::Upload => Reading::Traffic(true, now.upload.map(Speed::of)),
             _ => Reading::Percent(Word::Memory, now.memory),
         }
     }
@@ -141,6 +189,8 @@ impl Gauges {
                 cpu_load: Some(18),
                 gpu_load: Some(7),
                 memory: Some(43),
+                download: Some(12_300_000),
+                upload: Some(850_000),
             };
         }
         let mut shared = lock(&self.shared);
@@ -161,7 +211,27 @@ impl Gauges {
         let Some(face) = face else { return Value::Null };
         let now = self.latest(face);
         json!({"cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
-            "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory})
+            "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory,
+            "download": now.download, "upload": now.upload})
+    }
+
+    /// The very pictures that the keys get for these values, which have commas between them.
+    pub fn key_faces(&self, names: &str) -> ApiResult {
+        const WRONG: (u16, &str) = (400, "沒有這種數值");
+        let failed = (500, "畫面畫不出來");
+        let mut faces = serde_json::Map::new();
+        let pen = Pen::new().ok_or(failed)?;
+        for name in names.split(',').take(15) {
+            let face: DialFace = serde_json::from_value(json!(name)).map_err(|_| WRONG)?;
+            if !face.fits_key() {
+                return Err(WRONG);
+            }
+            let tile = pen.draw_key(&self.read(face)).ok_or(failed)?;
+            let frame = fit(&tile, KEY_SIDE).ok_or(failed)?;
+            let png = png(KEY_SIDE, KEY_SIDE, frame.bytes()).ok_or(failed)?;
+            faces.insert(name.into(), json!(encode_base64(&png)));
+        }
+        Ok(Value::Object(faces))
     }
 }
 impl Drop for Gauges {
@@ -209,12 +279,12 @@ fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
 const SIDE: u32 = 240;
 /// White on black: digits of two sizes, and below them the words, four in a row.
 static GLYPHS: &[u8] = include_bytes!("../assets/dial-glyphs.png");
-const SHEET: (u32, u32) = (840, 316);
+const SHEET: (u32, u32) = (960, 352);
 const LARGE: (u32, u32) = (60, 96);
 const SMALL: (u32, u32) = (26, 40);
 const WORD: (u32, u32) = (210, 36);
-const SIGNS: [char; 14] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '%', '°', '/',
+const SIGNS: [char; 16] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '%', '°', '/', '.', '-',
 ];
 
 const PAPER: [u8; 3] = [0x11, 0x10, 0x15];
@@ -264,6 +334,12 @@ impl Pen {
                 sketch.gauge(word, level, "%", color);
             }
             Reading::Degrees(word, degrees) => sketch.gauge(word, degrees, "°", heat(degrees)),
+            Reading::Traffic(up, speed) => {
+                sketch.ring(0, CYAN);
+                let text = speed.map_or("--".into(), Speed::text);
+                sketch.text(&text, LARGE, 120, 66, if up { AMBER } else { CYAN });
+                sketch.word(traffic_word(up, speed) as u32, 164, SOFT);
+            }
             Reading::Temperatures(cpu, gpu) => {
                 for (word, degrees, top) in [(Word::Cpu, cpu, 24), (Word::Gpu, gpu, 122)] {
                     let text = degrees.map_or("--".into(), |n| format!("{n}°"));
@@ -276,6 +352,59 @@ impl Pen {
                     sketch.text(&text, size, 156, top, heat(degrees));
                 }
             }
+        }
+        SourceImage::from_rgb888(SIDE, SIDE, &sketch.pixels).ok()
+    }
+
+    /// The same for a key, which is square and much smaller: larger words, and a bar for the ring.
+    pub fn draw_key(&self, reading: &Reading) -> Option<SourceImage> {
+        let mut sketch = Sketch {
+            sheet: self.sheet.bytes(),
+            pixels: PAPER.repeat((SIDE * SIDE) as usize),
+        };
+        let mut value = |word: Word, text: String, level: Option<u8>, ink, color| {
+            sketch.large_word(word as u32, 14, SOFT);
+            sketch.text(&text, LARGE, 120, 82, ink);
+            if let Some(level) = level {
+                sketch.bar(level, color);
+            }
+        };
+        let known = |n: Option<u8>, unit| n.map_or("--".into(), |n| format!("{n}{unit}"));
+        match *reading {
+            Reading::Clock(now) => {
+                let time = format!("{:02}:{:02}", now.hour, now.minute);
+                let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
+                sketch.large_word(day, 14, SOFT);
+                sketch.text(&time, LARGE, 120, 74, INK);
+                let date = format!("{}/{}", now.month, now.day);
+                sketch.large_text(&date, 176, SOFT);
+            }
+            Reading::Percent(word, level) => {
+                let color = if word == Word::Muted { RED } else { CYAN };
+                value(
+                    word,
+                    known(level, "%"),
+                    Some(level.unwrap_or(0)),
+                    INK,
+                    color,
+                );
+            }
+            Reading::Degrees(word, degrees) => {
+                let color = heat(degrees);
+                value(
+                    word,
+                    known(degrees, "°"),
+                    Some(degrees.unwrap_or(0)),
+                    INK,
+                    color,
+                );
+            }
+            Reading::Traffic(up, speed) => {
+                let text = speed.map_or("--".into(), Speed::text);
+                let color = if up { AMBER } else { CYAN };
+                value(traffic_word(up, speed), text, None, color, color);
+            }
+            Reading::Temperatures(..) => return None,
         }
         SourceImage::from_rgb888(SIDE, SIDE, &sketch.pixels).ok()
     }
@@ -448,6 +577,59 @@ impl Sketch<'_> {
         let cut = self.word_cut(word);
         self.stamp(cut, SIDE / 2 - cut.2 / 2, y, color);
     }
+    /// A part of the sheet, enlarged and in the middle.
+    fn enlarge(&mut self, (left, top, width, height): Cut, by: f32, y: u32, color: [u8; 3]) {
+        let by = by.min((SIDE - 36) as f32 / width as f32);
+        let (w, h) = ((width as f32 * by) as u32, (height as f32 * by) as u32);
+        let x = SIDE / 2 - w / 2;
+        for row in 0..h {
+            for column in 0..w {
+                let place = |at: u32, size: u32| {
+                    let at = ((at as f32 + 0.5) / by - 0.5).clamp(0.0, (size - 1) as f32);
+                    (at as u32, (at as u32 + 1).min(size - 1), at.fract())
+                };
+                let (x0, x1, right) = place(column, width);
+                let (y0, y1, down) = place(row, height);
+                let ink = |x, y| f32::from(self.ink(left + x, top + y)) / 255.0;
+                let mix = |a: f32, b: f32, part: f32| a + (b - a) * part;
+                let strength = mix(
+                    mix(ink(x0, y0), ink(x1, y0), right),
+                    mix(ink(x0, y1), ink(x1, y1), right),
+                    down,
+                );
+                self.dot(x + column, y + row, color, strength);
+            }
+        }
+    }
+    fn large_word(&mut self, word: u32, y: u32, color: [u8; 3]) {
+        self.enlarge(self.word_cut(word), 1.8, y, color);
+    }
+    /// Digits as large as such a word.
+    fn large_text(&mut self, text: &str, y: u32, color: [u8; 3]) {
+        // Written once in the usual size on a sheet of its own.
+        let mut line = Sketch {
+            sheet: self.sheet,
+            pixels: vec![0; (SIDE * SIDE * 3) as usize],
+        };
+        line.text(text, SMALL, 120, 0, [255; 3]);
+        for row in 0..SMALL.1 * 3 / 2 {
+            for column in 0..SIDE {
+                let from = (120.0 + (column as f32 - 120.0) / 1.5) as u32;
+                let at = ((row * 2 / 3 * SIDE + from) * 3) as usize;
+                let strength = f32::from(line.pixels[at]) / 255.0;
+                self.dot(column, y + row, color, strength);
+            }
+        }
+    }
+    fn bar(&mut self, percent: u8, color: [u8; 3]) {
+        let (left, width) = (24, SIDE - 48);
+        let end = left + width * u32::from(percent.min(100)) / 100;
+        for y in 200..216 {
+            for x in left..left + width {
+                self.dot(x, y, if x < end { color } else { RAIL }, 1.0);
+            }
+        }
+    }
     fn at_left(&mut self, word: u32, x: u32, y: u32, color: [u8; 3]) {
         let cut = self.word_cut(word);
         self.stamp(cut, x, y, color);
@@ -545,6 +727,45 @@ mod tests {
             }
             assert!(seen.insert(frame.key()), "{reading:?}");
         }
+    }
+
+    #[test]
+    fn a_key_has_room_for_every_value() {
+        let pen = Pen::new().unwrap();
+        let speeds = [0, 999_499, 999_500, 12_340_000, 99_960_000, 1_250_000_000];
+        let texts = speeds.map(|n| Speed::of(n).text());
+        assert_eq!(texts, ["0", "999", "1.0", "12.3", "100", "1250"]);
+        let mut all = vec![Reading::Clock(Clock {
+            month: 12,
+            day: 26,
+            weekday: 6,
+            hour: 23,
+            minute: 58,
+        })];
+        for level in [None, Some(0), Some(45), Some(100)] {
+            all.push(Reading::Percent(Word::GpuLoad, level));
+            all.push(Reading::Degrees(Word::CpuTemperature, level));
+        }
+        for speed in speeds {
+            all.push(Reading::Traffic(false, Some(Speed::of(speed))));
+            all.push(Reading::Traffic(true, Some(Speed::of(speed))));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for reading in all {
+            let image = pen.draw_key(&reading).unwrap();
+            let target =
+                DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
+            let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
+            for (at, pixel) in frame.bytes().chunks(4).enumerate() {
+                let x = at % SIDE as usize;
+                assert!(
+                    (4..236).contains(&x) || pixel[..3] == PAPER,
+                    "{reading:?} at {x}"
+                );
+            }
+            assert!(seen.insert(frame.key()), "{reading:?}");
+        }
+        assert!(pen.draw_key(&Reading::Temperatures(None, None)).is_none());
     }
 
     #[test]

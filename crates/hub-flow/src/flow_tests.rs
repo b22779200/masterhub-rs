@@ -41,6 +41,8 @@ fn page(id: &str, process: Option<&str>) -> Profile {
         lights: vec![],
         dial: None,
         marquee_speed: None,
+        key_faces: Vec::new(),
+        resting: None,
     }
 }
 

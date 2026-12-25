@@ -195,6 +195,8 @@ struct State {
     shown: Option<Shown>,
     last: u64,
     touched: Instant,
+    /// The keys show the values for when nobody uses them.
+    resting: bool,
     upload: Option<Upload>,
     uploads: u64,
 }
@@ -242,6 +244,7 @@ impl Wall {
             shown: None,
             last: settings["last"].as_u64().unwrap_or(0),
             touched: Instant::now(),
+            resting: false,
             upload: None,
             uploads: 0,
         }))
@@ -289,11 +292,25 @@ impl Wall {
         self.state().shown.is_some()
     }
 
-    /// A key was pressed or the keys were changed: the icons come back. Whether the wall was there.
+    /// Whether nobody pressed a key for this many seconds, `None` if that does not matter.
+    pub fn rest(&self, now: Instant, after: Option<u16>) -> bool {
+        let mut state = self.state();
+        let still = now.saturating_duration_since(state.touched).as_secs();
+        state.resting = after.is_some_and(|after| still >= u64::from(after));
+        state.resting
+    }
+
+    pub fn is_resting(&self) -> bool {
+        self.state().resting
+    }
+
+    /// A key was pressed or the keys were changed: the icons come back. Whether the wall or the
+    /// values for when nobody is there were on the keys.
     pub fn touch(&self) -> bool {
         let mut state = self.state();
         state.touched = Instant::now();
-        state.shown.take().is_some()
+        let rested = std::mem::take(&mut state.resting);
+        state.shown.take().is_some() || rested
     }
 
     pub fn describe(&self) -> Value {

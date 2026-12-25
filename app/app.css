@@ -100,3 +100,4 @@ dialog{width:min(620px,92vw);max-height:86vh;border:0;border-radius:20px;padding
 .timer-badge.flashing{background:#ef4444}
 .field textarea{width:100%;min-height:84px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--well);color:var(--text);font:inherit;resize:vertical}
 .field textarea::placeholder{color:var(--sub);opacity:.75}
+.rest-keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:0 10px}

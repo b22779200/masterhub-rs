@@ -10,6 +10,9 @@ pub struct Readings {
     pub cpu_load: Option<u8>,
     pub gpu_load: Option<u8>,
     pub memory: Option<u8>,
+    /// Bytes in a second.
+    pub download: Option<u32>,
+    pub upload: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +55,10 @@ impl Sensors {
 mod native {
     use super::{Clock, Readings};
     use std::ffi::c_void;
+    use std::time::Instant;
     use windows::core::{s, w, PCSTR, PCWSTR};
     use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+    use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
@@ -227,11 +232,40 @@ mod native {
         }
     }
 
+    /// What all network cards received and sent since they were started. The virtual ones pass on
+    /// what a real one has counted already.
+    fn traffic() -> Option<(u64, u64)> {
+        const HARDWARE: u8 = 1;
+        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        // SAFETY: Windows allocates the table, which holds as many rows as it says and is given
+        // back after the sum is taken.
+        unsafe {
+            if GetIfTable2(&mut table).is_err() || table.is_null() {
+                return None;
+            }
+            let rows =
+                std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize);
+            let real = rows
+                .iter()
+                .filter(|row| row.InterfaceAndOperStatusFlags._bitfield & HARDWARE != 0);
+            let sum = real.fold((0u64, 0u64), |(down, up), row| {
+                (
+                    down.wrapping_add(row.InOctets),
+                    up.wrapping_add(row.OutOctets),
+                )
+            });
+            FreeMibTable(table.cast());
+            Some(sum)
+        }
+    }
+
     /// Keeps open what is needed for reading. Dropped, it lets the graphics card sleep again.
     #[derive(Default)]
     pub struct Sensors {
         counters: Option<Counters>,
         nvidia: Option<Option<Nvidia>>,
+        /// The latest count and when it was taken.
+        traffic: Option<(Instant, u64, u64)>,
     }
     // SAFETY: The handles are used by one thread at a time.
     unsafe impl Send for Sensors {}
@@ -240,6 +274,7 @@ mod native {
             Self {
                 counters: Counters::open(),
                 nvidia: None,
+                traffic: traffic().map(|(down, up)| (Instant::now(), down, up)),
             }
         }
         /// `graphics`: only then is the graphics card asked, which can wake it up.
@@ -263,6 +298,16 @@ mod native {
                 }
             } else {
                 self.nvidia = None;
+            }
+            let (before, now) = (self.traffic.take(), Instant::now());
+            self.traffic = traffic().map(|(down, up)| (now, down, up));
+            if let (Some((then, old_down, old_up)), Some((_, down, up))) = (before, self.traffic) {
+                let seconds = now.duration_since(then).as_secs_f64().max(0.05);
+                // A card that is gone takes its count with it.
+                let speed = |old: u64, new: u64| {
+                    Some((new.saturating_sub(old) as f64 / seconds).round() as u32)
+                };
+                (readings.download, readings.upload) = (speed(old_down, down), speed(old_up, up));
             }
             let mut memory = MEMORYSTATUSEX {
                 dwLength: size_of::<MEMORYSTATUSEX>() as u32,
@@ -289,6 +334,7 @@ mod native {
                 assert!(percent.is_none_or(|n| n <= 100));
             }
             assert!(now.memory.is_some_and(|n| n > 0));
+            assert!(now.download.is_some() && now.upload.is_some());
             assert!(clock().hour < 24 && clock().weekday < 7 && clock().month > 0);
         }
     }
