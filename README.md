@@ -22,7 +22,8 @@ masterhub-rs/
 │   ├── hub-modules/    # 6 independent module codecs (M0064, M4315, M003K, M032LE, M131E, M005S)
 │   ├── hub-actions/    # Official-parity action plugins + Phase 2 external plugin slot trait
 │   ├── hub-flow/       # Event -> Profile -> Action dispatcher, atomic dual-backup store, anti-stuck-key
-│   ├── hub-integrations/ # OBS WebSocket v5 client, Discord / Streamlabs / Twitch action models
+│   ├── hub-integrations/ # OBS WebSocket v5 client over loopback, secret store trait, Discord / Streamlabs / Twitch action models
+│   ├── hub-tray/       # Tray menu model and state machine (zh-TW / English), no WebView or OS code
 │   └── hub-daemon/     # Lightweight pure-Rust background engine & local IPC host
 ├── config/
 │   └── quirks.toml     # Externalized hardware capability defaults & firmware quirks overrides

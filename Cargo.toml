@@ -9,6 +9,7 @@ members = [
     "crates/hub-flow",
     "crates/hub-macros",
     "crates/hub-win32",
+    "crates/hub-tray",
     "crates/hub-daemon",
 ]
 
