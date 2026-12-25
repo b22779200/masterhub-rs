@@ -26,6 +26,13 @@ baseline JPEG; the transport cuts it into reports.
 3. `sync_frame` 接收綁定後經過的毫秒數；使用 `frame_at` 安排下次呼叫，送出結果亦附時序。畫面內容相同即跳過，不產生 USB 寫入。
 4. 拔除或重設時呼叫 `on_device_disconnected`，保留圖示綁定並清空全部槽位快取，重新連線後完整重畫；`bind_icon` 也會強制重畫，可能重複套用同一圖示時請先以 `bound_icon` 比對；`unbind_icon` 可釋放單一綁定，不會送出空白畫面。
 
+## Direction / 圖片方向
+
+`correction(model)` in `display_sync.rs` says how many quarter turns a picture needs. It is applied
+in one place: after fitting, before the comparison and the JPEG. It is 0 for both models today.
+
+`display_sync.rs` 的 `correction(model)` 決定圖片要轉幾個 90 度，是唯一的插入點：在裁切縮放之後、比對與 JPEG 編碼之前套用，所以「同一張圖不重送」比對的是轉過之後的結果。目前兩款都是 0。
+
 ## Picture format / 圖片格式
 
 `hub_display::encode_jpeg` writes a baseline JPEG with three components and no chroma

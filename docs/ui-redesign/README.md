@@ -12,6 +12,10 @@
 
 沒接上的模組也能放上來預覽：![預覽沒接上的模組](screenshots/preview.jpg)
 
+| 裁切自己的圖 | 剛才收到的操作 |
+| --- | --- |
+| ![裁切畫面](screenshots/crop.jpg) | ![剛才收到的操作](screenshots/heard.jpg) |
+
 | 拖拉時亮出可放的位置 | 模組轉方向 | 底座直放 |
 | --- | --- | --- |
 | ![拖拉時的亮點](screenshots/places.jpg) | ![轉了方向的模組](screenshots/turned.jpg) | ![直放的底座](screenshots/standing.jpg) |

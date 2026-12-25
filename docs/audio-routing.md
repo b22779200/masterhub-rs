@@ -19,6 +19,14 @@ The Core Audio backend supports five targets and four operations without elevati
 | `ToggleMute` | 切換端點或所選工作階段靜音 / Toggle endpoint or selected session mute |
 | `SwitchDefaultOutput(name)` | 依操作內名稱選取輸出，依序切換 Console、Multimedia、Communications 三角色，與 target 無關 / Select output by the operation name, switch all three roles independently of target |
 
+## Windows 音量條 / The volume bar of Windows
+
+Windows 沒有公開的方法可以叫出音量條，它只在按下音量鍵時出現。所以調整預設輸出時，`volume_bar.rs` 先把音量調到目標旁邊 2%，按一次音量鍵，再設定準確的數值；靜音則改按靜音鍵。按鍵沒有作用時直接設定，結果一樣準確。沒有使用未公開的介面。
+
+不按音量鍵的情況：正按著 Ctrl、Shift、Alt 或 Windows 鍵、一般與多媒體的預設輸出不是同一個、調整音量時處於靜音（音量鍵會解除靜音）、固定音量已經是那個數字，以及剛剛按過卻沒有作用的 30 秒內。
+
+There is no public call for the volume bar, so the change ends with one volume key and then the exact value. Without an answer to the key, the value is set directly.
+
 ## 列舉與比對 / Enumeration and selection
 
 使用 `hub_win32::audio_endpoints::list_audio_endpoints(AudioFlow::Output)` 或 `AudioFlow::Input` 列舉作用中裝置。只使用 `EnumAudioEndpoints(eRender/eCapture, DEVICE_STATE_ACTIVE)`，並透過 `OpenPropertyStore(STGM_READ)` 讀取 `PKEY_Device_FriendlyName`。

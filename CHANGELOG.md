@@ -8,7 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - Rebuilt the browser console around a picture of one base with its modules, in an easy and an advanced view: block picker, page thumbnails, ready-made sets, undo, and a queue that reports a change as saved only after the engine confirmed it. All former settings moved to the advanced view ([old-to-new map](docs/ui-redesign/feature-map.md)).
-- In native mode the console can send a picture to a key of the M4315 and shows the answer of the engine as it is. The dial (M131E) stays closed until the direction of its pictures is confirmed on hardware.
+- The keys of the M4315 show the icon and name of what they do, or a picture of the user, without the browser being open. The engine keeps the pictures beside the configuration, sends only what changed, and draws everything again after a replug, a restart or a pause. It never sends pictures to the dial (M131E) until their direction is confirmed on hardware.
+- Pictures of any usual size (PNG, JPG, WebP, GIF, BMP, up to 20 MB) are cropped and scaled in the browser.
+- Changing the volume of the computer shows the volume bar of Windows and ends at the exact value.
 - **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tried on hardware on 2026-12-25: keys, pictures and backlight of the M4315, rotation, presses and lights of the M003K, rolling of the M032LE, lights of the M0064, faders and lights of the M005S, and rotation, presses, plain colour pictures and backlight of the M131E. Not confirmed yet: the direction of pictures on the M131E, the corrected places of the three knobs, and the places on the base.
 - The key panel and the dial are switched to software control in native mode, also after a replug, and back at a normal end, including Ctrl+C, closing the console, signing out and shutting down, with or without a console window. Nothing is touched while the official software runs.
 - `HidTransport` takes a closed list of commands (`DeviceCommand`) instead of raw reports. Firmware updates, permanent memory and factory data cannot be reached.
@@ -28,6 +30,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Modules are detected while the page is open and shown as connected, preview only, or unknown. They can be arranged on the base by dragging, clicking or keyboard, exchanged when there is no room, and previewed while not connected. Places are remembered in the browser only.
 - Modules can be turned, by button or with R, and sit only where their contacts meet the base (pad data from cmh-sdk 0.1.1), lying down or standing. Pictures, lights, click areas and gestures turn along while control numbers stay the same. Arrangements saved earlier are moved to the nearest place that fits.
 - Trying controls inside the page, simulated from the saved settings without sending the engine anything to run.
+- `GET`/`PUT /api/pictures`, `POST /api/pictures/resend` and `GET /api/activity`; the console shows what was pressed or turned, what it did and the volume.
+- Optional `picture` of a binding. Older configurations load as they are; a copy is kept once before the first picture is saved. Exports and imports leave it out.
 - `GET /api/devices` also returns `modules` (which of the six are connected) and `placement` per device; `POST /api/display/apply` returns `verified: false` and a message in native mode. Existing fields are unchanged.
 - `hub-probe --control`: recording, test pictures, backlight and lights in one session that restores everything at the end.
 - `THIRD_PARTY_NOTICES.md` with the licences of the Rust crates and of the console's pictures and icons, also in the portable ZIP and in the console's 關於 view.

@@ -51,6 +51,11 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/diagnostics/bundle` | 去敏診斷報告，只有數字、是非與程式內建的字詞；列不出裝置時 `modules` 為 `null` |
 | `POST /api/display/preview` | 縮放 PNG／GIF 並回傳首幀，不接觸裝置；詳見[控制台整合文件](daemon-console-integration.md) |
 | `POST /api/display/apply` | 把圖示送到 M4315／M131E 螢幕，畫面未變時不重傳；詳見下方「套用圖示到螢幕」 |
+| `GET /api/pictures` | 已保存的預設圖示清單與每片面板的送出狀態；詳見下方「按鍵圖示的保存與自動送出」 |
+| `PUT /api/pictures` | 保存網頁畫好的預設圖示或使用者裁好的圖片 |
+| `GET /api/pictures/<名稱>` | 取回一張保存的圖片：`{"png":"<base64>"}` |
+| `POST /api/pictures/resend` | 每顆鍵都重新送一次 |
+| `GET /api/activity` | 最近收到的操作、目前的電腦音量與面板送出狀態；詳見下方「剛才收到的操作」 |
 | `POST /api/plugins/inspect` | 唯讀檢查外掛清單；詳見下方「外掛清單檢查」 |
 | `POST /api/mode` | `{"mode":"active"}` 或 `{"mode":"editing_preview"}` |
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
@@ -111,7 +116,41 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `422` | 這個裝置介面不能接收這張圖片 |
 | `503` | 列不出裝置，或圖片沒有送出（例如原廠軟體正在執行）；下次會完整重送 |
 
-虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `hub-cmh` 傳送。裝置拔除或讀取失敗時會清除該裝置的畫面快取，所以重新接上後再套用一次就會完整重畫；daemon 不會自動重送。圖片以 baseline JPEG 傳送，`chunks_sent` 是它需要的報告數，`synced` 只代表 Windows 已接受，見[螢幕同步文件](display-sync.md)。
+虛擬模式經由 `VirtualHubTransport`，不接觸任何裝置。原生模式經由 `hub-cmh` 傳送。裝置拔除或讀取失敗時會清除該裝置的畫面快取，重新接上後會自動完整重畫 M4315。這個 API 送的圖不會保存，下次自動更新該顆鍵時會被設定的圖示取代。圖片以 baseline JPEG 傳送，`chunks_sent` 是它需要的報告數，`synced` 只代表 Windows 已接受，見[螢幕同步文件](display-sync.md)。
+
+## 按鍵圖示的保存與自動送出
+
+引擎的 `panel-pictures` 執行緒讓每片 M4315 顯示目前設定頁的圖。它只重送有變的鍵，不需要開著網頁。M131E 的圖片方向還沒確認，所以不自動送。
+
+圖的來源依序為：
+
+1. 綁定的 `picture`：使用者自己的圖。
+2. 網頁用同一個動作與名字畫好的圖。
+3. 引擎內建、預先畫好的圖示。從沒開過網頁時就用這個，和常用名稱相同時含名字，否則只有圖示。
+4. 沒有設定的鍵是單色底。
+
+`PUT /api/pictures`，兩個欄位都可省略，合計最多 64 張：
+
+```json
+{"faces":[{"look":"1|play|播放","png":"<base64>"}],"images":["<base64>"]}
+```
+
+回傳 `{"images":["<32 字元名稱>"]}`，把名稱寫進綁定的 `picture` 即可。只收正方形、每邊 72 或 240 的 PNG，每張最多 180,000 bytes；所有圖片合計最多 512 張、16 MB，滿了先清掉沒有用到的，還是放不下就回傳 `507`。請求仍受 256 KiB 上限限制。
+
+圖片存在設定檔旁的 `pictures/`，先寫暫存檔再改名。設定檔與上一版備份提到的圖不會被清掉。`picture` 是選填欄位，舊設定檔可直接使用；第一次存入圖片之前，會把原本的設定留一份 `profiles.before-pictures.json`。匯出與匯入都會拿掉 `picture`。
+
+`GET /api/pictures` 的 `panels` 每片一筆，`state` 與每顆鍵的 `keys` 為：
+
+| 值 | 意思 |
+| --- | --- |
+| `sent` | Windows 已接受。模組不會回報是否真的顯示 |
+| `sending` | 還在送，或剛改過設定 |
+| `failed` | 失敗後隔 1、2、5、10、20 秒各再試一次，仍然不行。重新接上、改設定或 `resend` 會再開始 |
+| `official_software` | 原廠軟體正在執行，等它結束後自動送 |
+
+## 剛才收到的操作
+
+`GET /api/activity` 回傳 `events`（新的在前）、`volume`（`{"percent","muted"}` 或 `null`）與 `panels`。每筆 `events` 有 `number`、`model`、`control_index`、`kind`（`press`、`turn`、`slide`）、`value`、`label`、`text`、`ok`、`ago_ms`。只留在記憶體，不寫入檔案，也不進診斷報告。
 
 ## 外掛清單檢查
 
