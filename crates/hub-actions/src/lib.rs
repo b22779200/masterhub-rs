@@ -64,6 +64,59 @@ pub enum TimerMode {
     Stopwatch,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+}
+
+/// One movement of a key or of the mouse, for a sequence. `at` is a place on the screens in pixels,
+/// where the main one begins at 0, 0; without it the pointer stays where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputStep {
+    /// Stays down until `KeyUp`, or until the sequence ends.
+    KeyDown(String),
+    KeyUp(String),
+    Click {
+        button: MouseButton,
+        count: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+    },
+    ButtonDown {
+        button: MouseButton,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+    },
+    ButtonUp {
+        button: MouseButton,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+    },
+    MoveTo([i32; 2]),
+    /// Notches of the wheel, up is positive.
+    Wheel(i32),
+}
+impl InputStep {
+    pub fn is_possible(&self) -> bool {
+        let near = |at: &[i32; 2]| at.iter().all(|n| (-100_000..=100_000).contains(n));
+        match self {
+            Self::KeyDown(key) | Self::KeyUp(key) => (1..=16).contains(&key.len()),
+            Self::Click { count, at, .. } => {
+                (1..=3).contains(count) && at.as_ref().is_none_or(near)
+            }
+            Self::ButtonDown { at, .. } | Self::ButtonUp { at, .. } => at.as_ref().is_none_or(near),
+            Self::MoveTo(at) => near(at),
+            Self::Wheel(notches) => *notches != 0 && (-100..=100).contains(notches),
+        }
+    }
+}
+
 /// Which page of the same set of keys comes next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -206,12 +259,19 @@ pub trait ActionBackend: Send {
     fn set_active_control(&mut self, _model: &str, _control_index: u8) {}
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError>;
     fn release_held_keys(&mut self, keys: &[String]);
+    /// A single movement of a key or of the mouse.
+    fn input(&mut self, _step: &InputStep) -> Result<(), ActionError> {
+        Err(ActionError::ExecutionFailed(
+            "這裡不能按住按鍵或動滑鼠".into(),
+        ))
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct RecordingBackend {
     pub executed: Vec<ActionKind>,
     pub released_keys: Vec<Vec<String>>,
+    pub inputs: Vec<InputStep>,
 }
 
 impl ActionBackend for RecordingBackend {
@@ -221,6 +281,11 @@ impl ActionBackend for RecordingBackend {
             executed: true,
             summary: format!("recorded {:?}", action.safety_class()),
         })
+    }
+
+    fn input(&mut self, step: &InputStep) -> Result<(), ActionError> {
+        self.inputs.push(step.clone());
+        Ok(())
     }
 
     fn release_held_keys(&mut self, keys: &[String]) {

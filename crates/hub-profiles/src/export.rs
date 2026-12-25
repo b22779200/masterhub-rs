@@ -58,6 +58,7 @@ const MAX_PASSES: usize = 4;
 /// user look at the file before it is published.
 pub fn export_verified_clean(config: &AppConfig) -> Result<VerifiedExport, ExportError> {
     let mut copy = config.clone();
+    copy.put_parts_in();
     replace_private_ids(&mut copy)?;
     for binding in copy.profiles.iter_mut().flat_map(|p| &mut p.bindings) {
         map_actions(&mut binding.action, sanitize_integration)?;

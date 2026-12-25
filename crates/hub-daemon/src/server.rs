@@ -12,15 +12,17 @@ use crate::now_playing::NowPlayingReader;
 use crate::obs_connection::{ObsConnection, ObsSender};
 use crate::pictures::{self, Extras, PictureStore, Pictures};
 use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender, SharedStore};
+use crate::player::{self, Recording};
 use crate::timers::{lock_timers, SharedTimers, TimerKey};
 use crate::video::Converter;
 use crate::wall::Wall;
 use crate::weather::WeatherReader;
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp, InputStep};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{DeviceDescriptor, HidTransport, ModuleModel, NoHardware, VirtualHubTransport};
 use hub_integrations::{IntegrationAction, IntegrationError, OsSecretStore, SecretStore};
+use hub_macros::SequenceStep;
 use hub_modules::{ModuleCodec, StandardModuleCodec};
 use hub_profiles::{ConflictPolicy, ConsentDecision, PendingImport, ProfileImportInspector};
 use hub_tray::{TrayCommand, TrayController, TrayEngine, TrayMenuItem, TrayProfile, TrayState};
@@ -169,6 +171,12 @@ impl ActionBackend for DaemonBackend {
             .into(),
         })
     }
+    fn input(&mut self, step: &InputStep) -> Result<(), ActionError> {
+        if self.native {
+            return hub_win32::Win32ActionBackend.input(step);
+        }
+        Ok(())
+    }
     fn release_held_keys(&mut self, keys: &[String]) {
         if self.native {
             hub_win32::Win32ActionBackend.release_held_keys(keys);
@@ -311,6 +319,7 @@ pub struct Server {
     audio: AudioLister,
     volume: Arc<VolumeReader>,
     activity: Activity,
+    recording: Recording,
     pending_imports: HashMap<String, (Instant, PendingImport)>,
     next_review: u64,
 }
@@ -366,18 +375,17 @@ impl Server {
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
         let backlight = Arc::new(Backlight::open(&path));
-        let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
-            config.clone(),
-            DaemonBackend {
-                backlight: Some(Arc::clone(&backlight)),
-                native,
-                obs: Some(obs.sender()),
-                discord: Some(discord.sender()),
-                streamlabs: Some(streamlabs.sender()),
-                timers: Arc::clone(&timers),
-                ..Default::default()
-            },
-        )));
+        let backend = || DaemonBackend {
+            backlight: Some(Arc::clone(&backlight)),
+            native,
+            obs: Some(obs.sender()),
+            discord: Some(discord.sender()),
+            streamlabs: Some(streamlabs.sender()),
+            timers: Arc::clone(&timers),
+            ..Default::default()
+        };
+        let dispatcher = FlowDispatcher::new(config.clone(), backend());
+        let dispatcher = Arc::new(Mutex::new(dispatcher));
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
         let foreground_watcher = if native && cfg!(windows) {
             Some(start_foreground_watcher(
@@ -392,6 +400,11 @@ impl Server {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .playback_control();
+        let play = player::player(backend(), &dispatcher, playback_control.clone());
+        dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_player(play);
         let display = SharedDisplay::default();
         let activity = Activity::default();
         let native_hid_loop = if native {
@@ -501,6 +514,7 @@ impl Server {
             audio: services.audio,
             volume,
             activity,
+            recording: Recording::default(),
             pending_imports: HashMap::new(),
             next_review: 0,
         })
@@ -528,6 +542,14 @@ impl Server {
         // the screens back to the built-in mode.
         self.native_transport.release();
         self.native_transport = Box::new(NoHardware);
+        self.recording = Recording::default();
+        // It lets go of the keys that it holds.
+        self.playback_control.stop_playing();
+        let asked = Instant::now();
+        while self.playback_control.playing().is_some() && asked.elapsed() < Duration::from_secs(2)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.dispatcher
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -821,6 +843,24 @@ impl Server {
                 return Ok(result);
             }
             ("POST", "/api/brightness/computer") => return self.set_brightness(&req.body),
+            ("POST", "/api/record/start") => {
+                // Otherwise a sequence and the user would type at the same time.
+                self.playback_control.stop_playing();
+                return self.recording.start(self.native, &req.body);
+            }
+            ("GET", "/api/pointer") => {
+                let (x, y) = if self.native {
+                    hub_win32::input::pointer().ok_or((503, "no pointer"))?
+                } else {
+                    (640, 360)
+                };
+                return Ok(json!({"x": x, "y": y}));
+            }
+            ("GET", "/api/record") => return Ok(self.recording.look()),
+            ("POST", "/api/record/stop") => return self.recording.stop(),
+            ("POST", "/api/play/stop") => {
+                return Ok(json!({"stopped": self.playback_control.stop_playing()}));
+            }
             ("GET", "/api/apps") => return Ok(self.apps()),
             ("POST", "/api/apps/icon") => return self.app_icon(&req.body),
             ("GET", "/api/media/now-playing") => return Ok(self.now_playing.to_json()),
@@ -1044,7 +1084,16 @@ impl Server {
         json!({"events": activity::describe(&self.activity), "volume": volume,
             "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
             "dark": self.backlight.is_dark(), "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
-            "knob_modes": self.knob_modes()})
+            "knob_modes": self.knob_modes(), "playing": self.playing(),
+            "ended": self.playback_control.ended()})
+    }
+
+    /// The sequence that runs on its own, and the key that has started it.
+    fn playing(&self) -> Value {
+        let playing = self.playback_control.playing();
+        playing.map_or(Value::Null, |(control, name)| {
+            json!({"name": name, "model": control.model, "control_index": control.index})
+        })
     }
 
     /// The page that is in use, as far as it is known without waiting for a macro.
@@ -1702,6 +1751,24 @@ fn validate_app_action(action: &ActionKind) -> Result<(), (u16, &'static str)> {
     }
 }
 
+/// Most parts in the library of the user.
+const MAX_PARTS: usize = 100;
+
+fn validate_steps(steps: &[SequenceStep]) -> Result<(), (u16, &'static str)> {
+    for step in steps {
+        match step {
+            SequenceStep::Action(action) => validate_app_action(action)?,
+            SequenceStep::Input(InputStep::KeyDown(key) | InputStep::KeyUp(key))
+                if hub_win32::keys::key_name_to_vk(key).is_none() =>
+            {
+                return Err((400, "unknown key"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     if config.schema_version != 1
         || config.profiles.is_empty()
@@ -1720,6 +1787,13 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         |one: &hub_flow::PictureTurn| one.turns < 4 && hub_hal::display_size(&one.model).is_some();
     if !(config.picture_turns.iter()).all(|one| fits(one) && turned.insert(&one.model)) {
         return Err((400, "invalid direction of the pictures"));
+    }
+    let mut parts = std::collections::HashSet::new();
+    for part in &config.snippets {
+        if !part.is_possible() || !parts.insert(&part.id) || parts.len() > MAX_PARTS {
+            return Err((400, "invalid or duplicate part of a sequence"));
+        }
+        validate_steps(&part.steps)?;
     }
     let mut ids = std::collections::HashSet::new();
     for profile in &config.profiles {
@@ -1750,17 +1824,9 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
                 }
                 hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
                 hub_flow::BindingAction::Sequence(sequence) => {
-                    // Inspect the existing sequence JSON without a new macros dependency.
-                    let value =
-                        serde_json::to_value(sequence).map_err(|_| (400, "invalid sequence"))?;
-                    if let Some(steps) = value["steps"].as_array() {
-                        for step in steps {
-                            if let Some(action) = step.get("action") {
-                                let action: ActionKind = serde_json::from_value(action.clone())
-                                    .map_err(|_| (400, "invalid action"))?;
-                                validate_app_action(&action)?;
-                            }
-                        }
+                    validate_steps(sequence.steps())?;
+                    if sequence.with_parts(&config.snippets).is_err() {
+                        return Err((400, "a part of a sequence is missing or it is too long"));
                     }
                 }
             }
@@ -1820,6 +1886,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
         "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
+        "/steps.js" => (SCRIPT, include_bytes!("../../../app/steps.js")),
         "/song.js" => (SCRIPT, include_bytes!("../../../app/song.js")),
         "/wall.js" => (SCRIPT, include_bytes!("../../../app/wall.js")),
         "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),

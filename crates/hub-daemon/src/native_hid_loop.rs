@@ -38,6 +38,12 @@ struct QueuedTarget {
 }
 impl EventTarget for QueuedTarget {
     fn emit(&mut self, event: ControlEvent) {
+        if let ControlEvent::KeyPress(control) | ControlEvent::EncoderPress(control) = &event {
+            // The key that has started a sequence stops it, whatever else waits or it could do.
+            if self.control.stop_playing_of(control).is_some() {
+                return;
+            }
+        }
         if let ControlEvent::DeviceDisconnected { device_id } = &event {
             // Cancel sleeping sequences without waiting for the dispatcher mutex.
             self.control.on_device_disconnected(device_id);

@@ -3,7 +3,7 @@
 //! Strictly decoupled from USB HID details: routes semantic `ControlEvent`s to `ActionKind`s.
 
 use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
-use hub_macros::{RunStatus, SequenceRunner, SequenceStep};
+use hub_macros::{ActionSequence, CancelToken, RunStatus, SequenceRunner, SequenceStep, Snippet};
 mod gestures;
 mod playback;
 pub use gestures::{DetectedPress, GestureDetector, DOUBLE_PRESS_WINDOW, LONG_PRESS_DURATION};
@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
@@ -440,6 +441,9 @@ pub struct AppConfig {
     /// How the pictures of a kind of module are turned, where the user has said so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub picture_turns: Vec<PictureTurn>,
+    /// Parts that the sequences of the user share.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snippets: Vec<Snippet>,
 }
 
 /// Quarter turns clockwise before a picture is sent, instead of those that follow from how the
@@ -499,6 +503,7 @@ impl AppConfig {
                 back_to_first: false,
             }],
             picture_turns: Vec::new(),
+            snippets: Vec::new(),
         }
     }
 
@@ -549,7 +554,21 @@ impl AppConfig {
         bindings.any(|b| b.picture.is_some() || b.moved_picture.is_some())
     }
 
+    /// Every sequence with the shared parts put in, so that it can leave this computer. A part
+    /// that is missing stays as it is; it does nothing.
+    pub fn put_parts_in(&mut self) {
+        let library = std::mem::take(&mut self.snippets);
+        for binding in self.profiles.iter_mut().flat_map(|p| &mut p.bindings) {
+            if let BindingAction::Sequence(sequence) = &mut binding.action {
+                if let Ok(whole) = sequence.with_parts(&library) {
+                    *sequence = whole;
+                }
+            }
+        }
+    }
+
     pub fn mark_imported(&mut self) {
+        self.put_parts_in();
         for profile in &mut self.profiles {
             for binding in &mut profile.bindings {
                 // The file with the picture stays on the computer it belongs to.
@@ -669,7 +688,11 @@ pub struct FlowDispatcher<B: ActionBackend> {
     second: HashSet<(String, ControlId, Option<Gesture>)>,
     /// The use that a knob is in now, by set of keys. Without an entry it is the first one.
     modes: HashMap<(String, ModuleModel, u8), u8>,
+    player: Option<Player>,
 }
+
+/// Runs a sequence that takes longer on a thread of its own, until it ends or the token says so.
+pub type Player = Arc<dyn Fn(ActionSequence, CancelToken) + Send + Sync>;
 
 impl<B: ActionBackend> FlowDispatcher<B> {
     pub fn new(config: AppConfig, backend: B) -> Self {
@@ -685,6 +708,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             slides: HashMap::new(),
             second: HashSet::new(),
             modes: HashMap::new(),
+            player: None,
         }
     }
 
@@ -693,6 +717,25 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             self.release_all_held();
         }
         self.control.set_mode(mode);
+    }
+
+    pub fn set_player(&mut self, player: Player) {
+        self.player = Some(player);
+    }
+
+    /// For a sequence that runs elsewhere: what only the dispatcher can do.
+    pub fn change_page(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
+        self.release_all_held();
+        let mut backend = playback::ProfileBackend {
+            backend: &mut self.backend,
+            config: &mut self.config,
+            fallback: &mut self.fallback,
+            automatic: &mut self.automatic,
+            reports: &mut Vec::new(),
+            steps: &[],
+            cursor: 0,
+        };
+        backend.execute(action)
     }
 
     pub fn backend(&self) -> &B {
@@ -893,7 +936,15 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                 }
                 return Ok(None);
             }
-            ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => (cid, true),
+            ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => {
+                if let Some(name) = self.control.stop_playing_of(cid) {
+                    return Ok(Some(ActionOutcome {
+                        executed: true,
+                        summary: format!("「{name}」停下來了"),
+                    }));
+                }
+                (cid, true)
+            }
             ControlEvent::EncoderRotate { control, .. }
             | ControlEvent::RollerMove { control, .. } => (control, false),
             ControlEvent::FaderMove { control, percent } => {
@@ -974,7 +1025,8 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                 .iter()
                 .any(|step| matches!(step, SequenceStep::Action(action) if changes_page(action))),
         };
-        let outcome = self.execute_action(control, binding.action, hold, cancel)?;
+        let outcome =
+            self.execute_action(control, (&binding.label, binding.action), hold, cancel)?;
         // One that did not work is tried again.
         if let Some(place) = turn {
             if !self.second.remove(&place) {
@@ -1008,7 +1060,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     fn execute_action(
         &mut self,
         control: &ControlId,
-        action: BindingAction,
+        (label, action): (&str, BindingAction),
         hold: bool,
         cancel: &hub_macros::CancelToken,
     ) -> Result<Option<ActionOutcome>, FlowError> {
@@ -1038,6 +1090,26 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             }
             BindingAction::Sequence(sequence) => {
                 self.release_all_held();
+                let sequence = (sequence.with_parts(&self.config.snippets))
+                    .map_err(|_| ActionError::ExecutionFailed("這個組合用到的片段不見了".into()))?;
+                if let (Some(player), false) = (&self.player, sequence.is_short()) {
+                    let name = if label.is_empty() {
+                        sequence.name()
+                    } else {
+                        label
+                    };
+                    let summary = match self.control.start_playing(control, name) {
+                        Some(token) => {
+                            player(sequence.clone(), token);
+                            format!("「{name}」開始了，再按一次就停")
+                        }
+                        None => format!("「{name}」還在執行"),
+                    };
+                    return Ok(Some(ActionOutcome {
+                        executed: true,
+                        summary,
+                    }));
+                }
                 let mut backend = playback::ProfileBackend {
                     backend: &mut self.backend,
                     config: &mut self.config,

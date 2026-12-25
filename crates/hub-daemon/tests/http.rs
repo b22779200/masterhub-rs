@@ -2731,13 +2731,15 @@ fn output_switch_and_every_volume_target_are_saved_and_simulated() {
 fn recorder_in_the_page_keeps_the_limits_and_key_names_of_the_engine() {
     let page = include_str!("../../../app/app.js");
     let limits = format!(
-        "const recordLimits = {{ steps: {}, sequenceSteps: {}, delayMs: {}, totalDelayMs: {} }};",
-        hub_macros::MAX_STEPS,
+        "const recordLimits = {{ sequenceSteps: {}, delayMs: {}, totalDelayMs: {}, rounds: {}, nesting: {} }};",
         hub_macros::MAX_SEQUENCE_STEPS,
         hub_macros::MAX_DELAY_MS,
-        hub_macros::MAX_TOTAL_DELAY_MS
+        hub_macros::MAX_TOTAL_DELAY_MS,
+        hub_macros::MAX_ROUNDS,
+        hub_macros::MAX_NESTING
     );
-    assert!(page.contains(&limits), "{limits}");
+    let steps = include_str!("../../../app/steps.js");
+    assert!(steps.contains(&limits), "{limits}");
     let table = page
         .split_once("const keyNames = {")
         .and_then(|(_, rest)| rest.split_once('}'))
@@ -2751,6 +2753,76 @@ fn recorder_in_the_page_keeps_the_limits_and_key_names_of_the_engine() {
     for name in names.chain(["Ctrl", "Shift", "Alt", "Win"]) {
         assert!(hub_win32::keys::key_name_to_vk(name).is_some(), "{name}");
     }
+}
+
+/// Parts from the library, repeating, keys that stay down and the mouse.
+#[test]
+fn a_sequence_can_hold_repeat_and_share_parts() {
+    let mut f = Fixture::new(false);
+    let (_, first) = f.request("GET", "/api/config", Value::Null);
+    let with = |steps: Value, parts: Value| {
+        let mut config = first.clone();
+        config["snippets"] = parts;
+        config["profiles"][0]["bindings"] = json!([{"model":"M4315","control_index":0,
+            "label":"走路","action":{"name":"x","repeat":0,"steps":steps}}]);
+        config
+    };
+    let part = |steps: Value| json!([{"id":"walk","name":"走一步","steps":steps}]);
+    let walk = json!([{"input":{"key_down":"W"}},{"delay_ms":20},{"input":{"key_up":"W"}},
+        {"input":{"click":{"button":"left","count":2,"at":[5,-7]}}}]);
+    let use_it = json!([{"repeat":2},{"snippet":"walk"},{"repeat_end":{}}]);
+    for (steps, parts) in [
+        (json!([{"snippet":"gone"}]), part(walk.clone())),
+        (json!([{"repeat":2}]), json!([])),
+        (json!([{"input":{"key_down":"Nope"}}]), json!([])),
+        (json!([{"input":{"wheel":0}}]), json!([])),
+        (json!([]), part(json!([{"snippet":"walk"}]))),
+        (json!([]), part(json!([{"input":{"key_up":"Nope"}}]))),
+    ] {
+        let config = with(steps, parts);
+        assert_eq!(
+            f.request("PUT", "/api/config", config.clone()).0,
+            400,
+            "{config}"
+        );
+    }
+    let (status, saved) = f.request("PUT", "/api/config", with(use_it, part(walk.clone())));
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["snippets"][0]["steps"], walk);
+    // What leaves this computer brings all of its steps.
+    let (_, shared) = f.request("GET", "/api/config/export", Value::Null);
+    let text = shared.to_string();
+    assert!(
+        text.contains("key_down") && !text.contains("snippet"),
+        "{text}"
+    );
+
+    let press = json!({"model":"M4315","control_index":0});
+    let (_, begun) = f.request("POST", "/api/simulate/event", press.clone());
+    let said = begun["outcomes"][0]["summary"].as_str().unwrap().to_owned();
+    assert_eq!(said, "「走路」開始了，再按一次就停");
+    let (_, now) = f.request("GET", "/api/activity", Value::Null);
+    assert_eq!(now["playing"]["name"], "走路");
+    let (_, stopped) = f.request("POST", "/api/play/stop", json!({}));
+    assert_eq!(stopped["stopped"], "走路");
+    let started = std::time::Instant::now();
+    loop {
+        let (_, now) = f.request("GET", "/api/activity", Value::Null);
+        if now["playing"].is_null() {
+            assert_eq!(now["ended"]["ok"], true);
+            break;
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    let (status, state) = f.request("POST", "/api/record/start", json!({"mouse":true}));
+    assert_eq!((status, &state["recording"]), (200, &json!(true)));
+    let (_, state) = f.request("GET", "/api/record", Value::Null);
+    assert!(state["count"].as_u64() > Some(0) && state.get("events").is_none());
+    let (_, heard) = f.request("POST", "/api/record/stop", json!({}));
+    assert_eq!(heard["events"][0]["kind"], "key");
+    assert_eq!(f.request("POST", "/api/record/stop", json!({})).0, 409);
+    assert_eq!(f.request("GET", "/api/pointer", Value::Null).1["x"], 640);
 }
 
 /// How a key looks, and going back to how everything was before.

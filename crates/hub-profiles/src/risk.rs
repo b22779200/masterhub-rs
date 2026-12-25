@@ -23,6 +23,8 @@ pub enum RiskKind {
     /// Opens the Start menu or a similar Windows box, then confirms with Enter. That can
     /// start any program, although it is made of hotkeys only.
     TypeIntoWindows,
+    /// Holds keys or uses the mouse.
+    HandsOn,
 }
 
 /// One action that needs consent.
@@ -48,9 +50,24 @@ pub(crate) fn assess(action: &BindingAction) -> Vec<RiskyAction> {
         BindingAction::Sequence(sequence) => {
             let mut risks = Vec::new();
             let mut windows_box_open = false;
+            let mut hands_on = false;
             for (index, step) in sequence.steps().iter().enumerate() {
-                let SequenceStep::Action(action) = step else {
-                    continue;
+                let action = match step {
+                    SequenceStep::Action(action) => action,
+                    SequenceStep::Input(_) if !hands_on => {
+                        hands_on = true;
+                        risks.push(RiskyAction {
+                            step: Some(index + 1),
+                            kind: RiskKind::HandsOn,
+                            action: LocalizedText::new(
+                                "會按住按鍵或操作滑鼠，等於有人在動這台電腦",
+                                "Holds keys or uses the mouse, as if somebody sat at this computer",
+                            ),
+                            target: plain(sequence.name()),
+                        });
+                        continue;
+                    }
+                    _ => continue,
                 };
                 let step = Some(index + 1);
                 risks.extend(assess_one(action, step));

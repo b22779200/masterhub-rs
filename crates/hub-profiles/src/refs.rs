@@ -24,11 +24,12 @@ pub(crate) fn map_actions<E: From<MacroError>>(
                 .map(|step| {
                     Ok(match step {
                         SequenceStep::Action(action) => SequenceStep::Action(change(action)?),
-                        SequenceStep::DelayMs(ms) => SequenceStep::DelayMs(*ms),
+                        other => other.clone(),
                     })
                 })
                 .collect::<Result<_, E>>()?;
-            let mut changed = ActionSequence::new(sequence.name(), steps)?;
+            let mut changed =
+                ActionSequence::new(sequence.name(), steps)?.repeated(sequence.repeat())?;
             if awaiting {
                 // The only way to set the flag is an import, which works it out again.
                 changed = ActionSequence::import_json(&changed.to_json()?)?;

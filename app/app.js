@@ -5,6 +5,7 @@ import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
 import { SPEEDS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, delayOf, framesOf, makeWall, coverOf } from './wall.js';
 import { followSong, placeSong } from './song.js';
+import { recordLimits, BUTTONS, totalDelay, doesSomething, levels, endOf, moved, without, unpack, actionsIn, stepText, stepIcon, withoutStop, arrange, fitting } from './steps.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -28,7 +29,7 @@ let devices = [], devicesKnown = false, detected = null, trayPaused = false, pro
 // `places`: where the engine says the modules sit, by model; empty while it does not know.
 let places = {}, standing;
 let { layout, repaired } = loadLayout(), layoutBefore = null, layoutStored = true;
-const ui = { adv: false, mode: 'edit', view: 'home', sel: null, way: null, moment: false, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null };
+const ui = { adv: false, mode: 'edit', view: 'home', sel: null, way: null, moment: false, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null, part: null, after: null };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
 let pc = newComputer(), turns = {}, faders = {}, log = [];
 // The user's own pictures by name, `null` while one is missing, and `cut` for the one that is being cut.
@@ -109,8 +110,8 @@ function status(text, error = false, saved = false) {
 /* ---------- saving: shown at once, sent one at a time, reported as saved only after the engine says so ---------- */
 const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
-const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns) });
-const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns]);
+const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets) });
+const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets]);
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
 function change(edit, { typing = null, select = false, delay = 0, always = false, raw = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
@@ -160,6 +161,7 @@ function undo() {
   cut = null; const before = undoStack.pop(), active = config.active_profile_id;
   config.profiles = before.profiles;
   if (before.turned) config.picture_turns = before.turned; else delete config.picture_turns;
+  if (before.parts) config.snippets = before.parts; else delete config.snippets;
   if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
   queueSave(); refresh(); renderPanel(); toast('已復原');
@@ -207,12 +209,6 @@ function bindFader(what) {
   accept(action, false); toast('設好了，推到哪裡就是多少');
 }
 const sequenceOf = action => ({ name: '一鍵連發', steps: action ? [{ action }] : [], awaiting_import_consent: false });
-const tooLong = steps => steps.length > recordLimits.sequenceSteps || totalDelay(steps) > recordLimits.totalDelayMs;
-function editSteps(edit) {
-  const action = structuredClone(find(acting()).action); edit(action.steps);
-  if (tooLong(action.steps)) { status('步驟太多，或等待加起來超過五分鐘。請減少一些再試。', true); return false; }
-  editAction(acting(), action); renderPanel(); return true;
-}
 function choose(block) {
   const current = find(acting()), adding = ui.step === 'add';
   if (block.id === 'sequence') { bind(acting(), sequenceOf(current && !current.action.steps ? current.action : null), current?.label || '連續動作'); ui.picking = false; return renderPanel(); }
@@ -234,7 +230,7 @@ function choose(block) {
 function accept(action, adding) {
   const { swap } = ui;
   ui.pending = null; ui.picking = false; ui.step = null; ui.swap = null;
-  if (adding) editSteps(steps => { if (swap === null) steps.push({ action }); else steps[swap] = { action }; });
+  if (adding) { if (swap === null) { addSteps({ action }); ui.step = null; renderPanel(); } else editSteps(steps => { steps[swap] = { action }; }); }
   else {
     const targetId = acting(), picId = pictured();
     bind(targetId, action);
@@ -504,8 +500,8 @@ function renderControl(box) {
     const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
     editAction(acting(), next); if (redraw) renderPanel(); else touchHeader();
   }, $('fields'));
-  else if (ui.adv) renderSteps($('fields'), b);
-  else $('fields').innerHTML = `<p>${b.action.steps.map(s => s.action ? esc(describe(s.action, config)) : waitText(s.delay_ms)).join(' → ') || '還沒有步驟'}</p><button class="line wide" data-do="level:adv">到進階改步驟</button>`;
+  else if (ui.adv) renderSteps($('fields'));
+  else $('fields').innerHTML = `<p>${b.action.steps.slice(0, 12).map(s => esc(stepText(s, config))).join(' → ') + (b.action.steps.length > 12 ? ` …共 ${b.action.steps.length} 步` : '') || '還沒有步驟'}</p><button class="line wide" data-do="level:adv">到進階改步驟</button>`;
   if (HAS_SCREEN.includes(model)) renderPicture(editor, ui.moment && way ? faceFor(acting()) : face, pictured(), way);
   editor.append(make('div', { className: 'row-buttons' }, Object.assign(make('button', { className: 'danger', textContent: way ? `清空「${way}」` : '清空這顆' }), { onclick: () => { change(next => editControl(pageOf(next).bindings, acting(), next, all => all.splice(all.indexOf(bindingOf(all, acting(), next)), 1))); ui.picking = false; renderPanel(); toast('清空了，按「復原」可以拿回來'); } })));
 }
@@ -621,9 +617,9 @@ async function applyAppIcon(id, program, silent = false) {
     if (!silent) toast('已套用程式的真正圖示！');
   } catch (error) { if (!silent) toast(`抓取程式圖示失敗：${error.detail || error.message}`); }
 }
-function hotkeyFields(get, edit, field, box) {
+function hotkeyFields(get, edit, field, box, what = '按鍵（用 + 隔開）') {
   const listen = make('button', { className: 'line wide', textContent: '直接按鍵盤' });
-  const input = field('按鍵（用 + 隔開）', make('input', { value: get().keys.join(' + '), placeholder: '例如 Ctrl + Shift + M', autocomplete: 'off', spellcheck: false }), 'keys');
+  const input = field(what, make('input', { value: get().keys.join(' + '), placeholder: '例如 Ctrl + Shift + M', autocomplete: 'off', spellcheck: false }), 'keys');
   input.onchange = () => edit(next => { next.keys = input.value.split('+').map(k => k.trim()).filter(Boolean); });
   listen.onclick = () => {
     const ears = new AbortController(), options = { capture: true, signal: ears.signal };
@@ -711,33 +707,193 @@ function audioRefresh(box) {
 }
 
 /* ---------- several things in a row ---------- */
-function renderSteps(box, b) {
-  const mine = drawing, { steps } = b.action, list = make('ol', { className: 'steps' });
-  box.append(make('p', { textContent: '由上往下，一件一件做。點一步可以改內容。' }), list);
+// The library of parts can be opened from any sequence; then the list below shows the part and not the key.
+const placeNow = () => `${pageId()}|${acting()}`;
+const partNow = () => ui.part?.at === placeNow() ? config.snippets?.find(part => part.id === ui.part.id) : undefined;
+const stepsNow = () => partNow()?.steps || find(acting()).action.steps;
+function saveSteps(steps) {
+  const part = partNow(); if (part) return change(next => { next.snippets.find(p => p.id === part.id).steps = steps; });
+  return editAction(acting(), { ...structuredClone(find(acting()).action), steps });
+}
+const tooLong = steps => steps.length > recordLimits.sequenceSteps || totalDelay(steps) > recordLimits.totalDelayMs;
+function editSteps(edit) {
+  const steps = structuredClone(stepsNow()); edit(steps);
+  const wrong = tooLong(steps) ? '步驟太多，或等待加起來超過五分鐘。請減少一些再試。' : levels(steps) ? '' : '重複的一段要有開頭和結尾，最多套四層。';
+  if (wrong) { status(wrong, true); return false; }
+  saveSteps(steps); renderPanel(); return true;
+}
+/** Puts new steps behind the one that is open, or at the end, and opens the first of them. */
+function addSteps(...added) {
+  const at = typeof ui.step === 'number' ? ui.step + 1 : ui.after ?? stepsNow().length, was = ui.step; ui.step = at; ui.after = null;
+  if (!editSteps(steps => steps.splice(at, 0, ...added))) { ui.step = was; renderPanel(); }
+}
+const usesPart = id => config.profiles.flatMap(p => p.bindings).filter(b => b.action.steps?.some(step => step.snippet === id)).length;
+function renderSteps(box) {
+  const part = partNow(), { action } = find(acting()), steps = stepsNow(), depth = levels(steps) || [], list = make('ol', { className: 'steps' });
+  if (part) {
+    const top = make('div', { className: 'tip' }), name = make('input', { value: part.name, maxLength: 40, autocomplete: 'off' }); name.dataset.field = 'part-name'; const mine = drawing;
+    name.onchange = () => { const text = name.value.trim(); if (mine === drawing && text) change(next => { next.snippets.find(p => p.id === part.id).name = text; }); };
+    top.append(`正在改一個片段，用到它的 ${usesPart(part.id)} 個組合都會一起變。`, make('label', { className: 'field', textContent: '片段的名字' }, name)); top.insertAdjacentHTML('beforeend', '<div class="row-buttons"><button class="main" data-do="partdone">改好了，回到這顆鍵</button></div>'); box.append(top);
+  } else renderRounds(box, action);
+  box.append(make('p', { textContent: steps.length ? '由上往下，一件一件做。點一步可以改內容，拖左邊的點點可以換順序。' : '還沒有步驟。可以錄一段，或按下面的按鈕自己加。' }), list);
   steps.forEach((step, i) => {
-    const row = make('li'), line = make('div', { className: 'step' }), open = ui.step === i, text = step.action ? describe(step.action, config) : waitText(step.delay_ms);
-    line.innerHTML = `<button class="name" data-do="step:${i}" aria-expanded="${open}">${step.action ? blockChip(blockOf(step.action), 34) : `<span class="wait">${icon('timer', 20)}</span>`}<span>${esc(text)}</span></button><button class="small" data-do="move:${i}:-1" aria-label="第 ${i + 1} 步上移" ${i ? '' : 'disabled'}>↑</button><button class="small" data-do="move:${i}:1" aria-label="第 ${i + 1} 步下移" ${i < steps.length - 1 ? '' : 'disabled'}>↓</button><button class="small" data-do="drop:${i}" aria-label="移除第 ${i + 1} 步">${icon('x', 15)}</button>`;
+    const row = make('li', { className: `in${depth[i] || 0}${step.repeat !== undefined || step.repeat_end ? ' loop' : ''}` }), line = make('div', { className: 'step' }), open = ui.step === i, text = stepText(step, config);
+    line.innerHTML = `<span class="grip" data-grip="${i}" aria-hidden="true">${icon('grip-vertical', 18)}</span><button class="name" data-do="step:${i}" aria-expanded="${open}">${step.action ? blockChip(blockOf(step.action), 34) : `<span class="wait">${icon(stepIcon(step), 20)}</span>`}<span>${esc(text)}</span></button><button class="small" data-do="move:${i}:-1" aria-label="第 ${i + 1} 步上移" ${i ? '' : 'disabled'}>↑</button><button class="small" data-do="move:${i}:1" aria-label="第 ${i + 1} 步下移" ${i < steps.length - 1 ? '' : 'disabled'}>↓</button><button class="small" data-do="drop:${i}" aria-label="${step.repeat !== undefined || step.repeat_end ? '不要重複（裡面的步驟會留著）' : `移除第 ${i + 1} 步`}">${icon('x', 15)}</button>`;
     row.append(line); list.append(row);
     if (!open) return;
     const inside = make('div', { className: 'step-edit' }); row.append(inside);
-    if (!step.action) {
-      const input = make('input', { type: 'number', min: 0, max: recordLimits.delayMs, value: step.delay_ms }); input.dataset.field = 'delay';
-      input.onchange = () => { if (mine !== drawing) return; const ms = Number(input.value); if (input.value === '' || !Number.isInteger(ms) || ms < 0 || ms > recordLimits.delayMs) return void ($('field-error').textContent = '等待時間請填 0 到 60000 毫秒。'); editSteps(all => { all[i] = { delay_ms: ms }; }); };
-      inside.append(make('label', { className: 'field', textContent: '等待多久（毫秒，1000 是一秒）' }, input));
-    } else {
-      actionFields(() => find(acting()).action.steps[i].action, (next, redraw) => {
-        const wrong = problem(next, config); $('field-error').textContent = wrong; if (wrong) return;
-        const action = structuredClone(find(acting()).action); action.steps[i] = { action: next }; editAction(acting(), action); if (redraw) renderPanel(); else { line.querySelector('.name span').textContent = describe(next, config); touchHeader(); }
-      }, inside);
-      const swap = make('button', { className: 'line wide', textContent: '換成別的動作' }); swap.dataset.do = `swap:${i}`; inside.append(swap);
-    }
+    renderStep(inside, step, i, line);
+    if (!step.repeat_end) inside.insertAdjacentHTML('beforeend', `<div class="row-buttons"><button data-do="again:${i}">${icon('copy', 16)}複製這一步</button>${step.repeat === undefined ? `<button data-do="wrap:${i}">${icon('repeat', 16)}重複這一步</button>` : ''}</div>`);
   });
-  const buttons = make('div', { className: 'row-buttons' }); buttons.innerHTML = '<button data-do="step:add">＋ 加一件事</button><button data-do="delay">＋ 等一下</button><button data-do="single">改回只做一件事</button>';
-  box.append(buttons); recorderPanel(box, b);
+  const buttons = make('div', { className: 'row-buttons' }), parts = config.snippets || [];
+  buttons.innerHTML = `${typeof ui.step === 'number' ? `<p class="soft">會加在第 ${ui.step + 1} 步後面：</p>` : ''}<button data-do="step:add">＋ 加一件事</button><button data-do="delay">＋ 等一下</button><button data-do="addstep:key">＋ 按住或放開鍵</button><button data-do="addstep:mouse">＋ 滑鼠</button><button data-do="addstep:repeat">＋ 重複一段</button>${part ? '' : '<button data-do="single">改回只做一件事</button>'}`;
+  box.append(buttons); recorderPanel(box); if (!part) renderParts(box, parts, steps);
 }
-// The same limits as hub-macros.
-const recordLimits = { steps: 256, sequenceSteps: 512, delayMs: 60000, totalDelayMs: 300000 };
-const totalDelay = steps => steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0);
+function renderRounds(box, action) {
+  const now = action.repeat ?? 1, mine = drawing, kind = make('select'), times = make('input', { type: 'number', min: 2, max: recordLimits.rounds, value: now > 1 ? now : 3 }); kind.dataset.field = 'rounds'; times.dataset.field = 'times';
+  for (const [value, text] of [['1', '做一次'], ['n', '重複做幾次'], ['0', '一直重複，再按一次就停']]) kind.append(make('option', { value, textContent: text }));
+  kind.value = now > 1 ? 'n' : String(now);
+  const save = () => {
+    if (mine !== drawing) return; const n = kind.value === 'n' ? Number(times.value) : Number(kind.value); if (!Number.isInteger(n) || n < 0 || n > recordLimits.rounds || kind.value === 'n' && n < 2) return void ($('field-error').textContent = '次數請填 2 到 9999。');
+    const next = structuredClone(find(acting()).action); if (n === 1) delete next.repeat; else next.repeat = n; editAction(acting(), next); renderPanel();
+  };
+  kind.onchange = save; times.onchange = save;
+  box.append(make('label', { className: 'field', textContent: '按一次要做幾遍？' }, kind)); if (now > 1) box.append(make('label', { className: 'field', textContent: '次數' }, times));
+  box.append(make('p', { className: 'soft', textContent: '做到一半時再按同一顆鍵，會馬上停下來，按住的鍵也會全部放開。' }));
+}
+/** What can be changed about one step. */
+function renderStep(box, step, i, line) {
+  const mine = drawing, wrongIf = text => { $('field-error').textContent = text; return !!text; };
+  const field = (text, input, name) => { input.dataset.field = name; box.append(make('label', { className: 'field', textContent: text }, input)); return input; };
+  const pick = (text, name, options, value) => { const select = field(text, make('select'), name); for (const [id, label] of options) select.append(make('option', { value: id, textContent: label })); select.value = value; return select; };
+  const put = next => { if (mine === drawing) editSteps(all => { all[i] = next; }); };
+  const whole = (input, min, max, text) => { const n = Number(input.value); return wrongIf(input.value === '' || !Number.isInteger(n) || n < min || n > max ? text : '') ? null : n; };
+  if (step.delay_ms !== undefined) {
+    const input = field('等待多久（毫秒，1000 是一秒）', make('input', { type: 'number', min: 0, max: recordLimits.delayMs, value: step.delay_ms }), 'delay');
+    input.onchange = () => { const ms = whole(input, 0, recordLimits.delayMs, '等待時間請填 0 到 60000 毫秒。'); if (ms !== null) put({ delay_ms: ms }); };
+  } else if (step.action) {
+    actionFields(() => stepsNow()[i].action, (next, redraw) => {
+      if (wrongIf(problem(next, config))) return;
+      const steps = structuredClone(stepsNow()); steps[i] = { action: next }; saveSteps(steps); if (redraw) renderPanel(); else { line.querySelector('.name span').textContent = describe(next, config); touchHeader(); }
+    }, box);
+    const swap = make('button', { className: 'line wide', textContent: '換成別的動作' }); swap.dataset.do = `swap:${i}`; box.append(swap);
+  } else if (step.repeat !== undefined) {
+    const kind = pick('做幾次？', 'loop', [['n', '做指定的次數'], ['0', '一直重複，再按一次就停']], step.repeat ? 'n' : '0'), times = step.repeat ? field('次數', make('input', { type: 'number', min: 1, max: recordLimits.rounds, value: step.repeat }), 'loop-times') : null;
+    kind.onchange = () => put({ repeat: kind.value === 'n' ? 3 : 0 }); if (times) times.onchange = () => { const n = whole(times, 1, recordLimits.rounds, '次數請填 1 到 9999。'); if (n !== null) put({ repeat: n }); };
+    box.append(make('p', { className: 'soft', textContent: '從這裡到「重複到這裡」中間的步驟會重複。把別的步驟拖進來，就會一起重複。' }));
+  } else if (step.repeat_end) box.append(make('p', { className: 'soft', textContent: '拖這一行，可以改變重複到哪裡為止。' }));
+  else if (step.snippet !== undefined) box.insertAdjacentHTML('beforeend', `<div class="row-buttons"><button data-do="partopen:${esc(step.snippet)}">改這個片段的內容</button><button data-do="unpack:${i}">拆開成一步一步</button></div>`);
+  else renderInput(step, field, pick, put, whole, box);
+}
+function renderInput(step, field, pick, put, whole, box) {
+  const [[kind, what]] = Object.entries(step.input);
+  if (kind === 'key_down' || kind === 'key_up') {
+    const way = pick('要做什麼？', 'way', [['key_down', '按住不放'], ['key_up', '放開']], kind); way.onchange = () => put({ input: { [way.value]: what } });
+    // One key only: the last one of what was pressed.
+    hotkeyFields(() => ({ keys: [what] }), edit => { const next = { type: 'hotkey', keys: [what] }; edit(next); next.keys = next.keys.slice(-1); const wrong = problem(next, config); $('field-error').textContent = wrong; if (!wrong) put({ input: { [kind]: next.keys[0] } }); }, field, box, '哪一個鍵？');
+    if (kind === 'key_down') box.append(make('p', { className: 'soft', textContent: '會按著直到「放開」那一步；整個組合做完或停下來時也一定會放開。' }));
+    return;
+  }
+  const now = kind === 'click' ? `click${what.count}` : kind, button = what.button || 'left', at = kind === 'move_to' ? what : what.at;
+  const build = (way, button, at, notches) => ({ input: way === 'wheel' ? { wheel: notches || -3 } : way === 'move_to' ? { move_to: at || [0, 0] } : { [way.startsWith('click') ? 'click' : way]: { button, ...way.startsWith('click') && { count: Number(way.slice(5)) }, ...at && { at } } } });
+  const way = pick('滑鼠要做什麼？', 'way', [['click1', '點一下'], ['click2', '點兩下'], ['click3', '點三下'], ['button_down', '按住不放'], ['button_up', '放開'], ['move_to', '只移動位置'], ['wheel', '滾輪']], now);
+  way.onchange = () => put(build(way.value, button, at));
+  if (kind === 'wheel') { const n = field('滾幾格？（正數往上，負數往下）', make('input', { type: 'number', min: -100, max: 100, value: what }), 'notches'); n.onchange = () => { const value = whole(n, -100, 100, '請填 -100 到 100，不能是 0。'); if (value) put({ input: { wheel: value } }); else n.value = what; }; return; }
+  if (kind !== 'move_to') {
+    const which = pick('哪一個鍵？', 'button', Object.entries(BUTTONS), button); which.onchange = () => put(build(now, which.value, at));
+    const fixed = pick('在哪裡？', 'where', [['here', '滑鼠當時停在哪就在哪'], ['at', '每次都在同一個位置']], at ? 'at' : 'here'); fixed.onchange = () => put(build(now, button, fixed.value === 'at' ? [0, 0] : null));
+  }
+  if (!at) return;
+  const places = ['左右', '上下'].map((text, n) => field(`${text}（從主螢幕${n ? '上' : '左'}邊算，像素）`, make('input', { type: 'number', value: at[n] }), `at${n}`));
+  for (const input of places) input.onchange = () => { const [x, y] = places.map(p => whole(p, -100000, 100000, '位置請填整數。')); if (x !== null && y !== null) put(build(now, button, [x, y])); };
+  const take = make('button', { className: 'line wide', textContent: '3 秒後，用滑鼠停的位置' }); box.append(take);
+  take.onclick = async () => {
+    for (let left = 3; left; left--) { take.textContent = `把滑鼠移到要點的地方… ${left}`; await new Promise(go => setTimeout(go, 1000)); if (!take.isConnected) return; }
+    try { const { x, y } = await api('pointer'); put(build(now, button, [x, y])); toast(`位置是（${x}, ${y}）`); } catch { take.textContent = '沒有抓到，再按一次試試'; }
+  };
+}
+/** The library: parts that several keys can use. */
+function renderParts(box, parts, steps) {
+  const panel = make('section', { className: 'recorder' }); panel.setAttribute('aria-label', '片段庫');
+  panel.innerHTML = `<h3>片段庫</h3><p>把常用的幾步存成片段，就能放進別的組合。改一次，用到它的地方全部跟著變。</p>${parts.length ? `<ul class="plain">${parts.map(part => `<li class="tall"><span><b>${esc(part.name)}</b>　${part.steps.filter(doesSomething).length} 件事，${usesPart(part.id) ? `${usesPart(part.id)} 個組合在用` : '還沒有組合用到'}</span><span class="gap"></span><button data-do="partput:${esc(part.id)}">放進來</button><button data-do="partopen:${esc(part.id)}">改內容</button><button data-do="partdrop:${esc(part.id)}">刪除</button></li>`).join('')}</ul>` : ''}`;
+  if (steps.length) {
+    const name = make('input', { maxLength: 40, autocomplete: 'off', placeholder: '例如 匯出影片' }); name.dataset.field = 'new-part';
+    const save = make('button', { textContent: '把上面的步驟存成片段', onclick: () => savePart(name.value.trim()) }); name.onkeydown = event => { if (event.key === 'Enter') save.click(); };
+    panel.append(make('label', { className: 'field', textContent: '新片段的名字' }, name), make('div', { className: 'row-buttons' }, save));
+  }
+  box.append(panel);
+}
+function savePart(name) {
+  if (!name) { $('panel').querySelector('[data-field="new-part"]')?.focus(); return toast('先幫這個片段取個名字'); }
+  if ((config.snippets?.length || 0) >= 100) return toast('片段最多 100 個，請先刪掉不用的');
+  const steps = unpack(stepsNow(), config.snippets), id = `part-${Date.now().toString(36)}`; if (tooLong(steps)) return toast('步驟太多，不能存成一個片段');
+  ui.step = null;
+  change(next => { (next.snippets ??= []).push({ id, name, steps: structuredClone(steps) }); editBinding(next, acting(), b => { b.action.steps = [{ snippet: id }]; }); }); renderPanel(); toast(`存成片段「${name}」了，這顆鍵現在用的就是它`);
+}
+/** Whatever uses the part gets its steps instead, so that no key does less than before. */
+function dropPart(id) {
+  const part = config.snippets.find(p => p.id === id), used = usesPart(id), open = steps => steps.flatMap(step => step.snippet === id ? structuredClone(part.steps) : [step]), users = config.profiles.flatMap(p => p.bindings).filter(b => b.action.steps);
+  if (users.some(b => tooLong(open(b.action.steps)))) return toast('有組合拆開後會太長，請先把那裡的片段移掉');
+  ui.step = null;
+  change(next => { next.snippets = next.snippets.filter(p => p.id !== id); if (!next.snippets.length) delete next.snippets; for (const b of next.profiles.flatMap(p => p.bindings)) if (b.action.steps) b.action.steps = open(b.action.steps); }, { raw: true });
+  renderPanel(); toast(`刪掉片段「${part.name}」了${used ? '，用到它的組合都保留了原本的步驟' : ''}。按「復原」可以拿回來`);
+}
+/** A step follows the pointer, and a line shows where it would go. */
+function wireSteps() {
+  let taken = null;
+  const show = () => { for (const row of $('panel').querySelectorAll('.steps li')) row.classList.remove('taken', 'before', 'after'); if (!taken?.moved) return; const rows = $('panel').querySelectorAll('.steps li'); rows[taken.from]?.classList.add('taken'); if (taken.to < rows.length) rows[taken.to].classList.add('before'); else rows[rows.length - 1]?.classList.add('after'); };
+  $('panel').addEventListener('pointerdown', event => { const grip = event.target.closest('[data-grip]'); if (!grip || event.button || recording || !connected) return; event.preventDefault(); taken = { from: Number(grip.dataset.grip), to: null, y: event.clientY, moved: false, id: event.pointerId }; });
+  addEventListener('pointermove', event => {
+    if (!taken || event.pointerId !== taken.id || !taken.moved && Math.abs(event.clientY - taken.y) < 5) return;
+    const rows = [...$('panel').querySelectorAll('.steps li')], under = rows.findIndex(row => { const { top, height } = row.getBoundingClientRect(); return event.clientY < top + height / 2; });
+    taken.moved = true; taken.to = under < 0 ? rows.length : under; const { top, bottom } = $('panel').getBoundingClientRect(); if (event.clientY < top + 40) $('panel').scrollTop -= 14; if (event.clientY > bottom - 40) $('panel').scrollTop += 14; show();
+  });
+  const end = event => {
+    if (!taken || event.pointerId !== taken.id) return; const { from, to, moved: far } = taken; taken = null; show(); if (!far || event.type !== 'pointerup') return;
+    if (to === from || to === from + 1) return; const next = moved(stepsNow(), from, to); if (!next) return toast('不能放在那裡：重複的開頭要在結尾前面');
+    ui.step = null; editSteps(steps => steps.splice(0, steps.length, ...next));
+  };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end);
+}
+// How the next recording is made; stays as long as the page is open.
+const recordAs = { mouse: true, exact: false, waits: 'as' };
+/** The engine listens, so it also hears what is done in other windows. Only stopping brings the content here. */
+function recorderPanel(box) {
+  const steps = stepsNow(), panel = make('section', { className: 'recorder' }); panel.setAttribute('aria-label', '錄製動作');
+  const note = make('p', { textContent: '按「開始錄製」後，照平常那樣操作一遍：按鍵盤、點滑鼠、換到別的程式都會記下來。' }); note.setAttribute('role', 'status');
+  const check = (text, name) => { const input = make('input', { type: 'checkbox', checked: recordAs[name] }); input.dataset.field = `record-${name}`; input.onchange = () => { recordAs[name] = input.checked; }; return make('label', { className: 'check' }, input, text); };
+  const waits = make('select', { onchange: () => { recordAs.waits = waits.value; } }); waits.dataset.field = 'record-waits'; for (const [value, text] of [['as', '照我停多久就等多久'], ['even', '每一步之間都等 0.1 秒'], ['none', '不等，越快越好']]) waits.append(make('option', { value, textContent: text })); waits.value = recordAs.waits;
+  const start = make('button', { className: 'main', textContent: '開始錄製' }), stop = make('button', { className: 'main', textContent: '停止並加進步驟', hidden: true }), cancel = make('button', { textContent: '放棄這次錄製', hidden: true });
+  // Keeps every other control still until the recording ends.
+  const hold = on => { recording = on; for (const id of ['top', 'side', 'stage']) $(id).inert = on; for (const e of $('panel').querySelectorAll('button,input,select')) if (e !== stop && e !== cancel) e.disabled = on; start.hidden = on; stop.hidden = cancel.hidden = !on; $('app').classList.toggle('recording', on); };
+  const finish = async (save, how = '', reason = '') => {
+    if (!recording || finish.done) return; finish.done = true;
+    let heard = null; try { heard = (await api('record/stop', 'POST', {})).events; } catch { /* the engine is gone, and with it what it has heard */ }
+    hold(false); renderPanel();
+    if (!save || !heard) return toast(heard ? '已放棄這次錄製，設定沒有變更。' : '錄製中斷了，設定沒有變更。');
+    const all = arrange(native && how ? withoutStop(heard, how) : heard, recordAs), added = fitting(stepsNow(), all);
+    if (!added.length) return toast(all.length ? '步驟已滿，請先移除一些再錄製。' : '沒有錄到動作，設定沒有變更。');
+    ui.step = null; editSteps(now => now.push(...added)); toast(`${reason}錄到 ${added.filter(doesSomething).length} 個動作，已加進步驟。${added.length < all.length ? '後面的放不下，沒有加。' : ''}`);
+  };
+  start.onclick = async () => {
+    if (!connected || recording) return; if (steps.length >= recordLimits.sequenceSteps) return toast('步驟已滿，請先移除一些再錄製。');
+    start.disabled = true; await settled();
+    try { await api('record/start', 'POST', { mouse: recordAs.mouse }); } catch (error) { start.disabled = false; return toast(error.offline ? error.message : 'Windows 不讓這個程式錄製，請再試一次。'); }
+    hold(true); stop.focus();
+    while (recording && !finish.done) {
+      try {
+        const now = await api('record'); if (finish.done) return;
+        if (now.ended || !now.recording) return void await finish(true, '', { too_long: '錄滿五分鐘，自動停止。', too_many: '動作太多，自動停止。' }[now.ended] || '');
+        note.textContent = `錄製中，已記下 ${now.count} 個動作。在別的程式裡做完後，按 Ctrl + F12 或點螢幕最上面的紅色牌子就會停止。`;
+      } catch { return void await finish(false); }
+      await new Promise(go => setTimeout(go, 400));
+    }
+  };
+  stop.onclick = event => finish(true, event.detail ? 'click' : 'key'); cancel.onclick = () => finish(false);
+  panel.append(make('h3', { textContent: '錄製動作' }), note, check('連滑鼠一起錄', 'mouse'), check('照實記下每個鍵按住多久（玩遊戲、畫圖用；平常不用勾）', 'exact'), make('label', { className: 'field', textContent: '步驟之間要等多久？' }, waits), make('div', { className: 'row-buttons' }, start, stop, cancel),
+    make('p', { className: 'soft', textContent: `${steps.length ? '錄到的步驟會接在現有步驟後面。' : ''}只有按下「開始錄製」到停止之間會記，這段時間螢幕最上面一直有紅色的「正在錄製」；最多五分鐘。滑鼠點的是螢幕上的固定位置，視窗移動了就會點錯地方。請不要錄密碼，錄到的內容會存在設定檔裡。` }));
+  box.append(panel);
+}
 // Browser key codes and the names that hub-win32 can press.
 const keyNames = { Enter: 'Enter', NumpadEnter: 'Enter', Escape: 'Esc', Space: 'Space', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowLeft: 'Left', ArrowUp: 'Up', ArrowRight: 'Right', ArrowDown: 'Down' };
 const signNames = { Semicolon: ';', Equal: '=', Comma: ',', Minus: '-', Period: '.', Slash: '/', Backquote: '`', BracketLeft: '[', Backslash: '\\', BracketRight: ']', Quote: "'", CapsLock: 'CapsLock', NumpadAdd: 'NumAdd', NumpadSubtract: 'NumSubtract', NumpadMultiply: 'NumMultiply', NumpadDivide: 'NumDivide', NumpadDecimal: 'NumDecimal', ...Object.fromEntries([...'0123456789'].map(n => [`Numpad${n}`, `Num${n}`])) };
@@ -749,56 +905,6 @@ function keyName({ key, code }) {
   // Keys that a program sends, MasterHub's own included, can come without a position.
   const id = code || (key === ' ' ? 'Space' : /^[0-9]$/.test(key) ? `Digit${key}` : key);
   return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id] || signNames[id];
-}
-function recorderPanel(box, current) {
-  const steps = current.action.steps, panel = make('section', { className: 'recorder' });
-  panel.setAttribute('aria-label', '按鍵錄製');
-  const show = make('p', { className: 'recorder-keys' }), note = make('p', { textContent: '按「開始錄製」後，直接在鍵盤上照順序按一遍；按了什麼、中間停多久都會記下來。' });
-  note.setAttribute('role', 'status');
-  const start = make('button', { textContent: '開始錄製' }), stop = make('button', { textContent: '停止錄製並儲存', hidden: true }), cancel = make('button', { textContent: '放棄這次錄製', hidden: true });
-  const listeners = new AbortController();
-  let recorded = [], last = null, pending = null, keys = 0;
-  // Keeps every other control still until the recording ends.
-  const hold = on => { recording = on; for (const id of ['top', 'side', 'stage']) $(id).inert = on; for (const e of $('panel').querySelectorAll('button,input,select')) if (!panel.contains(e)) e.disabled = on; $('app').classList.toggle('recording', on); };
-  const finish = (save, reason = '') => {
-    listeners.abort(); hold(false);
-    if (save && keys) editSteps(all => all.push(...recorded)); else renderPanel();
-    toast(!save ? '已放棄這次錄製，設定沒有變更。' : keys ? `${reason}錄到 ${keys} 個按鍵，已加進步驟。` : `${reason}沒有錄到按鍵，設定沒有變更。`);
-  };
-  const add = (names, time) => {
-    const wait = last === null ? 0 : Math.min(Math.round(time - last), recordLimits.delayMs), added = wait > 0 ? [{ delay_ms: wait }] : [];
-    added.push({ action: { type: 'hotkey', keys: names } });
-    if (totalDelay(steps) + totalDelay(recorded) + wait > recordLimits.totalDelayMs) return finish(true, '等待時間合計已滿五分鐘，錄製自動停止。');
-    if (steps.length + recorded.length + added.length > recordLimits.sequenceSteps) return finish(true, '步驟已滿，錄製自動停止。');
-    recorded.push(...added); last = time; keys++;
-    show.textContent = recorded.slice(-9).map(step => step.action ? step.action.keys.join(' + ') : `等 ${step.delay_ms} 毫秒`).join(' → ');
-    note.textContent = `已錄到 ${keys} 個按鍵。`;
-    if (keys >= recordLimits.steps) finish(true, `已錄滿 ${recordLimits.steps} 個按鍵，錄製自動停止。`);
-  };
-  // Runs before the page and the browser see the key.
-  const take = event => { event.preventDefault(); event.stopImmediatePropagation(); };
-  const down = event => {
-    take(event);
-    if (event.repeat) return;
-    if (isModifier(event)) { pending = heldModifiers(event); return; }
-    pending = null;
-    const name = keyName(event);
-    if (!name) { note.textContent = '這個鍵目前不能用，已略過。可以用英文字母、數字列、F1–F24、方向鍵與常用編輯鍵。'; return; }
-    add([...heldModifiers(event), name], event.timeStamp);
-  };
-  // A modifier that was pressed and released by itself is a key of its own.
-  const up = event => { take(event); if (isModifier(event) && pending?.length) { const names = pending; pending = null; add(names, event.timeStamp); } };
-  start.onclick = () => {
-    if (!connected || recording) return;
-    if (steps.length >= recordLimits.sequenceSteps) return toast('步驟已滿，請先移除一些再錄製。');
-    hold(true); start.hidden = true; stop.hidden = cancel.hidden = false; stop.focus(); note.textContent = '錄製中，請開始按鍵。';
-    const options = { capture: true, signal: listeners.signal };
-    addEventListener('keydown', down, options); addEventListener('keyup', up, options); addEventListener('keypress', take, options);
-    addEventListener('blur', () => finish(true, '已離開這個視窗，錄製自動停止。'), { signal: listeners.signal });
-  };
-  stop.onclick = () => finish(true); cancel.onclick = () => finish(false);
-  panel.append(make('h3', { textContent: '按鍵錄製' }), note, show, make('div', { className: 'row-buttons' }, start, stop, cancel), make('p', { className: 'soft', textContent: `${steps.length ? '錄到的步驟會接在現有步驟後面。' : ''}切換到別的視窗就會自動停止並儲存。Ctrl+W、Alt+Tab、Windows 鍵等會先被瀏覽器或 Windows 拿走，請改用「自己指定快捷鍵」。請不要錄密碼。` }));
-  box.append(panel);
 }
 
 /* ---------- pictures on the keys ---------- */
@@ -1120,7 +1226,7 @@ async function pollActivity() {
     await loadValues().catch(() => {});
     if (act.active_profile_id && act.active_profile_id !== config.active_profile_id && before === saves && !dirty && !sending) await look(true);
     if (clicks === useClicks && !usePosts && !trying() && !dirty && !sending) followUses(act);
-    showSent(); showHeard(); paintDeck();
+    showSent(); showHeard(); showPlaying(); paintDeck();
     if (ui.view === 'wall') await loadWall();
   } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
 }
@@ -1136,14 +1242,23 @@ function showHeard() {
   box.hidden = !text; box.classList.toggle('bad', !!fresh && !last.ok);
   if (fresh && last.number !== showHeard.last) { showHeard.last = last.number; if (last.text.startsWith('switched profile to ')) look(false); }
 }
+/** A sequence that the engine runs on its own can be stopped here too. */
+function showPlaying() {
+  const { playing, ended } = activity, box = $('playing'), text = playing ? `正在執行「${playing.name}」` : '';
+  if (box.dataset.text !== text) { box.dataset.text = text; box.innerHTML = text ? `<span>${esc(text)}</span><button data-do="halt">停止</button>` : ''; box.hidden = !text; }
+  if (ended && showPlaying.last !== undefined && ended.number !== showPlaying.last) toast(`「${ended.name}」${ended.text}`);
+  showPlaying.last = ended?.number ?? 0;
+}
 setInterval(pollActivity, 1000);
 
 /* ---------- trying: happens in this page only and never calls the engine ---------- */
 let run = 0, bubbleTimer = 0, flash = null;
+// The sequence that is being tried; the same key stops it.
+let looping = null;
 const setMode = mode => {
   if (recording || !connected || ui.mode === mode) return;
   closeCut();
-  run++; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null; ui.ask = null; ui.placing = null;
+  run++; looping = null; ui.mode = mode; pc = newComputer(); turns = {}; faders = {}; log = []; ui.pending = null; ui.step = null; ui.ask = null; ui.placing = null;
   ui.tryPage = config.active_profile_id; $('bubble').classList.remove('on'); refresh(); renderPanel(true);
 };
 function report(way, who, text) {
@@ -1161,18 +1276,27 @@ async function runBinding(id) {
   const { model, way } = parseCid(id), b = find(id), at = model === 'M005S' ? faders[id] ?? 50 : undefined, level = model === 'M131E' && way && !(way === 'press' && several(id)) && movedLevel(page().bindings, way), who = way ? `${controlName(id)}${wayName(model, way)}` : b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
   if (way && model === 'M131E' && b) { const mine = flash = { id: cid(model, 0), way }; setTimeout(() => { if (flash === mine) { flash = null; paintDeck(); } }, 1500); }
   if (way === 'press' && several(id)) { const { index } = parseCid(id), p = rawPage(); (pc.uses ??= {})[useKey(p.id, model, index)] = (usesOn(p)(model, index) + 1) % modesOf(p.bindings, model, index); return done(`旋鈕現在是「${find(cid(model, index))?.label || ''}」`); }
+  if (looping?.id === id) { looping = null; return done('停下來了'); }
   if (!b) return done(way ? `${wayName(model, way)}還沒設定` : '這顆還沒設定');
   if (awaiting(b)) return done('匯入的設定還沒允許，不會執行');
   pc.page = pageId();
   let whole = b.action; if (whole.type === 'alternate') { const turn = `${pageId()}|${id}`; pc.second ??= {}; whole = (pc.second[turn] = !pc.second[turn]) ? whole.first : whole.second; }
-  const act = action => { const result = simulate(action, pc, config, at); if (level && flash) { const number = Number(result.text.match(/(\d+)%$/)?.[1]); if (!Number.isNaN(number)) flash.reading = levelReading(level === 'volume' ? '音量' : '亮度', number); } if (result.page && trying()) pc.page = ui.tryPage = result.page; done(result.text); return result; }, home = () => { const p = page(); if (trying() && mine === run && model === 'M4315' && p?.page_of && p.back_to_first && !(b.action.steps?.map(s => s.action) || [b.action]).some(a => a && /^(switch_profile|key_page)$/.test(a.type))) { ui.tryPage = p.page_of; refresh(); } };
+  const act = action => { const result = simulate(action, pc, config, at); if (level && flash) { const number = Number(result.text.match(/(\d+)%$/)?.[1]); if (!Number.isNaN(number)) flash.reading = levelReading(level === 'volume' ? '音量' : '亮度', number); } if (result.page && trying()) pc.page = ui.tryPage = result.page; done(result.text); return result; }, home = () => { const p = page(); if (trying() && mine === run && model === 'M4315' && p?.page_of && p.back_to_first && !actionsIn(b.action, config.snippets).some(a => /^(switch_profile|key_page)$/.test(a.type))) { ui.tryPage = p.page_of; refresh(); } };
   if (!b.action.steps) { act(whole); return home(); }
   if (!b.action.steps.length) return done('還沒有步驟');
-  for (const step of b.action.steps) {
-    if (step.action) { if (act(step.action).stop) return; await new Promise(go => setTimeout(go, 350)); }
+  const me = looping = { id }, over = () => mine !== run || looping !== me, steps = unpack(b.action.steps, config.snippets), rounds = [{ first: 0, left: b.action.repeat ?? 1 }];
+  for (let at = 0; ; at++) {
+    const step = steps[at];
+    if (!step || step.repeat_end) {
+      const round = rounds.at(-1); if (round.left !== 1) { if (round.left) round.left--; at = round.first - 1; } else { rounds.pop(); if (!step) break; }
+      if (round.left !== 1 || step) await new Promise(go => setTimeout(go, 10));
+    } else if (step.repeat !== undefined) rounds.push({ first: at + 1, left: step.repeat });
+    else if (step.action) { if (act(step.action).stop) break; await new Promise(go => setTimeout(go, 350)); }
+    else if (step.input) { done(`${stepText(step, config)}（只是示範）`); await new Promise(go => setTimeout(go, 350)); }
     else { done(waitText(step.delay_ms)); await new Promise(go => setTimeout(go, step.delay_ms)); }
-    if (mine !== run) return;
+    if (over()) return;
   }
+  looping = null;
   home();
 }
 function renderTry(box) {
@@ -1401,7 +1525,7 @@ function saveRule(value) {
 $('page-name').onchange = () => { const name = $('page-name').value.trim(); if (name) change(next => { next.profiles.find(p => p.id === setOf(next, next.active_profile_id)).name = name === '我的日常' ? 'Default' : name; }); renderPanel(); };
 $('page-delete').onclick = () => {
   if (setsOf(config).length < 2) return;
-  const gone = setOf(config, config.active_profile_id), name = pageName(config.profiles.find(p => p.id === gone)), used = config.profiles.some(p => setOf(config, p.id) !== gone && p.bindings.some(b => (b.action.steps?.map(s => s.action) || [b.action]).some(a => a?.type === 'switch_profile' && a.profile_id === gone)));
+  const gone = setOf(config, config.active_profile_id), name = pageName(config.profiles.find(p => p.id === gone)), used = config.profiles.some(p => setOf(config, p.id) !== gone && p.bindings.some(b => actionsIn(b.action, config.snippets).some(a => a.type === 'switch_profile' && a.profile_id === gone)));
   change(next => { next.profiles = next.profiles.filter(p => p.id !== gone && p.page_of !== gone); next.active_profile_id = next.profiles[0].id; }, { select: true });
   renderPanel(); toast(`已刪除「${name}」。${used ? '有按鍵原本會換到這一組，現在不會有作用。' : '按「復原」可以拿回來。'}`);
 };
@@ -1422,7 +1546,7 @@ $('leave-foreground').onclick = () => foreground(null);
 function adopt(latest) {
   if (confirmed && latest.revision !== confirmed.revision) undoStack.length = 0;
   confirmed = latest; config = structuredClone(latest); ui.pending = null; ui.step = null; refresh(); renderPanel();
-  if (config.profiles.some(p => p.bindings.some(b => (b.action.steps?.map(step => step.action) || [b.action]).some(a => a?.type === 'launch_app')))) quietly(loadApps());
+  if (config.profiles.some(p => p.bindings.some(b => actionsIn(b.action, config.snippets).some(a => a.type === 'launch_app')))) quietly(loadApps());
   loadImages().then(() => quietly(sendFaces(config.profiles)));
 }
 function engineDown() { if (!connected) return; connected = false; run++; ui.mode = 'edit'; refresh(); lock(busy); }
@@ -1795,11 +1919,20 @@ const DO = {
   fit: how => { Object.assign(cut, { whole: how === 'whole', zoom: 1, x: 0, y: 0 }); cutChanged(); renderPanel(); },
   usual: () => { clearTimeout(cutTimer); cut = null; change(next => editBinding(next, pictured(), b => { delete b[parseCid(pictured()).way ? 'moved_picture' : 'picture']; })); renderPanel(); toast('換回預設圖示了，按「復原」可以拿回來'); },
   resend: async () => { try { await api('pictures/resend', 'POST', {}); } catch (error) { return toast(error.message); } setTimeout(pollActivity, 350); },
-  once: () => { run++; pc = newComputer(); runBinding(acting()); },
+  once: () => { if (looping?.id !== acting()) { run++; looping = null; pc = newComputer(); } runBinding(acting()); },
   swap: i => { ui.swap = Number(i); ui.step = 'add'; ui.query = ''; renderPanel(true); },
-  step: which => { ui.swap = null; ui.step = which === 'add' ? 'add' : ui.step === Number(which) ? null : Number(which); ui.query = ''; renderPanel(which === 'add'); },
-  move: (i, by) => { const from = Number(i), to = from + Number(by); ui.step = null; editSteps(steps => { [steps[from], steps[to]] = [steps[to], steps[from]]; }); },
-  drop: i => { ui.step = null; editSteps(steps => steps.splice(Number(i), 1)); }, delay: () => editSteps(steps => steps.push({ delay_ms: 500 })),
+  step: which => { ui.swap = null; ui.after = which === 'add' && typeof ui.step === 'number' ? ui.step + 1 : null; ui.step = which === 'add' ? 'add' : ui.step === Number(which) ? null : Number(which); ui.query = ''; renderPanel(which === 'add'); },
+  move: (i, by) => {
+    const from = Number(i), steps = stepsNow(), next = moved(steps, from, Number(by) < 0 ? from - 1 : (steps[from].repeat !== undefined ? endOf(steps, from) : from) + 2); ui.step = null;
+    if (!next || next.length !== steps.length) return renderPanel(); editSteps(all => all.splice(0, all.length, ...next));
+  },
+  drop: i => { ui.step = null; editSteps(steps => steps.splice(0, steps.length, ...without(steps, Number(i)))); }, delay: () => addSteps({ delay_ms: 500 }),
+  addstep: kind => addSteps(...{ key: [{ input: { key_down: 'Shift' } }], mouse: [{ input: { click: { button: 'left', count: 1 } } }], repeat: [{ repeat: 3 }, { repeat_end: {} }] }[kind]),
+  again: i => { const from = Number(i), steps = stepsNow(), end = steps[from].repeat !== undefined ? endOf(steps, from) : from; ui.step = end; addSteps(...structuredClone(steps.slice(from, end + 1))); },
+  wrap: i => { const at = Number(i); editSteps(steps => steps.splice(at, 1, { repeat: 3 }, steps[at], { repeat_end: {} })); },
+  unpack: i => { const at = Number(i); ui.step = null; editSteps(steps => steps.splice(at, 1, ...unpack([steps[at]], config.snippets))); },
+  partput: id => addSteps({ snippet: id }), partopen: id => { ui.part = { id, at: placeNow() }; ui.step = null; renderPanel(true); }, partdone: () => { ui.part = null; ui.step = null; renderPanel(true); }, partdrop: dropPart,
+  halt: async () => { try { await api('play/stop', 'POST', {}); } catch { /* engineDown has said so */ } pollActivity(); },
   single: () => { const first = find(acting()).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(acting())); bind(acting(), first); if (keep) editBinding(config, acting(), b => { b.awaiting_import_consent = true; }); renderPanel(); },
   set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; if (set.faces) p.key_faces = structuredClone(set.faces); else delete p.key_faces; }); refreshValues(); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
   put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
@@ -1822,4 +1955,4 @@ document.addEventListener('keydown', event => {
 $('undo').onclick = undo; $('profiles').onchange = () => selectPage($('profiles').value);
 $('undo').innerHTML = `${icon('undo-2', 17)}復原`; $('tool-back').innerHTML = `${icon('arrow-left', 18)}返回`;
 document.body.insertAdjacentHTML('afterbegin', definitions());
-wireStage(); lock(false); refresh(); connect().then(pollActivity);
+wireStage(); wireSteps(); lock(false); refresh(); connect().then(pollActivity);

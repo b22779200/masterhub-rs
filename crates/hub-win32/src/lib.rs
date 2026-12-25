@@ -14,9 +14,11 @@ pub mod coexistence;
 pub mod console;
 pub mod foreground;
 pub mod hid;
+pub mod input;
 pub mod keys;
 pub mod media;
 pub mod privacy;
+pub mod record;
 pub mod sensors;
 pub mod text;
 pub mod transcode;
@@ -36,6 +38,9 @@ use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, MediaCo
 pub struct Win32ActionBackend;
 
 impl ActionBackend for Win32ActionBackend {
+    fn input(&mut self, step: &hub_actions::InputStep) -> Result<(), ActionError> {
+        input::perform(step)
+    }
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
         match action {
             ActionKind::Hotkey { keys } => {

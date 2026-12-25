@@ -15,6 +15,7 @@ mod now_playing;
 mod obs_connection;
 pub mod pictures;
 pub mod pipe_connection;
+mod player;
 mod plugin_inspect;
 mod preview;
 pub mod server;

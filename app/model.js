@@ -264,7 +264,7 @@ export const waitText = ms => ms < 1000 ? `等 ${ms} 毫秒` : `等 ${ms / 1000}
 /** One action in plain words. `model`: where it is, because a fader decides about the level itself. */
 export function describe(action, config, model) {
   const block = blockOf(action);
-  if (action.steps) return `連續做 ${action.steps.filter(step => step.action).length} 件事`;
+  if (action.steps) return `連續做 ${action.steps.filter(step => step.action || step.input || step.snippet !== undefined).length} 件事${action.repeat === 0 ? '，一直重複到再按一次' : action.repeat > 1 ? `，重複 ${action.repeat} 次` : ''}`;
   if (model === 'M005S' && slides(action)) return `${action.type === 'audio' ? `${targetName(action.target)}音量` : '電腦螢幕亮度'}跟著推桿，推到哪裡就是多少`;
   switch (action.type) {
     case 'hotkey': return block.id === 'keyboard' ? `按 ${action.keys.join(' + ')}` : block.name;
