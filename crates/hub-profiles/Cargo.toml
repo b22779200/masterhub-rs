@@ -1,0 +1,19 @@
+[package]
+name = "hub-profiles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+hub-actions = { path = "../hub-actions" }
+hub-flow = { path = "../hub-flow" }
+hub-hal = { path = "../hub-hal" }
+hub-integrations = { path = "../hub-integrations" }
+hub-macros = { path = "../hub-macros" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+hub-modules = { path = "../hub-modules" }
