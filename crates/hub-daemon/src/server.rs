@@ -443,16 +443,14 @@ impl Server {
                 self.config.active_profile_id = dispatcher.active_profile_id().into();
             }
             return match req.path.as_str() {
-                "/api/health" => Ok(
-                    json!({"app":"masterhub-rs", "version":env!("CARGO_PKG_VERSION"),
+                "/api/health" => Ok(json!({"version":env!("CARGO_PKG_VERSION"),
                     "mode":if self.native {"native"} else {"virtual"},
                     "dispatch_mode":if self.preview || self.paused {"editing_preview"} else {"active"},
                     "official_software":OfficialSoftwareProbe::scan(),
                     "active_profile_id":self.config.active_profile_id,
                     "native_input_available":self.native_hid_loop.as_ref().is_some_and(NativeHidLoop::is_active),
                     "tray_active":self.native_tray.is_some(),
-                    "foreground_watcher_active":self.foreground_watcher_active()}),
-                ),
+                    "foreground_watcher_active":self.foreground_watcher_active()})),
                 "/api/devices" => {
                     let devices = if self.native {
                         self.native_transport.discover()

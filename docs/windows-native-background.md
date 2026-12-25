@@ -26,6 +26,14 @@ Explorer restart broadcasts re-add the icon. The icon is removed before its
 window is destroyed. Tray creation, message pumping and shutdown belong to
 the same server thread.
 
+`hub-daemon` stays a console program, so `--diagnose` and `--virtual-self-test`
+answer in the terminal. `hub-daemon-background` is a tiny second program without
+a console: it starts the `hub-daemon` next to it with the same arguments and
+`CREATE_NO_WINDOW`, then ends. The sign-in entry uses it, so no black window
+opens that somebody could close by mistake. The start script uses
+`-WindowStyle Hidden` for the same reason. Starting `hub-daemon.exe` directly
+still shows its console, and closing that ends the engine.
+
 Native mode starts two small Rust threads: HID polling and action execution.
 Discovery runs every two seconds, with no-device waits of 250 ms and active
 polling waits of 10 ms. The existing transport bounds each native read and

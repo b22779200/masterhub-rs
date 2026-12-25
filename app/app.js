@@ -458,9 +458,9 @@ function showAutostart(state) {
   // `lock` leaves a control with a boundary switched off.
   input.dataset.boundary = String(state === 'unsupported' || state === 'unknown');
   $('autostart-status').textContent = ({
-    enabled: '已開啟。下次登入時會在背景啟動；如果出現黑色視窗，請縮到最小，不要關閉。',
+    enabled: '已開啟。下次登入時會在背景啟動，不需要保留任何視窗；要結束時，請用右下角的系統匣圖示。',
     disabled: '目前關閉，需要時再自己開啟程式。',
-    outdated: '程式或設定檔換過位置，之前的設定已經不適用。請重新開啟一次；不想使用的話，開啟後再關閉。',
+    outdated: '程式更新過，或程式與設定檔換過位置，之前的設定已經不適用。請重新開啟一次；不想使用的話，開啟後再關閉。',
     unsupported: '這台電腦不支援開機自動啟動。'
   })[state] || '暫時無法確認目前狀態，請按「重新連線」再試。';
 }
