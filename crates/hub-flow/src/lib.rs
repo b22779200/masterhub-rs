@@ -11,6 +11,7 @@ use hub_hal::ModuleModel;
 use hub_modules::{ControlEvent, ControlId};
 pub use playback::{BindingAction, PlaybackControl, StepReport};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,19 @@ pub struct Binding {
     /// Optional alternate picture shown when this key's live state is active (for example, muted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_picture: Option<String>,
+    /// For turning a knob that has several uses, pressing it brings the next one: which use this is
+    /// for, counted from 0.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub mode: u8,
+}
+fn is_first(mode: &u8) -> bool {
+    *mode == 0
+}
+impl Binding {
+    /// Whether it belongs to one use of a knob only.
+    pub fn turns(&self) -> bool {
+        matches!(self.gesture, Some(Gesture::Increase | Gesture::Decrease))
+    }
 }
 
 /// The movements that can do different things on one control.
@@ -69,6 +83,9 @@ pub enum Gesture {
     LongPress,
     /// Two quick presses within the double-press window.
     DoublePress,
+    /// Turning a knob while it is held down.
+    HoldIncrease,
+    HoldDecrease,
 }
 impl Gesture {
     pub fn exists_on(self, model: &ModuleModel) -> bool {
@@ -78,6 +95,11 @@ impl Gesture {
             ModuleModel::M032LE => matches!(self, Self::Increase | Self::Decrease),
             _ => false,
         }
+    }
+
+    /// Only does what it is set to, never what the whole knob does.
+    pub fn is_held(self) -> bool {
+        matches!(self, Self::HoldIncrease | Self::HoldDecrease)
     }
 
     pub fn of(event: &ControlEvent) -> Option<Self> {
@@ -294,6 +316,30 @@ impl Light {
     }
 }
 impl Profile {
+    /// How many uses a knob can have.
+    pub const MODES: u8 = 4;
+
+    /// How many uses this knob has.
+    pub fn modes(&self, model: &ModuleModel, index: u8) -> u8 {
+        let mine = |b: &&Binding| b.model == *model && b.control_index == index;
+        let last = self.bindings.iter().filter(mine).map(|b| b.mode).max();
+        last.unwrap_or(0) + 1
+    }
+
+    /// The page as it works while every knob is in this use: as if it had no other one.
+    pub fn in_modes(&self, mode_of: impl Fn(&ModuleModel, u8) -> u8) -> Cow<'_, Self> {
+        if self.bindings.iter().all(|b| b.mode == 0) {
+            return Cow::Borrowed(self);
+        }
+        let mut page = self.clone();
+        page.bindings
+            .retain(|b| !b.turns() || b.mode == mode_of(&b.model, b.control_index));
+        for binding in &mut page.bindings {
+            binding.mode = 0;
+        }
+        Cow::Owned(page)
+    }
+
     fn first(&self, model: &ModuleModel, index: u8, order: &[Option<Gesture>]) -> Option<&Binding> {
         order.iter().find_map(|gesture| {
             (self.bindings.iter())
@@ -303,6 +349,9 @@ impl Profile {
 
     /// What this movement of a control does.
     pub fn binding_for(&self, control: &ControlId, gesture: Option<Gesture>) -> Option<&Binding> {
+        if gesture.is_some_and(Gesture::is_held) {
+            return self.first(&control.model, control.index, &[gesture]);
+        }
         self.first(&control.model, control.index, &[gesture, None])
     }
 
@@ -315,6 +364,8 @@ impl Profile {
             Some(Gesture::Press),
             Some(Gesture::LongPress),
             Some(Gesture::DoublePress),
+            Some(Gesture::HoldIncrease),
+            Some(Gesture::HoldDecrease),
         ];
         self.first(model, index, &order)
     }
@@ -552,6 +603,8 @@ pub struct FlowDispatcher<B: ActionBackend> {
     slides: HashMap<ControlId, (Instant, ActionOutcome)>,
     /// The controls with two actions in turn whose second one comes next, by set of keys.
     second: HashSet<(String, ControlId, Option<Gesture>)>,
+    /// The use that a knob is in now, by set of keys. Without an entry it is the first one.
+    modes: HashMap<(String, ModuleModel, u8), u8>,
 }
 
 impl<B: ActionBackend> FlowDispatcher<B> {
@@ -567,6 +620,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             held_hotkeys: HashMap::new(),
             slides: HashMap::new(),
             second: HashSet::new(),
+            modes: HashMap::new(),
         }
     }
 
@@ -585,10 +639,66 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         &self.config.active_profile_id
     }
 
-    /// The page of keys that is in use now.
-    pub fn active_profile(&self) -> Option<&Profile> {
-        let id = &self.config.active_profile_id;
-        self.config.profiles.iter().find(|p| p.id == *id)
+    /// The page of keys that is in use now, with every knob in the use that it has now.
+    pub fn active_profile(&self) -> Option<Cow<'_, Profile>> {
+        let page = self.page()?;
+        Some(page.in_modes(|model, index| self.mode_of(page, model, index)))
+    }
+
+    fn page(&self) -> Option<&Profile> {
+        self.config.profile(&self.config.active_profile_id)
+    }
+
+    fn mode_of(&self, page: &Profile, model: &ModuleModel, index: u8) -> u8 {
+        let set = self.active_set().to_owned();
+        let mode = self.modes.get(&(set, model.clone(), index)).copied();
+        mode.filter(|mode| *mode < page.modes(model, index))
+            .unwrap_or(0)
+    }
+
+    /// The knobs that have several uses, and the one that each is in.
+    pub fn knob_modes(&self) -> Vec<(ModuleModel, u8, u8)> {
+        let Some(page) = self.page() else {
+            return Vec::new();
+        };
+        let mut knobs: Vec<(ModuleModel, u8, u8)> = Vec::new();
+        for binding in page.bindings.iter().filter(|b| b.mode > 0) {
+            let (model, index) = (&binding.model, binding.control_index);
+            if !knobs.iter().any(|(m, i, _)| (m, *i) == (model, index)) {
+                let mode = self.mode_of(page, model, index);
+                knobs.push((model.clone(), index, mode));
+            }
+        }
+        knobs
+    }
+
+    /// Whether there is such a use.
+    pub fn set_mode_of(&mut self, model: &ModuleModel, index: u8, mode: u8) -> bool {
+        let fits = |page: &Profile| mode < page.modes(model, index);
+        if !self.page().is_some_and(fits) {
+            return false;
+        }
+        let set = self.active_set().to_owned();
+        self.modes.insert((set, model.clone(), index), mode);
+        true
+    }
+
+    /// Pressing a knob with several uses brings the next one. `None` for any other control.
+    fn next_mode(&mut self, control: &ControlId) -> Option<ActionOutcome> {
+        let (model, index) = (&control.model, control.index);
+        let page = self.page()?;
+        let count = page.modes(model, index);
+        if count < 2 {
+            return None;
+        }
+        let next = (self.mode_of(page, model, index) + 1) % count;
+        self.set_mode_of(model, index, next);
+        let page = self.active_profile()?;
+        let name = page.face(model, index).map(|b| b.label.clone());
+        Some(ActionOutcome {
+            executed: true,
+            summary: format!("旋鈕現在是「{}」", name.unwrap_or_default()),
+        })
     }
 
     /// The first page of the set of keys that is in use.
@@ -741,8 +851,14 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     ) -> Result<Option<ActionOutcome>, FlowError> {
         self.backend
             .set_active_control(control.model.as_code(), control.index);
+        if gesture == Some(Gesture::Press) {
+            if let Some(outcome) = self.next_mode(control) {
+                return Ok(Some(outcome));
+            }
+        }
         let page = self.active_profile();
-        let Some(mut binding) = page.and_then(|p| p.binding_for(control, gesture)).cloned() else {
+        let binding = page.and_then(|p| p.binding_for(control, gesture).cloned());
+        let Some(mut binding) = binding else {
             return Ok(None);
         };
         if let (None, Some(gesture), BindingAction::Single(action)) =
@@ -809,7 +925,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
 
     /// After a key of another page did what it is for.
     fn back_to_first(&mut self) {
-        let page = self.active_profile();
+        let page = self.page();
         let first = page.filter(|p| p.back_to_first);
         if let Some(first) = first.and_then(|p| p.page_of.clone()) {
             if self.config.profile(&first).is_some() {
@@ -952,6 +1068,7 @@ mod tests {
             gesture,
             moved_picture: None,
             active_picture: None,
+            mode: 0,
         };
         let play = ActionKind::Media {
             command: hub_actions::MediaCommand::PlayPause,
@@ -1022,6 +1139,7 @@ mod tests {
             gesture: None,
             moved_picture: None,
             active_picture: None,
+            mode: 0,
         });
 
         let mut dispatcher = FlowDispatcher::new(cfg, RecordingBackend::default());

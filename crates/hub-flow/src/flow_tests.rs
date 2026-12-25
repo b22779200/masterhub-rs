@@ -29,6 +29,7 @@ fn configured(action: impl Into<BindingAction>) -> AppConfig {
         gesture: None,
         moved_picture: None,
         active_picture: None,
+        mode: 0,
     });
     cfg
 }
@@ -350,6 +351,61 @@ fn one_step_for_a_whole_knob_makes_the_screens_brighter_and_darker() {
     assert_eq!(Gesture::Increase.turned(step(-10)), step(10));
     assert_eq!(Gesture::Decrease.turned(step(-10)), step(-10));
     assert_eq!(Gesture::Press.turned(step(-10)), step(-10));
+}
+
+#[test]
+fn pressing_a_knob_with_several_uses_brings_the_next() {
+    let knob = |gesture: &str, mode, step| -> Binding {
+        serde_json::from_value(serde_json::json!({"model": "M131E", "control_index": 0,
+            "label": format!("{mode}"), "gesture": gesture, "mode": mode,
+            "action": {"type": "step_brightness", "step": step}}))
+        .unwrap()
+    };
+    let mut config = AppConfig::default_starter();
+    config.profiles[0].bindings = vec![
+        knob("increase", 0, 1),
+        knob("press", 0, 9),
+        knob("increase", 1, 2),
+        knob("decrease", 1, -2),
+        knob("long_press", 0, 7),
+    ];
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    let control = ControlId {
+        device_id: "dial".into(),
+        model: ModuleModel::M131E,
+        index: 0,
+    };
+    let turn = |delta| ControlEvent::EncoderRotate {
+        control: control.clone(),
+        delta,
+    };
+    let press = ControlEvent::EncoderPress(control.clone());
+    let mut say = |event: &ControlEvent| flow.handle_event(event).unwrap().map(|o| o.summary);
+    say(&turn(1));
+    // Only the first use has nothing for this way.
+    assert_eq!(say(&turn(-1)), None);
+    assert_eq!(say(&press).unwrap(), "旋鈕現在是「1」");
+    say(&turn(1));
+    say(&turn(-1));
+    assert_eq!(say(&press).unwrap(), "旋鈕現在是「0」");
+    say(&turn(1));
+    let long = flow.handle_gesture(&control, Gesture::LongPress);
+    assert!(long.unwrap().is_some());
+    let steps = [1, 2, -2, 1, 7].map(|step| ActionKind::StepBrightness { step });
+    assert_eq!(flow.backend().executed, steps);
+
+    assert_eq!(flow.knob_modes(), [(ModuleModel::M131E, 0, 0)]);
+    assert!(flow.set_mode_of(&ModuleModel::M131E, 0, 1));
+    assert!(!flow.set_mode_of(&ModuleModel::M131E, 0, 2));
+    assert_eq!(flow.knob_modes(), [(ModuleModel::M131E, 0, 1)]);
+    // Without its other use, the knob is what it was, and what is saved says nothing of uses.
+    config.profiles[0].bindings.retain(|b| b.mode == 0);
+    let bindings = serde_json::to_string(&config.profiles[0].bindings);
+    assert!(!bindings.unwrap().contains("\"mode\""));
+    let mut flow = FlowDispatcher::new(config, RecordingBackend::default());
+    assert!(flow.handle_event(&press).unwrap().is_some());
+    let step = ActionKind::StepBrightness { step: 9 };
+    assert_eq!(flow.backend().executed, [step]);
 }
 
 #[test]

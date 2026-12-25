@@ -1,4 +1,4 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, editControl, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
@@ -42,21 +42,28 @@ let bright = null, apps = null, loud = [];
 
 const trying = () => ui.mode === 'try';
 const pageId = () => trying() ? ui.tryPage : config.active_profile_id;
-const page = () => config?.profiles.find(p => p.id === pageId());
+const rawPage = () => config?.profiles.find(p => p.id === pageId());
+/** The page with every knob in the use that it has now, which is what is shown and edited. */
+const page = () => { const p = rawPage(); return p && { ...p, bindings: inModes(p.bindings, usesOn(p)) }; };
+/* The use that a knob with several is in, by set of keys; the engine tells it. */
+let uses = {}, useClicks = 0, usePosts = 0;
+const useKey = (pageId, model, index) => `${setOf(config, pageId)}|${cid(model, index)}`;
+const usesOn = p => (model, index) => { const mode = (trying() ? pc.uses ??= {} : uses)[useKey(p.id, model, index)] || 0; return mode < modesOf(p.bindings, model, index) ? mode : 0; };
+const several = id => { const { model, index } = parseCid(id); return modesOf(rawPage()?.bindings || [], model, index) > 1; };
 const find = id => page() && bindingOf(page().bindings, id, config);
 // `ui.sel` is the control that is being set, `ui.way` the movement of it, `null` for keys and faders.
 const acting = () => ui.way ? `${ui.sel}:${ui.way}` : ui.sel;
 const pageOf = next => next.profiles.find(p => p.id === next.active_profile_id);
 /** Whose picture is being looked at: the one of the control, or the one that a movement of the dial shows for a moment. */
 const pictured = () => ui.moment && parseCid(ui.sel).model === 'M131E' ? acting() : ui.sel;
-const faceFor = id => { const { way } = parseCid(id); return way ? page() && movedFace(page().bindings, way) || find(id) : find(id); };
+const faceFor = id => { const { way } = parseCid(id); return way && !(way === 'press' && several(id)) ? page() && movedFace(page().bindings, way) || find(id) : find(cid(parseCid(id).model, parseCid(id).index)); };
 const lightOf = (model, zone) => page()?.lights?.find(l => l.model === model && l.zone === zone);
 const hexOf = light => light && `#${light.color.map(n => n.toString(16).padStart(2, '0')).join('')}`;
 const manyColours = light => ['cycling', 'rainbow', 'by_temperature', 'by_volume'].includes(light?.effect);
 /** What the dial shows by itself now, in the form of `readingOf`; undefined while it shows a picture. */
 function dialReading() {
   const p = page(); if (!p) return undefined;
-  if (flash?.id === 'M131E:0') { if (flash.reading) return flash.reading; if (movedFace(p.bindings, flash.way)) return undefined; }
+  if (flash?.id === 'M131E:0') { if (flash.reading) return flash.reading; if (flash.way === 'press' && several(flash.id) || movedFace(p.bindings, flash.way)) return undefined; }
   return p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing } : { ...activity, nowPlaying: liveState.now_playing });
 }
 /* What keys show instead of their picture. The engine draws it; `values` has the name of the latest picture of each. */
@@ -101,10 +108,17 @@ const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
 const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id });
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
-function change(edit, { typing = null, select = false, delay = 0, always = false } = {}) {
+function change(edit, { typing = null, select = false, delay = 0, always = false, raw = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
   const before = snapshot(), was = JSON.stringify([config.profiles, config.active_profile_id]);
-  edit(config); if (page()) sharePages(config, config.active_profile_id);
+  // An edit is for the use that each knob has now, and knows of no other.
+  const views = raw ? [] : config.profiles.filter(p => p.bindings.some(b => b.mode)).map(p => {
+    const now = new Map(p.bindings.map(b => [cid(b.model, b.control_index), usesOn(p)(b.model, b.control_index)])), of = (model, index) => now.get(cid(model, index)) || 0, all = p.bindings;
+    p.bindings = structuredClone(inModes(all, of)); return { p, of, all, text: JSON.stringify(p.bindings) };
+  });
+  edit(config);
+  for (const { p, of, all, text } of views) p.bindings = JSON.stringify(p.bindings) === text ? all : outOfModes(all, p.bindings, of);
+  if (page()) sharePages(config, config.active_profile_id);
   if (JSON.stringify([config.profiles, config.active_profile_id]) === was) return true;
   if (!typing || typing !== typingKey) { undoStack.push(before); if (undoStack.length > 50) undoStack.shift(); }
   typingKey = typing; if (select) manualPage = true;
@@ -171,14 +185,14 @@ function bindWhole(id, what = 'volume') {
   const { model, index: control_index } = parseCid(id), mine = b => b.model === model && b.control_index === control_index, volume = what === 'volume';
   change(next => {
     const p = pageOf(next); editControl(p.bindings, id, next, () => {});
-    const { picture, hide_name } = bindingOf(p.bindings, id, next) || {}, ways = (volume ? volumeWays : brightnessWays)(model).map(way => ({ model, control_index, ...way, awaiting_import_consent: false }));
+    const { picture, hide_name } = bindingOf(p.bindings, id, next) || {}, ways = (volume ? volumeWays : brightnessWays)(model).filter(way => way.gesture !== 'press' || !several(id)).map(way => ({ model, control_index, ...way, awaiting_import_consent: false }));
     const kept = p.bindings.filter(b => mine(b) && !ways.some(way => way.gesture === b.gesture)); for (const b of kept) { delete b.picture; delete b.hide_name; }
     if (picture) ways[0].picture = picture; if (hide_name) ways[0].hide_name = true;
     for (const b of ways) { const own = p.bindings.find(o => mine(o) && o.gesture === b.gesture)?.moved_picture; if (own) b.moved_picture = own; }
     p.bindings = [...p.bindings.filter(b => !mine(b)), ...ways, ...kept];
   });
   Object.assign(ui, { pending: null, picking: false, step: null }); renderPanel(true);
-  const [up, down] = model === 'M032LE' ? ['往上滾', '往下滾'] : ['右轉', '左轉']; toast(volume ? `設好了：${up}變大聲，${down}變小聲${model === 'M032LE' ? '' : '，按下靜音'}` : `設好了：${up}螢幕變亮，${down}螢幕變暗`);
+  const [up, down] = model === 'M032LE' ? ['往上滾', '往下滾'] : ['右轉', '左轉']; toast(volume ? `設好了：${up}變大聲，${down}變小聲${model === 'M032LE' || several(id) ? '' : '，按下靜音'}` : `設好了：${up}螢幕變亮，${down}螢幕變暗`);
 }
 /** Sets what a fader is for. A program still has to be named. */
 function bindFader(what) {
@@ -411,15 +425,40 @@ function renderRest(box) {
 }
 const movedChip = way => movedLevel(page().bindings, way) ? `<svg class="chip" width="44" height="44" viewBox="0 0 240 240" aria-hidden="true">${dialFace(movedLevel(page().bindings, way) === 'volume' ? levelReading('音量', activity.volume?.percent ?? 45) : levelReading('亮度', bright?.computer?.[0] ?? 50))}</svg>` : chip(faceFor(`M131E:0:${way}`), 44, null, pictureOf(`M131E:0:${way}`));
 
+/** The uses of a knob: pressing it brings the next one. */
+function useChoice(id) {
+  const { model, index } = parseCid(id), p = rawPage(), count = modesOf(p.bindings, model, index), now = usesOn(p)(model, index), nameOf = mode => faceOf(inModes(p.bindings, () => mode).filter(b => WAYS.M032LE.includes(b.gesture)), model, index)?.label || '還沒設定';
+  if (count === 1 && !faceOf(p.bindings, model, index)) return '';
+  return `<h3 id="uses-title">這顆旋鈕的用途</h3>${count > 1 ? `<div class="ways" id="uses" role="group" aria-labelledby="uses-title">${[...Array(count).keys()].map(mode => `<button data-do="use:${mode}" aria-pressed="${mode === now}"><b>第 ${mode + 1} 種</b><small>${esc(nameOf(mode))}</small></button>`).join('')}</div><p class="soft">按一下旋鈕就換下一種${model === 'M131E' ? '，旋鈕的螢幕會顯示現在是哪一種' : ''}。左轉、右轉每種用途分開設定，其他動作共用。</p>` : '<p class="soft">可以讓同一顆旋鈕有好幾種用途，按一下就換下一種，例如音量、亮度輪流用。</p>'}<div class="row-buttons">${count < MAX_MODES ? `<button data-do="useadd">${icon('plus', 16)}加一種用途</button>` : ''}${count > 1 ? `<button class="danger" data-do="usedrop">刪除第 ${now + 1} 種</button>` : ''}</div>`;
+}
+/** Brings one use of a knob, here and on the device. */
+async function showUse(id, mode) {
+  const { model, index } = parseCid(id); (trying() ? pc.uses ??= {} : uses)[useKey(pageId(), model, index)] = mode; useClicks++; refresh(); renderPanel();
+  if (trying()) return;
+  usePosts++; try { await settled(); await api('knob-mode', 'POST', { model, control_index: index, mode }); } catch { /* the next activity tells which one it is */ } finally { usePosts--; useClicks++; }
+}
+/** The uses that were chosen by pressing the real knobs. */
+function followUses(act) {
+  let changed = false;
+  for (const { model, control_index, mode } of act.knob_modes || []) {
+    const id = cid(model, control_index), key = useKey(act.active_profile_id, model, control_index);
+    if ((uses[key] || 0) === mode || ui.sel === id && (ui.pending || ui.picking || cut || document.activeElement?.closest('#panel') && document.activeElement.matches('input,select,textarea'))) continue;
+    uses[key] = mode; changed = true;
+  }
+  if (changed) { refresh(); if (ui.view === 'control' && HAS_MODES.includes(parseCid(ui.sel).model)) renderPanel(); }
+}
+const USES = [() => volumeWays('M003K').slice(0, 2), brightnessWays, () => ['next', 'prev'].map((name, i) => ({ gesture: WAYS.M032LE[i], label: i ? '上一首' : '切歌', action: ACTIONS[name].make() }))];
+
 function renderControl(box) {
   const id = ui.sel, { model } = parseCid(id), face = find(id), b = find(acting()), sequence = b && Array.isArray(b.action.steps), block = blockOf(b?.action);
   const ways = WAYS[model], way = ways && wayName(model, ui.way);
   box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${face ? chip(face, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${way ? `${way}：` : ''}${b ? esc(describe(b.action, config, model)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次${way ? `「${way}」` : ''}</button>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
-  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${model === 'M4315' ? keyChoice(id) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const own = find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}整顆用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
+  ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${model === 'M4315' ? keyChoice(id) : ''}${HAS_MODES.includes(model) ? useChoice(id) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const next = w === 'press' && several(id), own = !next && find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : next ? '換下一種用途' : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : several(id) ? '這種用途用來調音量（右大、左小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}${several(id) ? '這種用途' : '整顆'}用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
   if ($('key-face')) $('key-face').onchange = event => { change(next => { const p = pageOf(next), faces = withFace(p.key_faces, parseCid(id).index, event.target.value); if (faces.length) p.key_faces = faces; else delete p.key_faces; }); renderPanel(); refreshValues(); };
   if (HAS_LIGHTS.includes(model) && !ui.pending) renderLight($('lights'), id);
   const editor = $('editor');
+  if (ui.way === 'press' && several(id)) { editor.innerHTML = '<p class="tip">這顆旋鈕有好幾種用途，所以按一下就是換下一種。想讓按下做別的事，可以改用「長按」或「連按兩下」，或把用途刪到剩一種。</p>'; $('panel').querySelector('[data-do="once"]')?.remove(); return; }
   if (ui.pending) {
     const { block: chosen, adding } = ui.pending;
     editor.innerHTML = `<div class="block"><button class="back" data-do="unpend">${icon('arrow-left', 18)}換別的動作</button><div class="now">${blockChip(chosen, 42)}<span><b>${chosen.name}</b><small>還差一步，按「用這個」才會${adding ? ui.swap === null ? '加進去' : '換掉這一步' : b ? '換掉原本的設定' : '存起來'}</small></span></div><div id="fields"></div><p class="err" id="field-error" role="alert"></p><button class="main wide" data-do="accept">用這個</button></div>`;
@@ -735,7 +774,7 @@ let known = new Set();
 /** Hands over the usual pictures that the engine does not have yet. Without them it uses simpler ones. */
 async function sendFaces(profiles) {
   const missing = new Map();
-  const moved = profiles.flatMap(p => WAYS.M131E.map(way => movedFace(p.bindings, way)).filter(Boolean));
+  const moved = profiles.flatMap(p => [...Array(modesOf(p.bindings, 'M131E', 0)).keys()].flatMap(mode => { const own = inModes(p.bindings, () => mode); return WAYS.M131E.map(way => movedFace(own, way)).filter(Boolean); }));
   for (const b of [...profiles.flatMap(p => p.bindings), ...moved]) if (HAS_SCREEN.includes(b.model) && !known.has(lookOf(b))) missing.set(lookOf(b), b);
   const draw = b => { if (!b.picture || !nameOn(b)) return drawFace(b); const own = images.get(b.picture); return own && drawNamed(own, b); };
   // Without the file of a picture there is nothing to write the name on; the engine then shows what it has.
@@ -1000,18 +1039,19 @@ function renderBright(box) {
 /* ---------- what the real keys do ---------- */
 async function pollActivity() {
   if (pollActivity.running || document.hidden || !connected) return; pollActivity.running = true;
-  const before = saves;
+  const before = saves, clicks = useClicks;
   try {
     const [act, live] = await Promise.all([api('activity'), api('live-state').catch(() => liveState)]);
     activity = { ...act, saves: before };
     liveState = live;
     await loadValues().catch(() => {});
     if (act.active_profile_id && act.active_profile_id !== config.active_profile_id && before === saves && !dirty && !sending) await look(true);
+    if (clicks === useClicks && !usePosts && !trying() && !dirty && !sending) followUses(act);
     showSent(); showHeard(); paintDeck();
     if (ui.view === 'wall') await loadWall();
   } catch { /* engineDown has said so */ } finally { pollActivity.running = false; }
 }
-const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'long_press' ? '長按' : kind === 'double_press' ? '連按兩下' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
+const heardAt = ({ kind, value, model }) => kind === 'press' ? '按下' : kind === 'long_press' ? '長按' : kind === 'double_press' ? '連按兩下' : kind === 'hold_turn' ? value > 0 ? '按住右轉' : '按住左轉' : kind === 'slide' ? `推到 ${value}%` : model === 'M032LE' ? value > 0 ? '往上滾' : '往下滾' : value > 0 ? '往右轉' : '往左轉';
 function showHeard() {
   const last = activity.events[0], { volume } = activity, fresh = last && last.ago_ms < 20000, parts = [];
   if (fresh) {
@@ -1045,8 +1085,9 @@ function report(way, who, text) {
   } else toast(text);
 }
 async function runBinding(id) {
-  const { model, way } = parseCid(id), b = find(id), at = model === 'M005S' ? faders[id] ?? 50 : undefined, level = model === 'M131E' && way && movedLevel(page().bindings, way), who = way ? `${controlName(id)}${wayName(model, way)}` : b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
+  const { model, way } = parseCid(id), b = find(id), at = model === 'M005S' ? faders[id] ?? 50 : undefined, level = model === 'M131E' && way && !(way === 'press' && several(id)) && movedLevel(page().bindings, way), who = way ? `${controlName(id)}${wayName(model, way)}` : b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
   if (way && model === 'M131E' && b) { const mine = flash = { id: cid(model, 0), way }; setTimeout(() => { if (flash === mine) { flash = null; paintDeck(); } }, 1500); }
+  if (way === 'press' && several(id)) { const { index } = parseCid(id), p = rawPage(); (pc.uses ??= {})[useKey(p.id, model, index)] = (usesOn(p)(model, index) + 1) % modesOf(p.bindings, model, index); return done(`旋鈕現在是「${find(cid(model, index))?.label || ''}」`); }
   if (!b) return done(way ? `${wayName(model, way)}還沒設定` : '這顆還沒設定');
   if (awaiting(b)) return done('匯入的設定還沒允許，不會執行');
   pc.page = pageId();
@@ -1066,9 +1107,9 @@ function renderTry(box) {
   const flag = (on, yes, no) => `<span class="${on ? 'on' : ''}">${on ? yes : no}</span>`;
   box.innerHTML = head('試按中', '左邊的按鍵可以按、旋鈕可以轉。下面是模擬的電腦，不會動到你真正的電腦。', '') + (trayPaused || protectedMode ? '<p class="tip warn">現在真的按下按鍵不會有反應，因為控制暫停了或開著編輯保護。這裡先當作可以用。</p>' : '') +
     `<div class="pc">${meters}<div class="flags">${flag(pc.playing, '正在播放', '沒在播放')}${flag(pc.live, '直播中', '沒在直播')}${flag(pc.record, '錄影中', '沒在錄影')}${pc.scene ? `<span>場景：${esc(pc.scene)}</span>` : ''}${pc.output ? `<span>聲音從：${esc(pc.output)}</span>` : ''}</div>${pc.note ? `<p class="note">${esc(pc.note)}</p>` : ''}</div>
-    <div class="block"><h3>剛剛發生</h3><ul class="log" aria-live="polite">${log.map(l => `<li><b>${esc(l.who)}</b>${esc(l.text)}</li>`).join('') || '<li><b>按鍵</b>點一下</li><li><b>旋鈕、滾輪</b>上下拖曳，或停在上面滾滑鼠</li><li><b>推桿</b>上下拖曳</li>'}</ul></div><button class="main wide" data-do="mode:edit">${icon('pen-line', 18)}回去改設定</button>`;
+    <div class="block"><h3>剛剛發生</h3><ul class="log" aria-live="polite">${log.map(l => `<li><b>${esc(l.who)}</b>${esc(l.text)}</li>`).join('') || '<li><b>按鍵</b>點一下</li><li><b>旋鈕、滾輪</b>上下拖曳，或停在上面滾滑鼠</li><li><b>按住再轉</b>按著 Shift 再拖曳</li><li><b>推桿</b>上下拖曳</li>'}</ul></div><button class="main wide" data-do="mode:edit">${icon('pen-line', 18)}回去改設定</button>`;
 }
-function turn(id, step) { turns[id] = (turns[id] || 0) + step; paintDeck(); runBinding(`${id}:${step > 0 ? 'increase' : 'decrease'}`); }
+function turn(id, step, held) { if (held && !find(`${id}:hold_increase`) && !find(`${id}:hold_decrease`)) held = false; turns[id] = (turns[id] || 0) + step; paintDeck(); runBinding(`${id}:${held ? 'hold_' : ''}${step > 0 ? 'increase' : 'decrease'}`); }
 /** A click on a control. Rollers cannot be pressed. */
 function press(id) { const ways = WAYS[parseCid(id).model]; if (!ways) runBinding(id); else if (ways.includes('press')) runBinding(`${id}:press`); else toast('滾輪要上下拖曳，或停在上面滾滑鼠'); }
 
@@ -1097,7 +1138,7 @@ function wireStage() {
       drag.moved = true; faders[drag.id] = value; paintDeck(); if (drag.ran === null || slides(find(drag.id)?.action)) { drag.ran = value; runBinding(drag.id); }
     } else if (isTurnable(drag.id)) {
       const moved = drag.id.startsWith('M032LE') ? along : dx - dy; if (Math.abs(moved) < 12) return;
-      drag.moved = true; drag.x = event.clientX; drag.y = event.clientY; turn(drag.id, moved > 0 ? 1 : -1);
+      drag.moved = true; drag.x = event.clientX; drag.y = event.clientY; turn(drag.id, moved > 0 ? 1 : -1, event.shiftKey);
     }
   });
   const end = event => {
@@ -1136,7 +1177,7 @@ function wireStage() {
     else if (way && trying() && !id.startsWith('M4315')) {
       event.preventDefault();
       const { model } = parseCid(id), up = upOf(['M005S', 'M032LE'].includes(model) ? layout.at[model][2] : 0), step = way[0] * up[0] + way[1] * up[1] || way[0] - way[1];
-      if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step); }
+      if (id.startsWith('M005S')) { faders[id] = clamp((faders[id] ?? 50) + step * 10, 0, 100); paintDeck(); runBinding(id); } else turn(id, step, event.shiftKey); }
   });
   // A block can be dragged straight onto a control.
   const mark = target => { document.querySelectorAll('.hit.drop').forEach(e => e.classList.remove('drop')); target?.classList.add('drop'); };
@@ -1597,6 +1638,18 @@ function goTo(view) {
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
   select: id => { if (id !== ui.sel) { ui.way = WAYS[parseCid(id).model]?.[0] ?? null; ui.moment = false; } ui.sel = id; goTo('control'); },
+  use: mode => { closeCut(); Object.assign(ui, { picking: false, pending: null, step: null }); showUse(ui.sel, Number(mode)); },
+  useadd: () => {
+    const id = ui.sel, { model, index: control_index } = parseCid(id), all = rawPage().bindings, mode = modesOf(all, model, control_index), used = all.filter(b => b.model === model && b.control_index === control_index && (!b.gesture || b.gesture === 'increase')).map(b => blockOf(b.action).id);
+    const ways = USES.map(make => make()).find(([up]) => !used.includes(blockOf(up.action).id)) || USES[0](); closeCut();
+    if (!change(next => { const { bindings } = pageOf(next); editControl(bindings, id, next, () => {}); bindings.push(...ways.map(way => ({ model, control_index, ...way, mode, awaiting_import_consent: false }))); }, { raw: true })) return;
+    Object.assign(ui, { way: 'increase', picking: false, pending: null, step: null }); showUse(id, mode); toast(`多了第 ${mode + 1} 種用途，先設成「${ways[0].label}」，可以換成別的`);
+  },
+  usedrop: () => {
+    const id = ui.sel, { model, index } = parseCid(id), gone = usesOn(rawPage())(model, index), turning = b => b.model === model && b.control_index === index && WAYS.M032LE.includes(b.gesture); closeCut();
+    if (!change(next => { const p = pageOf(next); p.bindings = p.bindings.filter(b => !turning(b) || (b.mode || 0) !== gone); for (const b of p.bindings) if (turning(b) && b.mode > gone) { b.mode--; if (!b.mode) delete b.mode; } }, { raw: true })) return;
+    Object.assign(ui, { picking: false, pending: null, step: null }); showUse(id, 0); toast('刪掉了，按「復原」可以拿回來');
+  },
   moment: on => { closeCut(); ui.moment = !!on; renderPanel(); },
   led: how => setLight([parseCid(lightTarget()).index], how === 'none' ? null : coloured(how === 'off' ? [0, 0, 0] : rgbOf(how))),
   glow: effect => { const { model, index } = parseCid(lightTarget()), color = lightOf(model, index)?.color; setLight([index], { effect, color: ['rainbow', 'cycling', 'by_temperature', 'by_volume'].includes(effect) || !color?.some(Boolean) ? [255, 90, 0] : color }); },

@@ -31,17 +31,27 @@ const bindings = [{ ...key, model: 'M131E' }, { ...key, model: 'M131E', picture:
   // Keys are not split.
   list = [{ ...key }]; editControl(list, 'M4315:0', config, () => {}); assert.deepEqual(list, [key]);
 }
+/* Several uses of one knob: each is seen and edited as if it were the only one. */
+{
+  const { modesOf, inModes, outOfModes, bindingOf } = await import(pathToFileURL(`${process.argv[2]}/model.js`).href);
+  const b = (gesture, label, mode) => ({ model: 'M003K', control_index: 1, gesture, label, action: step, ...mode ? { mode } : {} }), all = [b('increase', '甲'), b('press', '按'), b('increase', '乙', 1), b('decrease', '丙', 1)];
+  assert.equal(modesOf(all, 'M003K', 1), 2); assert.equal(modesOf(all, 'M003K', 0), 1);
+  const second = inModes(all, () => 1); assert.deepEqual(second, [b('press', '按'), b('increase', '乙'), b('decrease', '丙')]);
+  const edited = second.map(x => ({ ...x, label: `${x.label}！` })), whole = outOfModes(all, edited, () => 1);
+  assert.deepEqual(inModes(whole, () => 1), edited); assert.deepEqual(inModes(whole, () => 0).map(x => x.label), ['按！', '甲']);
+  assert.equal(bindingOf([{ ...key, model: 'M003K' }], 'M003K:0:hold_increase', {}), undefined);
+}
 /* What the dial shows for a moment. The first list is what older versions made. */
 const dial = (action, more) => ({ model: 'M131E', control_index: 0, label: '我的', action, awaiting_import_consent: false, ...more }), louder = ACTIONS.louder.make(), quieter = ACTIONS.quieter.make();
-const dialWays = ['increase', 'decrease', 'press'];
+const dialWays = ['increase', 'decrease', 'press', 'hold_increase', 'hold_decrease'];
 const pages = [[], [dial(louder)], [dial(quieter)], [dial(step)], [dial(louder), dial(step, { gesture: 'press' })], [dial(louder, { gesture: 'increase' }), dial(quieter, { gesture: 'decrease', label: '小' }), dial(step, { gesture: 'press', moved_picture: own })],
   [dial(quieter, { gesture: 'decrease', hide_name: true, picture: own }), dial(step, { gesture: 'press', moved_picture: own, label: '按' })], [{ ...key, model: 'M003K' }]]
   .map(bindings => [bindings, dialWays.map(way => { const face = movedFace(bindings, way); return face ? lookOf(face) : null; })]);
-assert.deepEqual(pages[5][1], ['r1|louder|大聲', 'r1|quieter|小', `r1|${own}|我的`]);
+assert.deepEqual(pages[5][1], ['r1|louder|大聲', 'r1|quieter|小', `r1|${own}|我的`, null, null]);
 /* Numbers on the dial, faders and brightness. */
 {
   const { movedLevel, readingOf, describe, labelFor, slides, simulate, newComputer, brightnessWays, problem } = await import(pathToFileURL(`${process.argv[2]}/model.js`).href), config = { profiles: [] };
-  const all = dialWays.map(way => movedLevel([dial(louder)], way)); assert.deepEqual(all, ['volume', 'volume', 'volume']);
+  const all = dialWays.map(way => movedLevel([dial(louder)], way)); assert.deepEqual(all, ['volume', 'volume', 'volume', null, null]);
   assert.equal(movedLevel([dial(step, { gesture: 'press' })], 'press'), null); assert.equal(movedLevel([dial(louder, { gesture: 'increase', moved_picture: own })], 'increase'), null);
   assert.equal(movedLevel(brightnessWays().map(way => ({ model: 'M131E', control_index: 0, ...way })), 'decrease'), 'brightness');
   assert.deepEqual(readingOf('clock', {}, new Date(2026, 11, 26, 9, 5)), { day: '星期六', time: '09:05', date: '12/26' });

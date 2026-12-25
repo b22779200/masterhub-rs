@@ -43,10 +43,19 @@ pub(crate) fn position(binding: &Binding) -> LocalizedText {
                 Some(Gesture::Press) => ("（按下）", ", pressed"),
                 Some(Gesture::LongPress) => ("（長按）", ", long press"),
                 Some(Gesture::DoublePress) => ("（連按兩下）", ", double press"),
+                Some(Gesture::HoldIncrease) => ("（按住右轉）", ", held and turned right"),
+                Some(Gesture::HoldDecrease) => ("（按住左轉）", ", held and turned left"),
+            };
+            let (use_zh, use_en) = match binding.mode {
+                0 => (String::new(), String::new()),
+                mode => (
+                    format!("（第 {} 種用途）", mode + 1),
+                    format!(", use {}", mode + 1),
+                ),
             };
             LocalizedText::new(
-                format!("{module_zh}的{control_zh} {number}{zh}"),
-                format!("{module_en}, {control_en} {number}{en}"),
+                format!("{module_zh}的{control_zh} {number}{zh}{use_zh}"),
+                format!("{module_en}, {control_en} {number}{en}{use_en}"),
             )
         }
         None => {

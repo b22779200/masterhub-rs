@@ -62,11 +62,13 @@ pub(crate) fn handle_gesture<B: ActionBackend>(
     let kind = match gesture {
         Gesture::LongPress => "long_press",
         Gesture::DoublePress => "double_press",
+        Gesture::HoldIncrease | Gesture::HoldDecrease => "hold_turn",
         _ => "press",
     };
     let run = |dispatcher: &mut FlowDispatcher<B>| dispatcher.handle_gesture(control, gesture);
     let gesture = Some(gesture);
-    remember(dispatcher, control, gesture, (kind, 0), activity, run)
+    let value = i16::from(gesture == Some(Gesture::HoldIncrease));
+    remember(dispatcher, control, gesture, (kind, value), activity, run)
 }
 
 fn remember<B: ActionBackend>(
@@ -83,8 +85,7 @@ fn remember<B: ActionBackend>(
     };
     // Before it runs, because it can change to another page of keys.
     let page = dispatcher.active_profile();
-    let binding = page.and_then(|p| p.binding_for(control, gesture));
-    let label = binding.map(|b| b.label.clone());
+    let label = page.and_then(|p| p.binding_for(control, gesture).map(|b| b.label.clone()));
     let result = if taken { Ok(None) } else { run(dispatcher) };
     // What the user stopped, or what does nothing for now, is no failure.
     let failed = match &result {
@@ -123,7 +124,7 @@ fn remember<B: ActionBackend>(
     };
     let entries = &mut log.entries;
     if entries.front().is_some_and(|last| {
-        matches!(kind, "turn" | "slide")
+        matches!(kind, "turn" | "slide" | "hold_turn")
             && last.kind == kind
             && last.control == entry.control
             && last.at.elapsed() < SAME_GESTURE

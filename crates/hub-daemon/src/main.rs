@@ -23,6 +23,7 @@ fn run_virtual_self_test() -> Result<(), Box<dyn std::error::Error>> {
         awaiting_import_consent: false,
         picture: None,
         active_picture: None,
+        mode: 0,
         hide_name: false,
         gesture: None,
         moved_picture: None,

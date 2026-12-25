@@ -51,7 +51,18 @@ impl GestureDetector {
             self.states.remove(&control);
             return Some(DetectedPress::Single(control));
         }
+        self.on_press_to_turn(control, has_long, has_double, now)
+    }
 
+    /// The same for a knob that does something else when it is turned while held: a press counts
+    /// only once it is let go.
+    pub fn on_press_to_turn(
+        &mut self,
+        control: ControlId,
+        has_long: bool,
+        has_double: bool,
+        now: Instant,
+    ) -> Option<DetectedPress> {
         if let Some(KeyState::AwaitingDouble { released_at }) = self.states.get(&control) {
             if now.saturating_duration_since(*released_at) <= DOUBLE_PRESS_WINDOW {
                 self.states.remove(&control);
@@ -117,6 +128,21 @@ impl GestureDetector {
             self.states.remove(&id);
         }
         ready
+    }
+
+    /// Whether this control is held down and that still means something.
+    pub fn is_held(&self, control: &ControlId) -> bool {
+        matches!(
+            self.states.get(control),
+            Some(KeyState::Holding { .. } | KeyState::LongFired)
+        )
+    }
+
+    /// It was turned while it was held, so that letting it go is no press any more.
+    pub fn on_turn(&mut self, control: &ControlId) {
+        if let Some(state) = self.states.get_mut(control) {
+            *state = KeyState::LongFired;
+        }
     }
 
     pub fn on_device_disconnected(&mut self, device_id: &str) {

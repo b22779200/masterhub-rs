@@ -74,7 +74,13 @@ fn page_and_engine_agree_on_the_picture_of_a_key() {
     for pair in pages {
         let page = serde_json::json!({"id": "a", "name": "A", "bindings": pair[0]});
         let page: hub_flow::Profile = serde_json::from_value(page).unwrap();
-        let ways = [Gesture::Increase, Gesture::Decrease, Gesture::Press];
+        let ways = [
+            Gesture::Increase,
+            Gesture::Decrease,
+            Gesture::Press,
+            Gesture::HoldIncrease,
+            Gesture::HoldDecrease,
+        ];
         let looks = ways.map(|way| moved_face(&page, way).map(|face| look_of(&face)));
         assert_eq!(pair[1], serde_json::json!(looks), "{page:?}");
     }

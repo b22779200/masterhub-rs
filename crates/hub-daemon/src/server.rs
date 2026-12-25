@@ -907,6 +907,22 @@ impl Server {
                 self.look_at_pictures();
                 Ok(json!(self.config))
             }
+            ("POST", "/api/knob-mode") => {
+                let body: Value =
+                    serde_json::from_slice(&req.body).map_err(|_| (400, "invalid JSON"))?;
+                let model: Option<ModuleModel> = serde_json::from_value(body["model"].clone()).ok();
+                let number = |name: &str| body[name].as_u64().and_then(|n| u8::try_from(n).ok());
+                let (Some(model), Some(index), Some(mode)) =
+                    (model, number("control_index"), number("mode"))
+                else {
+                    return Err((400, "invalid knob"));
+                };
+                if !dispatcher.set_mode_of(&model, index, mode) {
+                    return Err((404, "這顆旋鈕沒有這種用途"));
+                }
+                self.look_at_pictures();
+                Ok(json!({"mode": mode}))
+            }
             ("POST", "/api/mode") => {
                 let body: Value =
                     serde_json::from_slice(&req.body).map_err(|_| (400, "invalid JSON"))?;
@@ -970,7 +986,8 @@ impl Server {
         let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
         json!({"events": activity::describe(&self.activity), "volume": volume,
             "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
-            "resting": self.wall.is_resting(), "active_profile_id": self.active_now()})
+            "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
+            "knob_modes": self.knob_modes()})
     }
 
     /// The page that is in use, as far as it is known without waiting for a macro.
@@ -980,6 +997,18 @@ impl Server {
             |_| self.config.active_profile_id.clone(),
             |now| now.active_profile_id().to_owned(),
         )
+    }
+
+    /// `null` while a macro runs.
+    fn knob_modes(&self) -> Value {
+        let Ok(dispatcher) = self.dispatcher.try_lock() else {
+            return Value::Null;
+        };
+        (dispatcher.knob_modes().iter())
+            .map(|(model, index, mode)| {
+                json!({"model": model.as_code(), "control_index": index, "mode": mode})
+            })
+            .collect()
     }
 
     fn dial_face(&self) -> Option<hub_flow::DialFace> {
@@ -1668,7 +1697,11 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
             let gesture = binding.gesture;
             if binding.control_index >= count
                 || gesture.is_some_and(|gesture| !gesture.exists_on(&binding.model))
-                || !controls.insert((&binding.model, binding.control_index, gesture))
+                || binding.mode >= hub_flow::Profile::MODES
+                || (binding.mode > 0
+                    && !(binding.turns()
+                        && matches!(binding.model, ModuleModel::M003K | ModuleModel::M131E)))
+                || !controls.insert((&binding.model, binding.control_index, gesture, binding.mode))
             {
                 return Err((400, "invalid or duplicate control binding"));
             }
@@ -2000,6 +2033,7 @@ mod tests {
                 gesture: None,
                 moved_picture: None,
                 active_picture: None,
+                mode: 0,
             });
             server.config = config.clone();
             {
@@ -2073,6 +2107,7 @@ mod tests {
             gesture: None,
             moved_picture: None,
             active_picture: None,
+            mode: 0,
         }];
         config.profiles.push(Profile {
             id: "test-app".into(),

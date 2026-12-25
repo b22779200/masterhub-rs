@@ -14,18 +14,30 @@ export const cid = (model, index) => `${model}:${index}`;
 // `M003K:1` is a control, `M003K:1:press` one movement of it.
 export const parseCid = id => { const [model, index, way] = id.split(':'); return { model, index: Number(index), way }; };
 // The movements that can do different things, as the engine calls them (`gesture`): increase is right or up.
-const TURN = ['increase', 'decrease'];
+const TURN = ['increase', 'decrease'], HOLD = ['hold_increase', 'hold_decrease'];
 export const WAYS = {
   M4315: ['press', 'long_press', 'double_press'],
-  M003K: [...TURN, 'press', 'long_press', 'double_press'],
-  M131E: [...TURN, 'press', 'long_press', 'double_press'],
+  M003K: [...TURN, 'press', 'long_press', 'double_press', ...HOLD],
+  M131E: [...TURN, 'press', 'long_press', 'double_press', ...HOLD],
   M032LE: TURN
 };
 export const wayName = (model, way) => (model === 'M032LE'
   ? { increase: '往上滾', decrease: '往下滾' }
   : model === 'M4315'
     ? { press: '按一下', long_press: '長按', double_press: '連按兩下' }
-    : { increase: '右轉', decrease: '左轉', press: '按下', long_press: '長按', double_press: '連按兩下' })[way];
+    : { increase: '右轉', decrease: '左轉', press: '按下', long_press: '長按', double_press: '連按兩下', hold_increase: '按住右轉', hold_decrease: '按住左轉' })[way];
+/** The movements that one binding for the whole control stands for. The others are only what they are set to. */
+const baseWays = model => WAYS[model].filter(way => way === 'press' || TURN.includes(way));
+/** How many uses a knob can have, and which modules have such knobs. Pressing brings the next use. */
+export const MAX_MODES = 4, HAS_MODES = ['M003K', 'M131E'];
+/** How many uses this knob has. The same as `modes` in hub-flow. */
+export const modesOf = (bindings, model, index) => 1 + Math.max(0, ...bindings.filter(b => b.model === model && b.control_index === index).map(b => b.mode || 0));
+/** The bindings while every knob is in the use that `modeOf(model, index)` tells, as if it had no other. The same as `in_modes` in hub-flow. */
+export const inModes = (bindings, modeOf) => bindings.some(b => b.mode) ? bindings.filter(b => !TURN.includes(b.gesture) || (b.mode || 0) === modeOf(b.model, b.control_index)).map(({ mode, ...b }) => b) : bindings;
+/** The other way round: `edited` for those uses, and from `before` what the others do. */
+export const outOfModes = (before, edited, modeOf) => [
+  ...edited.map(b => TURN.includes(b.gesture) && modeOf(b.model, b.control_index) ? { ...b, mode: modeOf(b.model, b.control_index) } : b),
+  ...before.filter(b => TURN.includes(b.gesture) && (b.mode || 0) !== modeOf(b.model, b.control_index))];
 // Which knob on the picture answers to index 0, 1 and 2 of the three knobs, seen on the upright module.
 // This is the only place that says so: the picture, the click areas and the names all follow it.
 // The same as in the notes of cmh-sdk (experiment 0009): 0 left, 1 right, 2 the single knob. It also fits the first
@@ -121,7 +133,7 @@ export const nameOn = binding => binding.hide_name ? '' : binding.label;
 /** Everything that the drawn picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
 export const lookOf = binding => { const name = [...nameOn(binding)].slice(0, 16).join(''); return `${binding.model === 'M131E' ? 'r1' : 1}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
 /** The binding with the name and the picture of a control. The same as `Profile::face` in hub-flow. */
-export const faceOf = (bindings, model, index) => [undefined, ...TURN, 'press', 'long_press', 'double_press'].map(way => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === way)).find(Boolean);
+export const faceOf = (bindings, model, index) => [undefined, ...WAYS.M131E].map(way => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === way)).find(Boolean);
 /** What an action for every movement does on one of them: a step follows the direction. The same as `Gesture::turned` in hub-flow. */
 export function turnedAction(action, way) {
   if (action.type === 'step_brightness' && TURN.includes(way)) return { ...action, step: way === 'increase' ? Math.abs(action.step) : -Math.abs(action.step) };
@@ -138,7 +150,7 @@ function forWay(all, way, config) {
 export function bindingOf(bindings, id, config) {
   const { model, index, way } = parseCid(id); if (!way) return faceOf(bindings, model, index);
   const own = gesture => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === gesture), all = own(undefined);
-  if (way === 'long_press' || way === 'double_press') return own(way);
+  if (WAYS[model] && !baseWays(model).includes(way)) return own(way);
   if (model === 'M4315' && way === 'press') return own('press') || all;
   return own(way) || all && forWay(all, way, config);
 }
@@ -146,8 +158,7 @@ export function bindingOf(bindings, id, config) {
 export function editControl(bindings, id, config, edit) {
   const { model, index } = parseCid(id), mine = b => b.model === model && b.control_index === index, all = WAYS[model] && model !== 'M4315' && bindings.find(b => mine(b) && !b.gesture);
   if (all) {
-    const baseWays = WAYS[model].filter(way => way !== 'long_press' && way !== 'double_press');
-    const own = baseWays.filter(way => !bindings.some(b => mine(b) && b.gesture === way)).map(way => forWay(all, way, config));
+    const own = baseWays(model).filter(way => !bindings.some(b => mine(b) && b.gesture === way)).map(way => forWay(all, way, config));
     bindings.splice(bindings.indexOf(all), 1, ...own);
   }
   const face = faceOf(bindings, model, index), was = face && structuredClone(face); edit(bindings);
@@ -160,7 +171,7 @@ export function editControl(bindings, id, config, edit) {
 export function movedFace(bindings, way) {
   const own = gesture => bindings.find(b => b.model === 'M131E' && (b.gesture ?? undefined) === gesture), face = faceOf(bindings, 'M131E', 0), mine = own(way), all = own(undefined); if (!face) return undefined;
   let shown = mine && { ...mine };
-  if (!mine) { if (!all) return undefined; shown = { ...all, action: turnedAction(all.action, way) }; if (blockOf(shown.action) === blockOf(all.action)) return undefined; }
+  if (!mine) { if (!all || HOLD.includes(way)) return undefined; shown = { ...all, action: turnedAction(all.action, way) }; if (blockOf(shown.action) === blockOf(all.action)) return undefined; }
   // The name of the whole dial says nothing about one movement.
   if (!mine || mine === face) { const block = blockOf(shown.action); shown.label = block.short || block.name; }
   delete shown.picture; delete shown.hide_name; if (shown.moved_picture) shown.picture = shown.moved_picture; if (face.hide_name) shown.hide_name = true;
@@ -168,7 +179,7 @@ export function movedFace(bindings, way) {
 }
 /** Which number the screen dial shows while this movement changes it: `volume`, `brightness` or null. The same as `level_of` in pictures.rs. */
 export function movedLevel(bindings, way) {
-  const own = gesture => bindings.find(b => b.model === 'M131E' && (b.gesture ?? undefined) === gesture), mine = own(way), { action } = mine || own(undefined) || {};
+  const own = gesture => bindings.find(b => b.model === 'M131E' && (b.gesture ?? undefined) === gesture), mine = own(way), { action } = mine || !HOLD.includes(way) && own(undefined) || {};
   if (!action || mine?.moved_picture) return null;
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
@@ -202,7 +213,7 @@ export const slides = action => !!action && (action.type === 'audio' && action.o
 /** The lights that can have a colour, including the base, knobs and faders. The same as `Light::all_exist` in hub-flow. */
 export const HAS_LIGHTS = ['M0064', 'M003K', 'M005S'];
 /** A knob or roller for the volume: right or up is louder, left or down is quieter, pressing mutes. */
-export const volumeWays = model => WAYS[model].filter(way => way !== 'long_press' && way !== 'double_press').map(way => way === 'press' ? { gesture: way, label: '靜音', action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? '音量' : '小聲', action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
+export const volumeWays = model => baseWays(model).map(way => way === 'press' ? { gesture: way, label: '靜音', action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? '音量' : '小聲', action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
 /** The same for how bright the screens of the computer are. Pressing keeps what it does. */
 export const brightnessWays = () => TURN.map(way => ({ gesture: way, label: way === 'increase' ? '亮度' : '暗一點', action: { type: 'step_brightness', step: way === 'increase' ? 10 : -10 } }));
 /** The first page of the set that a page belongs to, and all pages of it. The same as `set_of` and `pages_of` in hub-flow. */

@@ -4,7 +4,7 @@ use crate::display::SharedDisplay;
 use crate::timers::{lock_timers, SharedTimers, TimerKey};
 use hub_actions::ActionBackend;
 use hub_flow::{
-    DetectedPress, DispatchMode, FlowDispatcher, Gesture, GestureDetector, PlaybackControl,
+    DetectedPress, DispatchMode, FlowDispatcher, Gesture, GestureDetector, PlaybackControl, Profile,
 };
 use hub_hal::{DeviceDescriptor, HidTransport};
 use hub_modules::{ControlEvent, ControlId, ModuleRegistry};
@@ -217,6 +217,14 @@ impl StillFaders {
     }
 }
 
+fn held_turn(delta: i8) -> Gesture {
+    if delta < 0 {
+        Gesture::HoldDecrease
+    } else {
+        Gesture::HoldIncrease
+    }
+}
+
 fn dispatch_detected<B: ActionBackend>(
     dispatcher: &mut FlowDispatcher<B>,
     detected: DetectedPress,
@@ -375,7 +383,13 @@ impl NativeHidLoop {
                                 let _ = activity::handle(&mut dispatcher, &event, &activity);
                             }
                             ControlEvent::KeyPress(cid) | ControlEvent::EncoderPress(cid) => {
-                                let (has_explicit_long, has_double) = dispatcher
+                                let holds = |p: &Profile| {
+                                    let turns = [Gesture::HoldIncrease, Gesture::HoldDecrease];
+                                    (turns.iter()).any(|turn| {
+                                        p.has_explicit_gesture(&cid.model, cid.index, *turn)
+                                    })
+                                };
+                                let (has_explicit_long, has_double, has_hold) = dispatcher
                                     .active_profile()
                                     .map(|p| {
                                         (
@@ -389,18 +403,21 @@ impl NativeHidLoop {
                                                 cid.index,
                                                 Gesture::DoublePress,
                                             ),
+                                            holds(&p),
                                         )
                                     })
-                                    .unwrap_or((false, false));
+                                    .unwrap_or((false, false, false));
                                 let timer_active = lock_timers(&timers)
                                     .active_display(&cid.model, cid.index)
                                     .is_some();
                                 let has_long = has_explicit_long || timer_active;
-                                if !has_long && !has_double {
-                                    let _ = activity::handle(&mut dispatcher, &event, &activity);
-                                } else if let Some(detected) =
-                                    gestures.on_press(cid.clone(), has_long, has_double, now)
-                                {
+                                let id = cid.clone();
+                                let detected = if has_hold {
+                                    gestures.on_press_to_turn(id, has_long, has_double, now)
+                                } else {
+                                    gestures.on_press(id, has_long, has_double, now)
+                                };
+                                if let Some(detected) = detected {
                                     dispatch_detected(
                                         &mut dispatcher,
                                         detected,
@@ -419,6 +436,22 @@ impl NativeHidLoop {
                                     );
                                 }
                                 let _ = activity::handle(&mut dispatcher, &event, &activity);
+                            }
+                            ControlEvent::EncoderRotate { control, delta }
+                                if gestures.is_held(control)
+                                    && dispatcher.active_profile().is_some_and(|p| {
+                                        let turn = held_turn(*delta);
+                                        p.has_explicit_gesture(&control.model, control.index, turn)
+                                    }) =>
+                            {
+                                gestures.on_turn(control);
+                                let turn = held_turn(*delta);
+                                let _ = activity::handle_gesture(
+                                    &mut dispatcher,
+                                    control,
+                                    turn,
+                                    &activity,
+                                );
                             }
                             _ => {
                                 let _ = activity::handle(&mut dispatcher, &event, &activity);
@@ -579,6 +612,7 @@ mod tests {
             gesture: None,
             moved_picture: None,
             active_picture: None,
+            mode: 0,
         });
         let mut poller = Poller::new(Mock {
             hub: VirtualHubTransport::full_six_module_kit(),
@@ -673,6 +707,53 @@ mod tests {
         assert_eq!(dispatcher.backend().executed, wanted);
     }
     #[test]
+    fn a_knob_can_do_something_else_while_it_is_held() {
+        let step = |step| serde_json::json!({"type": "step_brightness", "step": step});
+        let mut config = AppConfig::default_starter();
+        for (gesture, n) in [("increase", 1), ("press", 2), ("hold_increase", 3)] {
+            let binding = serde_json::json!({"model": "M003K", "control_index": 1, "label": "",
+                "gesture": gesture, "action": step(n)});
+            config.profiles[0]
+                .bindings
+                .push(serde_json::from_value(binding).unwrap());
+        }
+        let mut hub = VirtualHubTransport::full_six_module_kit();
+        // Turned, held and turned twice, let go, turned the other way while held, let go, pressed.
+        for report in [
+            [2, 1, 1],
+            [3, 1, 1],
+            [2, 1, 1],
+            [2, 1, 1],
+            [3, 1, 0],
+            [3, 1, 1],
+            [3, 1, 0],
+        ] {
+            hub.inject_input("sim-m003k-0", report.to_vec()).unwrap();
+        }
+        let dispatcher = FlowDispatcher::new(config, RecordingBackend::default());
+        let dispatcher = Arc::new(Mutex::new(dispatcher));
+        let worker = NativeHidLoop::start(
+            Mock {
+                hub,
+                connected: true,
+                fail_read: Arc::new(AtomicBool::new(false)),
+            },
+            Arc::clone(&dispatcher),
+            Arc::new(AtomicBool::new(true)),
+            SharedDisplay::default(),
+            Activity::default(),
+        )
+        .unwrap();
+        let expected = [1, 3, 3, 2].map(|step| ActionKind::StepBrightness { step });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while dispatcher.lock().unwrap().backend().executed.len() < expected.len() {
+            assert!(Instant::now() < deadline, "too little happened");
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(worker);
+        assert_eq!(dispatcher.lock().unwrap().backend().executed, expected);
+    }
+    #[test]
     fn background_disconnect_cancels_sleeping_sequence_without_dispatcher_lock() {
         struct NotifyingBackend {
             started: mpsc::Sender<()>,
@@ -702,6 +783,7 @@ mod tests {
             gesture: None,
             moved_picture: None,
             active_picture: None,
+            mode: 0,
             action: serde_json::from_value(serde_json::json!({"name":"long delay", "steps":[
                 {"action":action}, {"delay_ms":60000}, {"action":action} ]}))
             .unwrap(),

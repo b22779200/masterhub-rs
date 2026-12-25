@@ -187,7 +187,19 @@ pub fn look_of(binding: &Binding) -> String {
     format!("{kind}|{subject}|{label}")
 }
 
-const GESTURES: [Gesture; 3] = [Gesture::Increase, Gesture::Decrease, Gesture::Press];
+const GESTURES: [Gesture; 5] = [
+    Gesture::Increase,
+    Gesture::Decrease,
+    Gesture::Press,
+    Gesture::HoldIncrease,
+    Gesture::HoldDecrease,
+];
+
+/// The page once for every use that the dial has.
+fn uses(page: &Profile) -> impl Iterator<Item = std::borrow::Cow<'_, Profile>> {
+    let count = page.modes(&ModuleModel::M131E, 0);
+    (0..count).map(|mode| page.in_modes(|_, _| mode))
+}
 
 /// What the dial shows for a moment after this movement, as if it were a control of its own; `None`
 /// if there is nothing to tell. The same as `movedFace` in `app/model.js`.
@@ -199,6 +211,7 @@ pub fn moved_face(page: &Profile, gesture: Gesture) -> Option<Binding> {
     let face = page.face(&ModuleModel::M131E, 0)?;
     let (mut shown, named) = match own(Some(gesture)) {
         Some(binding) => (binding.clone(), !std::ptr::eq(binding, face)),
+        None if gesture.is_held() => return None,
         None => {
             let mut all = own(None)?.clone();
             if let BindingAction::Single(action) = all.action.clone() {
@@ -323,8 +336,10 @@ impl PictureStore {
             return;
         }
         let bindings = || config.profiles.iter().flat_map(|p| &p.bindings);
-        let moved = (config.profiles.iter())
-            .flat_map(|page| GESTURES.into_iter().filter_map(|g| moved_face(page, g)));
+        let moved = (config.profiles.iter()).flat_map(uses).flat_map(|page| {
+            let faces = GESTURES.map(|gesture| moved_face(&page, gesture));
+            faces.into_iter().flatten()
+        });
         let mut used: std::collections::HashSet<_> = bindings().map(look_of).collect();
         used.extend(moved.map(|face| look_of(&face)));
         self.fresh.retain(|_, since| since.elapsed() < FRESH);
@@ -567,12 +582,12 @@ struct Wishes {
     dial: Option<DialFace>,
     marquee_speed: MarqueeSpeed,
     /// For each of [`GESTURES`], what the dial shows as a number.
-    levels: [Option<Word>; 3],
+    levels: [Option<Word>; 5],
     /// For each of [`SCREENS`].
     screens: Vec<Vec<Wanted>>,
     /// What the dial shows for a moment, for each of [`GESTURES`]. Known beforehand, because the
     /// dispatcher is busy with the very movement that needs it.
-    moved: [Option<Wanted>; 3],
+    moved: [Option<Wanted>; 5],
     lights: Vec<Light>,
     /// Keys that show a value instead of their picture.
     key_faces: Vec<KeyFace>,
@@ -581,6 +596,8 @@ struct Wishes {
 impl Wishes {
     fn of<B: ActionBackend>(dispatcher: &FlowDispatcher<B>) -> Self {
         let page = dispatcher.active_profile();
+        let page = page.as_deref();
+        let several = (dispatcher.knob_modes().iter()).any(|(m, ..)| *m == ModuleModel::M131E);
         let on = |model: &ModuleModel| {
             let slots = 0..screen(model).0 as u8;
             let face = |slot| page.and_then(|p| p.face(model, slot));
@@ -588,7 +605,13 @@ impl Wishes {
                 .map(|slot| face(slot).map_or(Wanted::Blank, Wanted::of))
                 .collect()
         };
-        let moved = |gesture| page.and_then(|p| moved_face(p, gesture));
+        let moved = |gesture| match page {
+            // Pressing brought another use, so that is what it shows.
+            Some(page) if several && gesture == Gesture::Press => {
+                page.face(&ModuleModel::M131E, 0).cloned()
+            }
+            page => page.and_then(|p| moved_face(p, gesture)),
+        };
         Self {
             page: dispatcher.active_set().into(),
             number: dispatcher.page_number(),
@@ -1664,10 +1687,8 @@ impl Pictures {
             {
                 let _ = messages.send(Message::Failed(control.model.clone(), control.index));
             }
-            if let (ModuleModel::M131E, Some(level)) = (&control.model, level) {
-                if let Some(messages) = &messages {
-                    let _ = messages.send(Message::Level(level));
-                }
+            if let (ModuleModel::M131E, Some(messages)) = (&control.model, &messages) {
+                let _ = messages.send(level.map_or(Message::Look, Message::Level));
             }
         })
     }
@@ -1875,6 +1896,7 @@ mod tests {
                 gesture: None,
                 moved_picture: None,
                 active_picture: None,
+                mode: 0,
             });
             bindings.last_mut().unwrap()
         }
@@ -1963,6 +1985,7 @@ mod tests {
             awaiting_import_consent: false,
             picture: None,
             active_picture: None,
+            mode: 0,
             hide_name: false,
             gesture: None,
             moved_picture: None,

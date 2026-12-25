@@ -1472,6 +1472,7 @@ fn export_uses_verified_clean_and_does_not_mutate_config() {
         awaiting_import_consent: false,
         picture: None,
         active_picture: None,
+        mode: 0,
         hide_name: false,
         gesture: None,
         moved_picture: None,
