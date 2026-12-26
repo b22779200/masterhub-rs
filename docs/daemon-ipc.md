@@ -67,6 +67,11 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `PUT /api/brightness/modules` | 欄位同上；亮度 1 到 100，`dim_after_seconds` 為 `null` 或 10 到 86,400。存在設定檔旁的 `backlight.json` |
 | `POST /api/brightness/computer` | `{"level":60}`，所有螢幕一起調，最低 5；沒有螢幕可調回傳 422 |
 | `PUT /api/brightness/away` | `{"on":true}`，電腦鎖定、關螢幕或睡眠時，裝置的螢幕和燈是否一起關 |
+| `GET /api/ai` | AI 額度：`minutes`、`paces`、`on`、`shown`（每家顯示哪個帳號的 `id`）與 `accounts`（`service`、`id`、`name`、`own`、`state`、`usage`、`at`、`signing_in`）。`id` 為 0 是官方程式原本的帳號。`state` 是 `unknown`、`fine`、`missing`、`signed_out`、`too_old`、`failed`。不回傳資料夾位置 |
+| `PUT /api/ai` | 只改有寫的：`{"minutes":5,"on":{"codex":true},"shown":{"claude":1}}`；`minutes` 要在 `paces` 裡，0 是只在要求時更新。存在設定檔旁的 `ai-accounts.json` |
+| `POST /api/ai/refresh` | 馬上再問一次；15 秒內問過的不重複 |
+| `POST /api/ai/accounts` | `{"service","name","folder"}`，加入帳號，回傳另有 `added`；`folder` 可不填，填了就用那個已經登入的資料夾 |
+| `POST /api/ai/accounts/sign-in`、`remove` | `{"service","id"}`。登入會打開官方程式的視窗；移除自己建立的帳號會先登出再刪掉它的資料夾（在 `ai-accounts/`），使用者指定的資料夾不動 |
 | `GET /api/weather`、`PUT /api/weather` | 天氣的地點；`{"place":{"name","latitude","longitude"}}` 或 `{"place":null}`。沒有地點就不連網；存在設定檔旁的 `weather.json` |
 | `POST /api/weather/search` | `{"name":"…"}`，向 Open-Meteo 查地點 |
 | `GET /api/live-state` | 音量、最高溫度、計時器與正在播放的歌，供頁面預覽 |

@@ -827,6 +827,35 @@ fn panels_of_the_user_are_kept_and_checked_like_the_keys() {
 }
 
 #[test]
+fn ai_accounts_can_be_set_up_without_starting_a_program() {
+    let mut f = Fixture::new(false);
+    let (status, all) = f.request("GET", "/api/ai", Value::Null);
+    assert_eq!((status, &all["minutes"]), (200, &json!(5)));
+    assert_eq!(all["accounts"].as_array().unwrap().len(), 3);
+    let change = json!({"minutes": 30, "on": {"antigravity": false}});
+    let (status, all) = f.request("PUT", "/api/ai", change);
+    assert_eq!((status, &all["minutes"]), (200, &json!(30)));
+    assert_eq!(all["on"]["antigravity"], false);
+    assert_eq!(f.request("PUT", "/api/ai", json!({"minutes": 7})).0, 400);
+    let faces = "/api/key-faces/claude_session,antigravity_usage";
+    assert_eq!(f.request("GET", faces, Value::Null).0, 200);
+    let new = json!({"service": "codex", "name": "公司"});
+    let (status, all) = f.request("POST", "/api/ai/accounts", new);
+    assert_eq!((status, &all["added"]), (200, &json!(1)));
+    let one = json!({"service": "codex", "id": 1});
+    let sign_in = "/api/ai/accounts/sign-in";
+    assert_eq!(f.request("POST", sign_in, one.clone()).0, 422);
+    assert_eq!(f.request("POST", "/api/ai/refresh", Value::Null).0, 200);
+    let remove = "/api/ai/accounts/remove";
+    let (status, all) = f.request("POST", remove, one.clone());
+    assert_eq!(
+        (status, all["accounts"].as_array().unwrap().len()),
+        (200, 3)
+    );
+    assert_eq!(f.request("POST", remove, one).0, 404);
+}
+
+#[test]
 fn brightness_and_programs_never_touch_this_computer_in_a_test() {
     let level = |level: Value| json!({"level":level});
     let modules = json!({"keys":80,"dial":60,"dim_after_seconds":300,"dim_to":5});

@@ -11,7 +11,7 @@ const step = { type: 'media', command: 'PlayPause' }, actions = [
 const own = '0123456789abcdef0123456789abcdef', key = { model: 'M4315', control_index: 0, label: '歌', action: step };
 const bindings = [{ ...key, model: 'M131E' }, { ...key, model: 'M131E', picture: own }, { ...key, model: 'M131E', picture: own, hide_name: true }, { ...key, picture: own }, { ...key, hide_name: true }, { ...key, picture: own, hide_name: true }, { ...key, picture: own, label: '' },
   ...[{ icon: 'save' }, { back: 'b3261e' }, { size: 'large' }, { size: 'small', place: 'top' }, { icon: 'bot', back: '000000', size: 'large', place: 'only' }, {}].flatMap(style => [{ ...key, style }, { ...key, model: 'M131E', picture: own, style }]),
-  ...SETS.flatMap(setBindings), ...PANELS.flatMap(p => panelKeys(p, 'orca.exe').bindings), ...actions.map((action, i) => ({ model: 'M4315', control_index: 0, label: ['', '播放', 'a|b', '一二三四五六七八九十一二三四五六七八', '👍👍'][i % 5], action }))];
+  ...SETS.flatMap(setBindings), ...PANELS.flatMap(p => panelKeys(p).bindings), ...actions.map((action, i) => ({ model: 'M4315', control_index: 0, label: ['', '播放', 'a|b', '一二三四五六七八九十一二三四五六七八', '👍👍'][i % 5], action }))];
 /* Knobs: one binding for every movement of older versions becomes one for each, and the control keeps its name and picture. */
 {
   const { bindingOf, editControl, faceOf, volumeWays, labelFor } = await import(pathToFileURL(`${process.argv[2]}/model.js`).href), config = { profiles: [] };

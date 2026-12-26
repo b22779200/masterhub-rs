@@ -2014,6 +2014,11 @@ mod tests {
                         false,
                         false,
                     )),
+                    Arc::new(crate::accounts::Accounts::open(
+                        &folder.join("profiles.json"),
+                        false,
+                        false,
+                    )),
                 )),
                 backlight: Arc::new(Backlight::open(&folder.join("profiles.json"))),
                 timers: SharedTimers::default(),

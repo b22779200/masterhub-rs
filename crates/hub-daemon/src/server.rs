@@ -1,3 +1,4 @@
+use crate::accounts::Accounts;
 use crate::activity::{self, Activity};
 use crate::audio_devices::{self, AudioLister, VolumeReader};
 use crate::autostart::{self, Autostart, AutostartFactory};
@@ -308,6 +309,7 @@ pub struct Server {
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
     weather: Arc<WeatherReader>,
+    accounts: Arc<Accounts>,
     history: History,
     _away: Option<hub_win32::away::AwayWatcher>,
     timers: SharedTimers,
@@ -433,11 +435,13 @@ impl Server {
         let volume = Arc::new(services.volume);
         let history = History::open(&path);
         let weather = Arc::new(WeatherReader::open(&path, !native, services.computer));
+        let accounts = Arc::new(Accounts::open(&path, !native, services.computer));
         let gauges = Gauges::new(
             !native,
             services.computer,
             Arc::clone(&volume),
             Arc::clone(&weather),
+            Arc::clone(&accounts),
         );
         let gauges = Arc::new(gauges);
         let (transport, official): (Box<dyn HidTransport>, Box<dyn Fn() -> bool + Send>) = if native
@@ -506,6 +510,7 @@ impl Server {
             gauges,
             backlight,
             weather,
+            accounts,
             history,
             _away: away,
             timers,
@@ -841,6 +846,20 @@ impl Server {
             ("GET", "/api/brightness") => return Ok(self.brightness()),
             ("PUT", "/api/brightness/modules") => {
                 let result = self.backlight.put(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("GET", "/api/ai") => return Ok(self.accounts.describe()),
+            ("PUT", "/api/ai") => {
+                let result = self.accounts.configure(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("POST", "/api/ai/refresh") => return self.accounts.refresh(),
+            ("POST", "/api/ai/accounts") => return self.accounts.add(&req.body),
+            ("POST", "/api/ai/accounts/sign-in") => return self.accounts.sign_in(&req.body),
+            ("POST", "/api/ai/accounts/remove") => {
+                let result = self.accounts.remove(&req.body)?;
                 self.look_at_pictures();
                 return Ok(result);
             }
