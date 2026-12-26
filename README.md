@@ -13,12 +13,18 @@ An unofficial open-source controller, written in Rust. No installer, no administ
 
 **[Download the latest preview](https://github.com/b22779200/masterhub-rs/releases)** · [Start in 30 seconds](#start-in-30-seconds) · [User guide](docs/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
 
+![The MasterHub console: keys show what is left of the Claude, Codex and Antigravity limits, and the dial shows the 5-hour and weekly limits of Claude](docs/images/overview.en.webp)
+
 > [!NOTE]
 > This is an independent community project. It is **not affiliated with, authorised, endorsed or sponsored by** Cooler Master Technology Inc. It is a preview: the newer functions have been tried only with simulated modules, see [what was tested on real hardware](#modules-and-what-was-tested-on-real-hardware).
+
+*All pictures show preview 5 running with simulated modules; the values are examples.*
 
 ## Six things to try first
 
 ### 1. AI limits and status, right on the keys
+
+![The AI limits page lists what is left of each account for 5 hours and the week, and when it resets](docs/images/ai-limits.en.webp)
 
 - **What is left**: the 5-hour and weekly limits of Claude, Codex and Antigravity, and the time until they reset (such as `3H07M`).
 - **Several accounts**: add more than one Claude or Codex account. Every key and every view of the dial can show its own, or up to three side by side. Antigravity works with one account for now.
@@ -27,21 +33,31 @@ An unofficial open-source controller, written in Rust. No installer, no administ
 
 ### 2. Ten icon styles that change every key at once
 
+![The icon style page: the device uses the Arcade style, and the list compares the same keys in each style](docs/images/icon-styles.en.webp)
+
 Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light. Each has its own backgrounds and its own icons for 33 actions. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
 
 ### 3. A board builder that knows what gets power
+
+![The board builder lists arrangements of four modules that fit and get power](docs/images/board-builder.en.webp)
 
 Choose your modules, and it lists every arrangement that fits and gets power, then guides you through building it step by step. Arrangements can be saved, and can switch to their own key set when you build them.
 
 ### 4. Ten views on the display dial
 
+![Settings of the display dial with four views: Claude limits, clock, Codex limits and CPU temperature](docs/images/dial-views.en.webp)
+
 Clock, temperatures, the song that is playing, weather, AI limits: up to 10 in a row. Change them with a knob or roller, or let them change every few seconds. The display dial itself still controls the volume.
 
 ### 5. A video wall across fifteen keys
 
+![The video wall page: a picture of evening hills cut into 15 parts, one for each key](docs/images/video-wall.en.webp)
+
 Spread a picture, or up to 30 seconds of video, over the whole 15-key screen, and let up to 8 walls take turns. The first press during a wall only brings the icons back, so nothing starts by accident.
 
 ### 6. Try it without a device
+
+![Try it: after some keys were pressed, the simulated computer shows its volume, microphone and what just happened](docs/images/try-mode.en.webp)
 
 Virtual mode has all six modules built in. Choose "Try it" to press keys, turn knobs and push faders on the page and see what your settings would do, without touching your computer.
 

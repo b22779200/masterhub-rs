@@ -50,7 +50,10 @@ async function take(language, port) {
 
     // A console as somebody would set it up: volume, brightness and the views of the dial on the knobs, AI on the keys.
     await press('select:M003K:0', 'whole:volume', 'select:M003K:1', 'whole:light', 'select:M003K:2', 'whole:dial', 'select:M032LE:0', 'whole:volume', 'select:M032LE:1', 'whole:light');
-    await press('level:adv', 'view:sets', 'panel:1', 'trialover', 'select:M131E:0', 'dial:claude_usage', 'dialadd', 'dialadd', 'dialadd', 'dialpick:0');
+    await press('level:adv', 'view:sets', 'panel:1', 'trialover', 'select:M131E:0', 'dial:claude_usage', 'dialadd', 'dialadd', 'dialadd');
+    // Each added view is shown after it was saved, so the first one is asked for when all of them are there.
+    await sleep(3000); await press('dialpick:0');
+    await until('the first view of the dial', async () => (await (await fetch(`${address}/api/activity`)).json()).dial_page === 0);
     await picture('dial-views');
     await press('view:base-light', 'led:ff5a00');
     await press('level:easy', 'view:home');
