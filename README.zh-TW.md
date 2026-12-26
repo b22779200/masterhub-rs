@@ -7,8 +7,8 @@
 
 [English](README.md) | **繁體中文**
 
-[![CI](https://github.com/b22779200/masterhub-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/b22779200/masterhub-rs/actions/workflows/ci.yml)
-[![最新版本](https://img.shields.io/github/v/release/b22779200/masterhub-rs?include_prereleases&label=release)](https://github.com/b22779200/masterhub-rs/releases)
+[![CI](https://github.com/b22779200/starlatch/actions/workflows/ci.yml/badge.svg)](https://github.com/b22779200/starlatch/actions/workflows/ci.yml)
+[![最新版本](https://img.shields.io/github/v/release/b22779200/starlatch?include_prereleases&label=release)](https://github.com/b22779200/starlatch/releases)
 [![授權](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![平台](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)](#30-秒開始)
 
@@ -16,14 +16,14 @@
 
 **Starlatch**（星艦對接）是非官方的開放原始碼控制程式，用 Rust 寫成。不用系統管理員權限、不用註冊帳號，關掉視窗後，按鍵可以繼續用。還沒有裝置，也能用模擬的模組試玩。
 
-**[下載最新預覽版](https://github.com/b22779200/masterhub-rs/releases)** · [30 秒開始](#30-秒開始) · [使用說明](docs/USER_GUIDE.md) · [更新紀錄](CHANGELOG.md)
+**[下載最新預覽版](https://github.com/b22779200/starlatch/releases)** · [30 秒開始](#30-秒開始) · [使用說明](docs/USER_GUIDE.md) · [更新紀錄](CHANGELOG.md)
 
 ![Starlatch 控制台：裝置圖上的按鍵顯示 Claude、Codex 與反重力的剩餘額度，螢幕旋鈕顯示 Claude 的 5 小時與本週額度](docs/images/overview.zh-Hant.webp)
 
 > [!NOTE]
 > 這是獨立的社群專案，與 Cooler Master Technology Inc. **沒有隸屬、授權、背書或合作關係**。目前是預覽版：較新的功能只用模擬模組試過，詳見[實機驗證狀態](#模組支援與實機驗證狀態)。
 
-*Starlatch 以前叫 MasterHub，也就是 masterhub-rs。下載檔、資料夾和這個專案的網址還是舊名稱。下面的畫面都用模擬模組執行，數值是示範用的。*
+*Starlatch 以前叫 MasterHub，也就是 masterhub-rs。下載檔和資料夾還是舊名稱。下面的畫面都用模擬模組執行，數值是示範用的。*
 
 ## 最值得試的六件事
 
@@ -68,7 +68,7 @@
 
 ## 30 秒開始
 
-1. 先關掉原廠軟體，到 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 `MasterHub-Setup-x64.exe`，雙擊安裝。只會裝給你自己；之後的新版直接蓋過舊版，設定會保留。那一頁還沒有安裝檔時（預覽版 5 以前只有 ZIP），請用下面的 ZIP。
+1. 先關掉原廠軟體，到 [Releases](https://github.com/b22779200/starlatch/releases) 下載 `MasterHub-Setup-x64.exe`，雙擊安裝。只會裝給你自己；之後的新版直接蓋過舊版，設定會保留。
 2. 從開始功能表打開 **Starlatch**（舊版叫 **MasterHub**），它有自己的視窗。
 3. 點圖上任一顆按鍵，選一個動作，看到「已自動存好」就完成了。
 
@@ -129,7 +129,7 @@
 > - Discord 與 Streamlabs 只用模擬程式測過，還沒有接過真正的軟體。
 > - 顯示卡溫度與使用率只支援 NVIDIA。真正的 Windows 登出與關機、筆電內建螢幕的亮度，也還沒確認。
 >
-> 有裝置的話，歡迎[回報測試結果](https://github.com/b22779200/masterhub-rs/issues/new?template=hardware_capture.yml)，做法見[擷取指南](docs/HARDWARE_CAPTURE_GUIDE.md)。
+> 有裝置的話，歡迎[回報測試結果](https://github.com/b22779200/starlatch/issues/new?template=hardware_capture.yml)，做法見[擷取指南](docs/HARDWARE_CAPTURE_GUIDE.md)。
 
 ## 常見問題
 
