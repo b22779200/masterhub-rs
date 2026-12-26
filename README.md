@@ -54,7 +54,7 @@ Hardware desk controllers run in the background all day — they shouldn't eat h
 
 ## Feature Showcase (`v0.1.0-preview.1`)
 
-> Note: The built-in web console is currently presented in Traditional Chinese (`zh-Hant`). All features below reflect the live `v0.1.0-preview.1` implementation.
+> Note: All features below reflect the live `v0.1.0-preview.1` implementation, which is in Traditional Chinese only. Versions after it also speak English, Simplified Chinese, Japanese and German: MasterHub follows the language of Windows, and you can choose another one at the top right. See [docs/languages.md](docs/languages.md) to add yours.
 
 ### Visual Magnetic Base & Profiles
 
@@ -219,7 +219,7 @@ flowchart LR
 
 | Document | Topic |
 | --- | --- |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Step-by-step usage guide, live faces, puzzle wall, macros, OBS/Discord/Streamlabs, and troubleshooting (Traditional Chinese) |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Step-by-step usage guide, live faces, puzzle wall, macros, OBS/Discord/Streamlabs, and troubleshooting: [English](docs/USER_GUIDE.en.md), [简体中文](docs/USER_GUIDE.zh-Hans.md), [日本語](docs/USER_GUIDE.ja.md), [Deutsch](docs/USER_GUIDE.de.md), 繁體中文 |
 | [docs/cmh-sdk-review.md](docs/cmh-sdk-review.md) | `cmh-sdk` 0.1.1 security audit, hardware test matrix, memory measurements, and exact HID command table |
 | [docs/HARDWARE_CAPTURE_GUIDE.md](docs/HARDWARE_CAPTURE_GUIDE.md) | Safely recording de-identified 6-module HID captures with `hub-probe` |
 | [docs/daemon-ipc.md](docs/daemon-ipc.md) | Loopback HTTP/JSON IPC specification and security boundaries |
