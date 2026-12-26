@@ -108,6 +108,51 @@
 >
 > 有裝置的話，歡迎[回報測試結果](https://github.com/b22779200/masterhub-rs/issues/new?template=hardware_capture.yml)，做法見[擷取指南](docs/HARDWARE_CAPTURE_GUIDE.md)。
 
+## 常見問題
+
+<details>
+<summary><strong>接手後 15 鍵螢幕變黑，壞了嗎？</strong></summary>
+
+這是正常的，幾秒內就會出現圖示。如果程式曾被強制關閉，螢幕一直停在黑畫面，把底座的 USB 重新插拔就會恢復。
+
+</details>
+
+<details>
+<summary><strong>可以和原廠軟體一起用嗎？</strong></summary>
+
+不行，兩邊要輪流用。先關掉原廠軟體，再打開本程式；要換回去時，先從系統匣選「結束」。
+
+</details>
+
+<details>
+<summary><strong>AI 額度或溫度顯示「--」？</strong></summary>
+
+AI 額度需要先安裝並登入 Claude Code、Codex CLI 或 Antigravity CLI。顯示卡的數值只支援 NVIDIA；電腦沒有提供的溫度也會顯示「--」。
+
+</details>
+
+<details>
+<summary><strong>瀏覽器沒有打開，或連接埠被占用？</strong></summary>
+
+手動打開 `http://127.0.0.1:17890`。如果這個連接埠被別的程式占用，可以換一個：
+
+```powershell
+powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
+```
+
+這個指令預設使用模擬的模組；有裝置時再加上 `-Mode native -Tray`。
+
+</details>
+
+<details>
+<summary><strong>設定存在哪裡？怎麼移除？</strong></summary>
+
+設定在 `%LOCALAPPDATA%\masterhub-rs`。要移除時，先在「連線服務」清除存過的密碼、關掉「開機自動啟動」，再從系統匣選「結束」，最後刪除解壓縮的資料夾和設定資料夾。
+
+</details>
+
+還是沒解決？看[完整的故障排除](docs/USER_GUIDE.md#設定與故障排除)，或到[取得協助](SUPPORT.md)看該去哪裡問、要附上什麼。
+
 ## 給開發者
 
 需要 Rust 1.88 以上；在 Windows 上還需要 Visual Studio C++ Build Tools。

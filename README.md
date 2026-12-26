@@ -108,6 +108,51 @@ All six modules are supported. This was tried on real modules on 25 and 26 Decem
 >
 > If you have a device, please [report what you find](https://github.com/b22779200/masterhub-rs/issues/new?template=hardware_capture.yml); the [capture guide](docs/HARDWARE_CAPTURE_GUIDE.md) shows how.
 
+## Common questions
+
+<details>
+<summary><strong>The 15-key screen turned black. Is it broken?</strong></summary>
+
+No, this is normal when the program takes over, and the icons appear within a few seconds. If the program was forced to stop and the screen stays black, unplug the USB cable of the base and plug it in again.
+
+</details>
+
+<details>
+<summary><strong>Can I use it together with the official software?</strong></summary>
+
+No, use one at a time. Quit the official software before you start this program. To go back, choose "Quit" in the system tray first.
+
+</details>
+
+<details>
+<summary><strong>Why do AI limits or temperatures show "--"?</strong></summary>
+
+AI limits need Claude Code, Codex CLI or Antigravity CLI to be installed and signed in. Graphics card values work only with NVIDIA, and a temperature that the computer does not provide shows "--" too.
+
+</details>
+
+<details>
+<summary><strong>The browser did not open, or the port is in use</strong></summary>
+
+Open `http://127.0.0.1:17890` yourself. If another program uses that port, choose a different one:
+
+```powershell
+powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
+```
+
+This command uses simulated modules unless you add `-Mode native -Tray` for a real device.
+
+</details>
+
+<details>
+<summary><strong>Where are my settings, and how do I remove everything?</strong></summary>
+
+Settings are in `%LOCALAPPDATA%\masterhub-rs`. To remove everything, clear saved passwords under "Connected services", switch off starting with Windows, quit from the system tray, and then delete the extracted folder and the settings folder.
+
+</details>
+
+Still stuck? See [all known problems](docs/USER_GUIDE.en.md#settings-and-problems), or [how to get help](SUPPORT.md) for where to ask and what to include.
+
 ## For developers
 
 You need Rust 1.88 or newer, and on Windows also the Visual Studio C++ Build Tools.
