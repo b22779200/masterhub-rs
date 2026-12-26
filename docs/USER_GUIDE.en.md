@@ -45,6 +45,7 @@ Only one Starlatch runs per sign-in. Starting it again opens the console that is
 - **Settings**: at the top right. Language, pausing, connected services, sharing and backup, computer and engine, and about are all here.
 - **The first time**: choose what you will use it for (work, coding and AI, games, streaming, or do it yourself). The picture shows the keys before anything changes; “Use this set” applies them. Nobody who already has keys sees this.
 - **Base lights**: click the light strip around the base in the picture. It has the colour that you chose.
+- **Remind me with the light**: further down on the page of the base lights. The strip can breathe slowly when Claude Code waits for your answer (violet), when Claude Code or Codex has finished (green) and when an AI limit is almost used up (orange). Each can be switched and tried on its own. They are off at first; only when they are on is this read, and only on this computer. The red flashing at the end of a countdown can be switched off here as well.
 - **Undo**: works after a mistake, clearing, deleting a set or an import. After you close or reload the page, earlier steps cannot be undone any more.
 - **Change the whole key set**: all 15 keys at once: developer, AI, monitoring, work, games, streaming, info board, and also everyday, meetings, video editing, coding, slides and videos. Click one to see what each key does, then choose “Replace this page” or “Add as a new page”. On a new page, holding the bottom right key goes to the next page and holding the bottom left key to the previous one.
 - **My panels**: save the 15 keys of this page under a name and use them on any page later, up to 30 of them. They stay on this computer and are not part of an exported profile.
@@ -253,6 +254,8 @@ While the page is open, it says below the picture which control was used, what i
 
 Choose a key and then “Record actions”. The action it had becomes the first step. Steps can be recorded or added by hand, also mixed.
 
+Instead of recording you can open “Use a ready-made one”: copy the whole page, copy to another window, paste and send, save and look at the page, click on and on, scroll down slowly, reload regularly. Every step can be changed afterwards.
+
 ### Recording
 
 1. Press “Start recording”. A red “● Recording” sign appears at the top of the screen. Until it is gone, everything done with keyboard and mouse is recorded, in other programs, too.
@@ -317,7 +320,7 @@ Only the text is checked. Nothing is downloaded, installed or run, and Starlatch
 
 In OBS, open “Tools → WebSocket Server Settings”, enable the server and authentication. OBS needs WebSocket v5. Note the port (usually `4455`) and the password. Do not open your router or firewall for it.
 
-Enter the same port and password under “Settings → Connected services” in “OBS connection on this computer” and press “Save and connect”; a little later press “Check the connection”. When it is connected, give a key an OBS action. Names of scenes and sources have to be exactly as in OBS.
+Enter the same port and password under “Settings → Connected services” in “OBS connection on this computer” and press “Save and connect”; a little later press “Check the connection”. When it is connected, give a key an OBS action. Choose the scene or the source of sound from the list of what OBS has; while OBS is closed you can also type exactly the same name. If OBS is opened later or once more, Starlatch connects again by itself.
 
 The virtual demo only simulates this. To control OBS, use real mode, and test with a harmless scene first. The port of OBS has nothing to do with `17890` of the console.
 

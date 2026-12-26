@@ -22,6 +22,8 @@ pub(crate) struct LightContext {
     pub volume_percent: Option<u8>,
     pub muted: bool,
     pub alert_flash: Option<[u8; 3]>,
+    /// What the base has to tell.
+    pub notice: Option<Color>,
     /// All of them are off.
     pub dark: bool,
 }
@@ -84,16 +86,7 @@ impl Lamps {
             }
             for (zone, shown) in lamp.shown.iter_mut().enumerate() {
                 let zone = zone as u8;
-                let color = if context.dark {
-                    Some(([0; 3], Glow::Steady))
-                } else if let Some(flash_rgb) = context.alert_flash {
-                    Some((flash_rgb, Glow::Steady))
-                } else {
-                    wanted
-                        .iter()
-                        .find(|light| light.model == lamp.model && light.zone == zone)
-                        .map(|light| resolve_light(light, context))
-                };
+                let color = color_of(&lamp.model, zone, wanted, context);
                 if color == *shown {
                     continue;
                 }
@@ -112,6 +105,26 @@ impl Lamps {
             }
         }
     }
+}
+
+/// `None` leaves the light to the module.
+fn color_of(
+    model: &ModuleModel,
+    zone: u8,
+    wanted: &[Light],
+    context: LightContext,
+) -> Option<Color> {
+    if context.dark {
+        return Some(([0; 3], Glow::Steady));
+    }
+    if let Some(flash) = context.alert_flash {
+        return Some((flash, Glow::Steady));
+    }
+    if let (Some(notice), ModuleModel::M0064) = (context.notice, model) {
+        return Some(notice);
+    }
+    let own = wanted.iter().find(|l| l.model == *model && l.zone == zone);
+    own.map(|light| resolve_light(light, context))
 }
 
 fn resolve_light(light: &Light, ctx: LightContext) -> Color {
@@ -195,5 +208,26 @@ mod tests {
         assert_eq!(color_for_volume(Some(15), false), [32, 190, 240]);
         assert_eq!(color_for_volume(Some(50), false), [52, 224, 128]);
         assert_eq!(color_for_volume(Some(95), false), [255, 68, 36]);
+    }
+
+    #[test]
+    fn only_the_base_tells_and_time_that_is_up_comes_first() {
+        let notice = ([120, 80, 255], Glow::Breathing);
+        let own = [Light {
+            model: ModuleModel::M0064,
+            zone: 0,
+            color: [1, 2, 3],
+            effect: Glow::Steady,
+        }];
+        let mut context = LightContext::default();
+        let base = |context| color_of(&ModuleModel::M0064, 0, &own, context);
+        assert_eq!(base(context), Some(([1, 2, 3], Glow::Steady)));
+        context.notice = Some(notice);
+        assert_eq!(base(context), Some(notice));
+        assert_eq!(color_of(&ModuleModel::M003K, 0, &own, context), None);
+        context.alert_flash = Some([255, 0, 0]);
+        assert_eq!(base(context), Some(([255, 0, 0], Glow::Steady)));
+        context.dark = true;
+        assert_eq!(base(context), Some(([0; 3], Glow::Steady)), "off is off");
     }
 }

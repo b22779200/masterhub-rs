@@ -45,6 +45,7 @@ Pro Anmeldung läuft nur ein Starlatch. Ein erneuter Start öffnet die vorhanden
 - **Einstellungen**: oben rechts. Sprache, Pause, verbundene Dienste, Teilen und Sichern, Computer und Engine sowie Infos zum Programm.
 - **Beim ersten Mal**: Wähle, wofür du es nutzen möchtest (Büro, Programmieren und KI, Spiele, Streaming oder selbst belegen). Das Bild zeigt die Tasten, bevor sich etwas ändert; erst „Diesen Satz verwenden“ übernimmt sie. Wer schon Tasten belegt hat, sieht das nicht.
 - **Licht der Basis**: Klicke im Bild auf den Lichtstreifen um die Basis. Er hat die gewählte Farbe.
+- **Mit Licht erinnern**: weiter unten auf der Seite für das Licht der Basis. Der Streifen kann langsam atmen, wenn Claude Code auf deine Antwort wartet (violett), wenn Claude Code oder Codex fertig ist (grün) und wenn ein KI-Kontingent fast aufgebraucht ist (orange). Jedes lässt sich einzeln schalten und testen. Anfangs ist alles aus; erst eingeschaltet wird dafür etwas gelesen, und nur auf diesem Computer. Auch das rote Blinken am Ende eines Countdowns lässt sich hier abschalten.
 - **Rückgängig**: nach Fehlern, Leeren, Löschen oder Importieren. Nach dem Schließen oder Neuladen der Seite geht es nicht weiter zurück.
 - **Alle Tasten neu belegen**: belegt alle 15 Tasten auf einmal: Entwicklung, KI, PC-Monitor, Büro, Spiele, Streaming, Infotafel sowie Alltag, Meetings, Videoschnitt, Coden, Präsentation und Videos. Ein Klick zeigt, was jede Taste tut; wähle dann „Diese Seite ersetzen“ oder „Als neue Seite hinzufügen“. Auf einer neuen Seite blättert Halten der Taste unten rechts vor und unten links zurück.
 - **Meine Panels**: Speichere die 15 Tasten dieser Seite unter einem Namen und nutze sie auf jeder Seite, bis zu 30 Stück. Sie bleiben auf diesem Computer und fehlen im exportierten Profil.
@@ -253,6 +254,8 @@ Bei geöffneter Seite steht unter dem Bild, was benutzt wurde, was es tat und wi
 
 Wähle eine Taste und dann „Aktionen aufzeichnen“. Die bisherige Aktion wird der erste Schritt. Schritte lassen sich aufzeichnen oder von Hand hinzufügen, auch gemischt.
 
+Statt aufzuzeichnen kannst du „Fertige Vorlage verwenden“ öffnen: ganze Seite kopieren, in ein anderes Fenster kopieren, einfügen und senden, speichern und Seite ansehen, Dauerklicken, langsam scrollen, regelmäßig neu laden. Danach lässt sich jeder Schritt ändern.
+
 ### Aufzeichnen
 
 1. Drücke „Aufzeichnung starten“. Oben am Bildschirm erscheint ein rotes Schild „● Aufzeichnung“. Bis es verschwindet, wird alles mit Tastatur und Maus aufgezeichnet, auch in anderen Programmen.
@@ -317,7 +320,7 @@ Geprüft wird nur der Text. Nichts wird geladen, installiert oder ausgeführt, u
 
 Schalte in OBS unter „Werkzeuge → WebSocket-Server-Einstellungen“ Server und Authentifizierung ein. OBS braucht WebSocket v5. Notiere Port (meist `4455`) und Passwort. Router oder Firewall musst du dafür nicht öffnen.
 
-Trage beides unter „Einstellungen → Verbundene Dienste“ bei „OBS-Verbindung auf diesem Computer“ ein und drücke „Speichern und verbinden“, kurz darauf „Verbindung prüfen“. Steht die Verbindung, gib einer Taste eine OBS-Aktion. Namen von Szenen und Quellen müssen genau wie in OBS sein.
+Trage beides unter „Einstellungen → Verbundene Dienste“ bei „OBS-Verbindung auf diesem Computer“ ein und drücke „Speichern und verbinden“, kurz darauf „Verbindung prüfen“. Steht die Verbindung, gib einer Taste eine OBS-Aktion. Wähle Szene oder Tonquelle aus der Liste dessen, was OBS hat; ist OBS zu, kannst du auch genau denselben Namen eingeben. Wird OBS später oder erneut geöffnet, verbindet sich Starlatch von selbst wieder.
 
 Die Demo simuliert das nur. Für echte Steuerung nimm den echten Modus und teste zuerst mit einer harmlosen Szene. Der Port von OBS hat nichts mit `17890` der Konsole zu tun.
 

@@ -12,6 +12,12 @@ Tried with simulated modules, not yet with real ones.
 - **The first time, the console asks what you will use it for**: work, coding and AI, games, streaming, or do it yourself. The picture shows the 15 keys before anything changes.
 - The light strip around the base in the picture can be clicked to set the base lights, and has the colour that was chosen.
 - A complete key set for streaming with OBS.
+- **Scenes and sounds of OBS are chosen from a list** instead of typing their names.
+- **The base reminds you with its light**, if you want: Claude Code waits for your answer, Claude Code or Codex has finished, or an AI limit is almost used up. Each can be switched and tried on its own, and nothing is read for it until then. The flashing at the end of a countdown can be switched off.
+- Seven ready-made sequences, such as copying a whole page, clicking on and on, or scrolling down slowly.
+
+### Fixed
+- OBS that is opened after Starlatch, or once more, is connected again by itself.
 
 ### Changed
 - **One simple view instead of “Simple” and “Advanced”.** The start page has four choices, a key shows the six most used actions and the rest by kind with a search, and everything rare is under “More settings” or “Settings”. Nothing was taken away, and saved settings stay as they are.

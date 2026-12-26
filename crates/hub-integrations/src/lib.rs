@@ -37,8 +37,8 @@ pub use discord::{
     MAX_DISCORD_PAYLOAD_BYTES,
 };
 pub use obs::{
-    KeyModifiers, ObsAction, ObsClient, ObsEndpoint, ObsTimeouts, ObsWebSocketRunner, RemoteAccess,
-    Visibility, DEFAULT_OBS_PORT, MAX_QUEUED_ACTIONS, MAX_VOLUME_DB, MIN_VOLUME_DB,
+    KeyModifiers, ObsAction, ObsClient, ObsEndpoint, ObsNames, ObsTimeouts, ObsWebSocketRunner,
+    RemoteAccess, Visibility, DEFAULT_OBS_PORT, MAX_QUEUED_ACTIONS, MAX_VOLUME_DB, MIN_VOLUME_DB,
     OBS_RPC_VERSION,
 };
 pub use os_secret::OsSecretStore;

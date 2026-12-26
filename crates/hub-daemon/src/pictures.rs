@@ -4,6 +4,7 @@
 //! The files are kept beside the configuration, so everything is there again after a restart. A
 //! thread puts them on the panel and sends only what changed.
 use crate::activity::{After, First};
+use crate::alerts::Alerts;
 use crate::backlight::Backlight;
 use crate::display::SharedDisplay;
 use crate::gauges::{Gauges, Pen, Reading, Word};
@@ -1283,6 +1284,7 @@ struct Keeper<T> {
     wall: Arc<Wall>,
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
+    alerts: Arc<Alerts>,
     timers: SharedTimers,
     now_playing: Arc<NowPlayingReader>,
     started_at: Instant,
@@ -1386,13 +1388,15 @@ impl<T: HidTransport> Keeper<T> {
         let alert_flash = {
             let mut timers = lock_timers(&self.timers);
             timers.tick(now);
-            timers.flash_color(now)
+            timers.flash_color(now).filter(|_| self.alerts.timer())
         };
+        let notice = self.alerts.look(&self.gauges, now).map(|it| it.light());
         let light_ctx = LightContext {
             temperature_c,
             volume_percent,
             muted,
             alert_flash,
+            notice,
             dark: self.backlight.is_dark(),
         };
         (self.lamps).round(
@@ -1739,6 +1743,7 @@ pub(crate) struct Extras {
     pub wall: Arc<Wall>,
     pub gauges: Arc<Gauges>,
     pub backlight: Arc<Backlight>,
+    pub alerts: Arc<Alerts>,
     pub timers: SharedTimers,
     pub now_playing: Arc<NowPlayingReader>,
 }
@@ -1756,6 +1761,7 @@ impl Pictures {
             wall,
             gauges,
             backlight,
+            alerts,
             timers,
             now_playing,
         } = extras;
@@ -1774,6 +1780,7 @@ impl Pictures {
             wall: Arc::clone(&wall),
             gauges,
             backlight: Arc::clone(&backlight),
+            alerts,
             timers,
             started_at: now_playing.started(),
             now_playing,
@@ -2093,6 +2100,7 @@ mod tests {
                     )),
                 )),
                 backlight: Arc::new(Backlight::open(&folder.join("profiles.json"))),
+                alerts: Arc::new(Alerts::open(&folder.join("profiles.json"))),
                 timers: SharedTimers::default(),
                 now_playing: Arc::new(NowPlayingReader::new(true)),
                 started_at: Instant::now(),

@@ -2,6 +2,7 @@
 mod accounts;
 mod activity;
 mod agents;
+mod alerts;
 pub mod audio_devices;
 pub mod autostart;
 mod backlight;

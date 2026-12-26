@@ -274,6 +274,27 @@ impl Gauges {
         self.agents.pretend(claude);
     }
 
+    /// What Claude Code and Codex do. Asking keeps them being watched.
+    pub fn doing(&self) -> [Option<Doing>; 2] {
+        let claude = self.agents.latest(About::Claude).claude;
+        let codex = self.agents.latest(About::Codex).codex;
+        [claude, codex].map(|agent| agent.map(|agent| agent.doing))
+    }
+
+    /// What is left of each limit, in percent: whose it is, and whether it is the one of a week.
+    pub fn limits(&self) -> Vec<((Service, u8, bool), u8)> {
+        let mut all = Vec::new();
+        for service in Service::ALL {
+            for (whose, usage) in self.accounts.compare(service).into_iter().flatten() {
+                let usage = usage.map(|usage| [(false, usage.session), (true, usage.week)]);
+                for (weekly, limit) in usage.into_iter().flatten() {
+                    all.extend(limit.map(|limit| ((service, whose.at, weekly), limit.left)));
+                }
+            }
+        }
+        all
+    }
+
     pub fn simulated(&self) -> bool {
         self.simulated
     }

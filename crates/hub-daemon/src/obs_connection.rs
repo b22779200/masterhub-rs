@@ -15,6 +15,8 @@ type ApiResult = Result<Value, (u16, &'static str)>;
 enum Command {
     Configure(u64, u16, Option<Secret>),
     Run(IntegrationAction, Instant, mpsc::SyncSender<bool>),
+    /// Look again at what there is to choose from.
+    Names,
     Stop,
 }
 
@@ -56,11 +58,24 @@ struct Snapshot {
     value: Value,
 }
 
+/// How long after the last try OBS is looked for again, and when somebody needs it now.
+const AGAIN: Duration = Duration::from_secs(15);
+const AT_ONCE: Duration = Duration::from_secs(2);
+
 fn publish(status: &Mutex<Snapshot>, generation: u64, value: Value) {
     let mut snapshot = status.lock().unwrap_or_else(|e| e.into_inner());
     if snapshot.generation == generation {
         snapshot.value = value;
     }
+}
+
+/// `null` if OBS did not tell.
+fn names_of(runner: &mut ObsWebSocketRunner) -> Value {
+    let names = runner.names();
+    names.map_or(
+        Value::Null,
+        |names| json!({"scenes":names.scenes, "sounds":names.sounds}),
+    )
 }
 
 impl ObsConnection {
@@ -84,8 +99,22 @@ impl ObsConnection {
         let worker = thread::Builder::new().name("local-obs".into()).spawn(move || {
             let mut runner: Option<ObsWebSocketRunner> = None;
             let mut generation = 0;
+            let mut names = Value::Null;
+            let mut tried = Instant::now();
             loop {
-                match receive.recv_timeout(Duration::from_millis(50)) {
+                let command = receive.recv_timeout(Duration::from_millis(50));
+                // OBS is often opened later than this program, or once more.
+                let pause = match command {
+                    Ok(Command::Run(..) | Command::Names) => AT_ONCE,
+                    _ => AGAIN,
+                };
+                if let Some(runner) = runner.as_mut().filter(|r| r.state() == ConnectionState::Disconnected) {
+                    if tried.elapsed() >= pause {
+                        if runner.connect().is_ok() { names = names_of(runner); }
+                        tried = Instant::now();
+                    }
+                }
+                match command {
                     Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Ok(Command::Configure(next_generation, port, password)) => {
                         if shared.lock().unwrap_or_else(|e| e.into_inner()).generation != next_generation { continue; }
@@ -97,23 +126,30 @@ impl ObsConnection {
                         let mut next = ObsWebSocketRunner::new(endpoint, password).with_timeouts(ObsTimeouts {
                             connect: Duration::from_secs(2), reply: Duration::from_secs(2),
                         });
-                        let _ = next.connect();
+                        names = if next.connect().is_ok() { names_of(&mut next) } else { Value::Null };
                         runner = Some(next);
+                        tried = Instant::now();
                     }
                     Ok(Command::Run(action, queued, result)) => {
                         let success = runner.as_mut().is_some_and(|runner| {
-                            queued.elapsed() < Duration::from_secs(2)
+                            queued.elapsed() < Duration::from_secs(3)
                                 && runner.state() == ConnectionState::Ready && runner.run(&action).is_ok()
                         });
                         let _ = result.send(success);
+                    }
+                    Ok(Command::Names) => {
+                        if let Some(runner) = runner.as_mut().filter(|r| r.state() == ConnectionState::Ready) {
+                            names = names_of(runner);
+                        }
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
                 if let Some(runner) = &mut runner {
                     if runner.state() == ConnectionState::Ready { let _ = runner.poll(Duration::ZERO); }
                     let diagnostics = runner.diagnostics();
+                    if diagnostics.state != ConnectionState::Ready { names = Value::Null; }
                     publish(&shared, generation, json!({
-                        "state":diagnostics.state,
+                        "state":diagnostics.state, "names":names,
                         "last_error":diagnostics.last_error.map(|_| hub_lang::tr("無法連接 OBS，請確認 OBS 已開啟、連接埠與密碼正確"))
                     }));
                 }
@@ -156,6 +192,13 @@ impl ObsConnection {
             json!({"endpoint":format!("127.0.0.1:{}", self.port), "port":self.port,
             "password_configured":configured, "state":status.value["state"], "last_error":status.value["last_error"]}),
         )
+    }
+
+    /// What OBS had when it was asked last. Asks it again, but does not wait for that.
+    pub(crate) fn names(&self) -> Value {
+        let _ = self.sender.0.try_send(Command::Names);
+        let status = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        json!({"state":status.value["state"], "names":status.value["names"]})
     }
 
     pub(crate) fn configure(&mut self, body: &[u8]) -> ApiResult {

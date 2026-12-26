@@ -143,3 +143,5 @@ body:has(.contact-overlay) .hold text{display:none}
 .fold{border-top:1px solid var(--line);margin-top:16px}.fold>button{display:flex;width:100%;align-items:center;gap:10px;text-align:left;padding:12px 2px}.fold>button small{flex:1;min-width:0}.fold>button .ui{color:var(--sub);transition:transform .13s}.fold>[aria-expanded=true] .ui{transform:rotate(90deg)}.fold+.fold{margin-top:0}.now.shows{margin-top:14px}
 .strip{cursor:pointer;outline:none}.strip .area{fill:none;stroke:transparent;stroke-width:22;pointer-events:stroke}.strip:hover .area{stroke:#ffffff38}.strip:focus-visible .area{stroke:#ffffff66}
 .faces+.kinds{margin-top:9px}.dials+.kinds,.now+.kinds{margin-top:11px}.pause{display:flex;gap:12px;align-items:center;padding:12px 16px}#panel .pause p{flex:1;margin:0;font-size:14px}.pause .row-buttons{margin:0}.pause+.homes{margin-top:8px}
+.kinds>button small,.check small{display:block;font-size:13px;font-weight:400;color:var(--sub);line-height:1.4}.check b{font-weight:600}
+.alert{display:flex;align-items:center;gap:10px;margin-top:12px}.alert .check{flex:1;margin-top:0}.alert>button{flex:none}

@@ -8,7 +8,7 @@ import { MOST_BOARDS, boardKey, boardsOf, checkSeat, fromModules, groupsThatFit,
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
 import { SPEEDS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, delayOf, framesOf, makeWall, coverOf } from './wall.js';
 import { followSong, placeSong } from './song.js';
-import { recordLimits, BUTTONS, totalDelay, doesSomething, levels, endOf, moved, without, unpack, actionsIn, stepText, stepIcon, withoutStop, arrange, fitting } from './steps.js';
+import { recordLimits, BUTTONS, totalDelay, doesSomething, levels, endOf, moved, without, unpack, actionsIn, stepText, stepIcon, withoutStop, arrange, fitting, TEMPLATES } from './steps.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
 const API_BASE = location.protocol === 'file:' ? 'http://127.0.0.1:17890' : '';
@@ -289,7 +289,7 @@ function paintDeck() {
   const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
   paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading: dialReading(), editing: !trying(), turnOf: model => (guiding()?.layout || layout).at[model]?.[2] ?? 0 });
   // The strip around the base has the colour that was chosen for it.
-  const strip = lightOf('M0064', 0), glow = !strip ? '' : manyColours(strip) ? 'url(#g-rainbow)' : hexOf(strip) === '#000000' ? '#3a3842' : hexOf(strip);
+  const strip = lightOf('M0064', 0), glow = !trying() && activity.notice ? activity.notice.color : !strip ? '' : manyColours(strip) ? 'url(#g-rainbow)' : hexOf(strip) === '#000000' ? '#3a3842' : hexOf(strip);
   for (const line of $('deckbox').querySelectorAll('.rim,.glow')) line.style.stroke = glow;
   fillPictures($('deckbox')); placeSong($('deckbox'));
   if (dialPages(page())[dialNow()]?.face === 'now_playing') followSong(liveState.now_playing?.key, page().marquee_speed || 'normal', speed => api(`media/now-playing/face/${speed}`));
@@ -852,6 +852,18 @@ function touchHeader() {
 function showCut() { if ($('cut') && cut) nameOver(drawCut($('cut'), cut), nameOn(faceFor(cut.id) || { label: '' }), parseCid(cut.id).model === 'M131E', faceFor(cut.id)?.style); }
 
 /* ---------- what an action needs to know ---------- */
+// The scenes and sounds that OBS has, once it is connected.
+let obs = { state: '', names: null };
+/** The engine tells what it knows and asks OBS again, so the second answer is the fresh one. */
+async function lookAtObs(mine) {
+  if (trying() || lookAtObs.busy) return; lookAtObs.busy = true;
+  try {
+    for (const pause of [0, 600]) {
+      await new Promise(go => setTimeout(go, pause)); const next = await api('integrations/obs/names'), changed = JSON.stringify(next.names) !== JSON.stringify(obs.names); obs = next;
+      if (changed && mine === drawing && !(document.activeElement?.matches('#dynamic input,#dynamic select') && document.activeElement.value)) { lookAtObs.busy = false; return renderPanel(); }
+    }
+  } catch { /* the name can still be typed */ } finally { lookAtObs.busy = false; }
+}
 /** `get` returns the action as it is now; `set(next, redraw)` takes a changed copy. */
 function actionFields(get, set, box) {
   const action = get(), { id } = blockOf(action), mine = drawing, edit = (fn, redraw = false) => { if (mine !== drawing) return; const next = structuredClone(get()); fn(next); set(next, redraw); };
@@ -865,10 +877,23 @@ function actionFields(get, set, box) {
       actionFields(() => get()[part], (next, redraw) => edit(whole => { whole[part] = next; }, redraw), own);
     }
     box.append(make('p', { className: 'soft', textContent: T('按一次做第一件，再按一次做第二件，然後從頭來。沒做成功的會再試同一件。') }));
+  } else if (NAME_FIELDS[id] && action.plugin_id === 'obs' && obs.names && !(ui.typeName && ui.typeName === ui.sel)) {
+    const [name] = NAME_FIELDS[id], now = action.payload[name] || '', all = name === 'scene' ? obs.names.scenes : obs.names.sounds, select = field(name === 'scene' ? T('要換到哪個場景？') : T('要靜音哪個聲音？'), make('select'), name);
+    if (!now) select.append(make('option', { value: '', textContent: T('請選擇') }));
+    if (now && !all.includes(now)) select.append(make('option', { value: now, textContent: T('{0}（OBS 裡現在沒有）', now) }));
+    select.append(...all.map(one => make('option', { value: one, textContent: one }))); select.value = now;
+    select.onchange = () => edit(next => { next.payload[name] = select.value; }, true);
+    box.append(make('p', { className: 'soft', textContent: T('這是 OBS 裡現在有的。在 OBS 改了名稱，這裡也要重新選。') }), make('button', { className: 'line wide', textContent: T('自己輸入名稱'), onclick: () => { ui.typeName = ui.sel; renderPanel(); } }));
+    lookAtObs(mine);
   } else if (NAME_FIELDS[id]) {
     const [name, text] = NAME_FIELDS[id], input = field(text, make('input', { value: action.payload[name] || '', maxLength: 256, autocomplete: 'off' }), name);
     input.onchange = () => edit(next => { next.payload[name] = input.value.trim(); });
     box.append(make('p', { className: 'soft', textContent: T('要和那個程式裡的名稱一模一樣。') }));
+    if (action.plugin_id === 'obs') {
+      if (obs.names) box.append(make('button', { className: 'line wide', textContent: T('從 OBS 的清單選'), onclick: () => { ui.typeName = null; renderPanel(); } }));
+      else { box.append(make('p', { className: 'soft', textContent: T('OBS 開著並連上後，這裡會變成清單，直接選就好。') })); const link = make('button', { className: 'line wide', textContent: T('去連接 OBS') }); link.dataset.do = 'links'; box.append(link); }
+      lookAtObs(mine);
+    }
   } else if (action.type === 'open_url') {
     const input = field(T('網址'), make('input', { value: action.url, placeholder: T('例如 www.youtube.com'), inputMode: 'url', autocomplete: 'off' }), 'url');
     input.onchange = () => { const text = input.value.trim(), url = text && !/^[a-z][a-z0-9+.-]*:/i.test(text) ? `https://${text}` : text; input.value = url; edit(next => { next.url = url; }); };
@@ -1062,6 +1087,7 @@ function addSteps(...added) {
   const at = typeof ui.step === 'number' ? ui.step + 1 : ui.after ?? stepsNow().length, was = ui.step; ui.step = at; ui.after = null;
   if (!editSteps(steps => steps.splice(at, 0, ...added))) { ui.step = was; renderPanel(); }
 }
+const templates = () => `<div class="kinds">${TEMPLATES.map(([id, name, title, what]) => `<button data-do="template:${id}">${icon(name, 22)}<span>${title}<small>${what}</small></span></button>`).join('')}</div><p class="soft">${T('加進來以後，每一步都可以再改。要先試的話，請在不重要的視窗裡試。')}</p>`;
 const usesPart = id => config.profiles.flatMap(p => p.bindings).filter(b => b.action.steps?.some(step => step.snippet === id)).length;
 function renderSteps(box) {
   const part = partNow(), { action } = find(acting()), steps = stepsNow(), depth = levels(steps) || [], list = make('ol', { className: 'steps' });
@@ -1082,7 +1108,7 @@ function renderSteps(box) {
   });
   const buttons = make('div', { className: 'row-buttons' }), parts = config.snippets || [];
   buttons.innerHTML = `${typeof ui.step === 'number' ? `<p class="soft">${T('會加在第 {0} 步後面：', ui.step + 1)}</p>` : ''}<button data-do="step:add">${T('＋ 加一件事')}</button><button data-do="delay">${T('＋ 等一下')}</button><button data-do="addstep:key">${T('＋ 按住或放開鍵')}</button><button data-do="addstep:mouse">${T('＋ 滑鼠')}</button><button data-do="addstep:repeat">${T('＋ 重複一段')}</button>${part ? '' : `<button data-do="single">${T('改回只做一件事')}</button>`}`;
-  box.append(buttons); recorderPanel(box); if (!part) renderParts(box, parts, steps);
+  box.append(buttons); buttons.insertAdjacentHTML('afterend', steps.length ? fold('templates', T('用現成的範本'), T('例如整頁複製、滑鼠連點、自動往下捲'), templates) : `<h3>${T('用現成的範本')}</h3>${templates()}`); recorderPanel(box); if (!part) renderParts(box, parts, steps);
 }
 function renderRounds(box, action) {
   const now = action.repeat ?? 1, mine = drawing, kind = make('select'), times = make('input', { type: 'number', min: 2, max: recordLimits.rounds, value: now > 1 ? now : 3 }); kind.dataset.field = 'rounds'; times.dataset.field = 'times';
@@ -1417,8 +1443,26 @@ function setLight(zones, light, options) {
 /** The light with another colour. Several colours at once make place for it. */
 const coloured = color => { const { model, index } = parseCid(lightTarget()), now = lightOf(model, index); return { color, effect: now?.effect === 'breathing' && color.some(Boolean) ? 'breathing' : 'steady' }; };
 function renderBaseLight(box) {
-  box.innerHTML = head(T('底座燈光'), T('選一個顏色，或讓它跟著電腦溫度、音量自動變色。點圖上底座邊緣的燈條，也會回到這裡。')) + '<div id="base-light-box" class="block"></div>';
-  renderLight($('base-light-box'), 'M0064:0');
+  box.innerHTML = head(T('底座燈光'), T('選一個顏色，或讓它跟著電腦溫度、音量自動變色。點圖上底座邊緣的燈條，也會回到這裡。')) + '<div id="base-light-box" class="block"></div><div id="alerts" class="block"></div>';
+  renderLight($('base-light-box'), 'M0064:0'); renderAlerts(); if (!alerts) quietly(loadAlerts());
+}
+/* What else the strip around the base can tell. */
+let alerts;
+async function loadAlerts() { [alerts, ai] = await Promise.all([api('alerts'), api('ai')]); renderAlerts(); }
+function renderAlerts() {
+  const box = $('alerts'); if (!box) return; if (!alerts) { box.innerHTML = `<h3>${T('用燈光提醒我')}</h3><p>${T('讀取中…')}</p>`; return; }
+  const row = (name, title, what, color) => `<div class="alert"><label class="check"><input type="checkbox" data-alert="${name}" ${alerts[name] ? 'checked' : ''}><span><b>${title}</b><small>${what}</small></span></label>${color ? `<button class="small" data-do="alert:${name}" aria-label="${title}${T('：')}${T('試亮 5 秒')}">${T('試亮')}</button>` : ''}</div>`;
+  const read = ai && Object.values(ai.on).some(Boolean);
+  box.innerHTML = `<h3>${T('用燈光提醒我')}</h3><p>${T('有事時底座的燈條會變色，慢慢一亮一暗；沒事就是你上面選的燈光。')}</p>
+  ${row('waiting', T('Claude Code 在等我回答'), T('紫色，直到你回答為止'), 1)}
+  ${row('finished', T('Claude Code 或 Codex 做完了'), T('綠色，亮 20 秒'), 1)}
+  ${row('low', T('AI 額度快用完'), T('橘色，亮 1 分鐘；每個額度掉到門檻時提醒一次'), 1)}
+  ${alerts.low ? `<label class="field">${T('剩多少時提醒？')}<select id="alert-below">${[...new Set([5, 10, 20, 30, alerts.below])].sort((a, b) => a - b).map(n => `<option value="${n}" ${n === alerts.below ? 'selected' : ''}>${n}%</option>`).join('')}</select></label>${read ? '' : `<p class="tip">${T('還沒開啟讀取 AI 額度，所以現在不會提醒。')}</p><div class="row-buttons"><button data-do="view:ai">${T('去開啟 AI 額度')}</button></div>`}` : ''}
+  ${row('timer', T('倒數計時結束'), T('紅色閃爍，所有模組的燈一起閃'))}
+  <p class="soft">${T('Codex 在等你核准時，它的紀錄裡看不出來，所以只能提醒做完了。裝置的燈關掉時不會提醒。')}</p>`;
+  const save = async more => { try { alerts = await api('alerts', 'PUT', { ...alerts, ...more }); } catch (error) { toast(error.detail || error.message); } renderAlerts(); };
+  for (const input of box.querySelectorAll('[data-alert]')) input.onchange = async () => { await save({ [input.dataset.alert]: input.checked }); box.querySelector(`[data-alert="${input.dataset.alert}"]`)?.focus(); };
+  if ($('alert-below')) $('alert-below').onchange = event => save({ below: Number(event.target.value) });
 }
 function renderLight(box, id) {
   const { model, index } = parseCid(id), light = lightOf(model, index), many = manyColours(light), now = many ? '' : hexOf(light), effect = light?.effect || 'steady', off = now === '#000000', own = now && !off && !LEDS.some(([hex]) => `#${hex}` === now);
@@ -2313,6 +2357,7 @@ const DO = {
   room: () => { const model = ui.ask?.model || ui.placing, near = ui.ask?.at || place; ui.ask = null; putDown(model, freePlace(layout, model, near)); },
   exchange: () => { const { model, at } = ui.ask, { off } = exchange(layout, model, at, connectedModels()); if (ui.placing === model) ui.placing = null; layoutChanged(T('{0}放好了{1}', MODULES[model].name, off.length ? T('，{0}收在旁邊', names(off)) : '')); focusModule(model); },
   cancel: () => { if (ui.ask) { closeAsk(); if (ui.placing) $('placer')?.focus(); } else { ui.placing = null; refresh(); renderPanel(); } },
+  alert: async about => { try { await api('alerts/try', 'POST', { about }); await pollActivity(); } catch (error) { toast(error.detail || error.message); } },
   links: () => DO.view('links'), kind: id => { ui.cat = ui.cat === id || $('dynamic').querySelector(`[data-do="kind:${id}"]`)?.getAttribute('aria-expanded') === 'true' ? '' : id; renderPanel(); quietly(freshChoices()); }, fold: name => { ui.fold = ui.fold === name ? '' : name; renderPanel(); },
   start: i => { ui.start = Number(i); lastDeck = ''; refresh(); renderPanel(); quietly(loadValues().then(paintDeck)); },
   begin: () => {
@@ -2338,6 +2383,7 @@ const DO = {
     if (!next || next.length !== steps.length) return renderPanel(); editSteps(all => all.splice(0, all.length, ...next));
   },
   drop: i => { ui.step = null; editSteps(steps => steps.splice(0, steps.length, ...without(steps, Number(i)))); }, delay: () => addSteps({ delay_ms: 500 }),
+  template: id => { const [, , name, , steps] = TEMPLATES.find(one => one[0] === id), before = stepsNow().length; ui.step = null; ui.after = before; ui.fold = ''; if (editSteps(all => all.push(...structuredClone(steps)))) toast(before ? T('已加進「{0}」，接在原本的步驟後面。', name) : T('已加進「{0}」。', name)); },
   addstep: kind => addSteps(...{ key: [{ input: { key_down: 'Shift' } }], mouse: [{ input: { click: { button: 'left', count: 1 } } }], repeat: [{ repeat: 3 }, { repeat_end: {} }] }[kind]),
   again: i => { const from = Number(i), steps = stepsNow(), end = steps[from].repeat !== undefined ? endOf(steps, from) : from; ui.step = end; addSteps(...structuredClone(steps.slice(from, end + 1))); },
   wrap: i => { const at = Number(i); editSteps(steps => steps.splice(at, 1, { repeat: 3 }, steps[at], { repeat_end: {} })); },

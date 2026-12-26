@@ -5,6 +5,7 @@ use crate::{
     ActionId, ActionResult, ConnectionState, Diagnostics, IntegrationAction, IntegrationError,
     IntegrationKind, IntegrationPlugin, Secret,
 };
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::fmt;
 
@@ -25,10 +26,19 @@ pub struct ObsClient {
     phase: Phase,
     next_id: u64,
     active: Option<Active>,
-    queue: VecDeque<(ActionId, ObsAction)>,
+    queue: VecDeque<(ActionId, Job)>,
     outgoing: VecDeque<String>,
     results: VecDeque<ActionResult>,
+    answers: VecDeque<(ActionId, Answer)>,
     last_error: Option<IntegrationError>,
+}
+
+/// What OBS says to a question, or why it refused.
+pub(super) type Answer = Result<Value, IntegrationError>;
+
+enum Job {
+    Act(ObsAction),
+    Ask(Request),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -43,7 +53,8 @@ enum Phase {
 struct Active {
     id: ActionId,
     request_id: String,
-    step: Step,
+    /// `None` for a question: its answer is what was wanted.
+    step: Option<Step>,
 }
 
 impl ObsClient {
@@ -56,6 +67,7 @@ impl ObsClient {
             queue: VecDeque::new(),
             outgoing: VecDeque::new(),
             results: VecDeque::new(),
+            answers: VecDeque::new(),
             last_error: None,
         }
     }
@@ -124,21 +136,24 @@ impl ObsClient {
         else {
             return Err(IntegrationError::UnexpectedMessage);
         };
-        let next = if response.request_status.result {
-            active.step.next(&response.response_data)
+        let answer = if response.request_status.result {
+            Ok(&response.response_data)
         } else {
             Err(IntegrationError::Rejected(response.request_status.code))
         };
-        match next {
-            Ok(Some((request, step))) => self.send(active.id, request, step),
-            Ok(None) => self.finish(active.id, Ok(())),
-            Err(error) => self.finish(active.id, Err(error)),
+        match active.step {
+            None => self.answers.push_back((active.id, answer.cloned())),
+            Some(step) => match answer.and_then(|data| step.next(data)) {
+                Ok(Some((request, step))) => self.send(active.id, request, Some(step)),
+                Ok(None) => self.finish(active.id, Ok(())),
+                Err(error) => self.finish(active.id, Err(error)),
+            },
         }
         self.start_next();
         Ok(())
     }
 
-    fn send(&mut self, id: ActionId, request: Request, step: Step) {
+    fn send(&mut self, id: ActionId, request: Request, step: Option<Step>) {
         let request_id = self.take_id().to_string();
         self.outgoing.push_back(request.encode(&request_id));
         self.active = Some(Active {
@@ -150,11 +165,39 @@ impl ObsClient {
 
     fn start_next(&mut self) {
         if self.active.is_none() {
-            if let Some((id, action)) = self.queue.pop_front() {
-                let (request, step) = action.start();
-                self.send(id, request, step);
+            match self.queue.pop_front() {
+                Some((id, Job::Act(action))) => {
+                    let (request, step) = action.start();
+                    self.send(id, request, Some(step));
+                }
+                Some((id, Job::Ask(request))) => self.send(id, request, None),
+                None => {}
             }
         }
+    }
+
+    fn line_up(&mut self, job: Job) -> Result<ActionId, IntegrationError> {
+        if self.phase != Phase::Ready {
+            return Err(IntegrationError::NotReady(self.state()));
+        }
+        if self.queue.len() >= MAX_QUEUED_ACTIONS {
+            return Err(IntegrationError::QueueFull);
+        }
+        let id = ActionId(self.take_id());
+        self.queue.push_back((id, job));
+        self.start_next();
+        Ok(id)
+    }
+
+    /// Asks for something that changes nothing. A refusal is an answer, not an error of the
+    /// connection.
+    pub(super) fn ask(&mut self, request: Request) -> Result<ActionId, IntegrationError> {
+        self.line_up(Job::Ask(request))
+    }
+
+    pub(super) fn take_answer(&mut self, id: ActionId) -> Option<Answer> {
+        let at = self.answers.iter().position(|(other, _)| *other == id)?;
+        self.answers.remove(at).map(|(_, answer)| answer)
     }
 
     fn finish(&mut self, id: ActionId, result: Result<(), IntegrationError>) {
@@ -167,10 +210,17 @@ impl ObsClient {
     /// Forgets the connection and reports every unfinished action as lost.
     fn drop_connection(&mut self) {
         self.outgoing.clear();
-        let active = self.active.take().map(|active| active.id);
-        let queued: Vec<_> = self.queue.drain(..).map(|(id, _)| id).collect();
-        for id in active.into_iter().chain(queued) {
-            self.finish(id, Err(IntegrationError::ConnectionLost));
+        let active = (self.active.take()).map(|active| (active.id, active.step.is_none()));
+        let queued: Vec<_> = (self.queue.drain(..))
+            .map(|(id, job)| (id, matches!(job, Job::Ask(_))))
+            .collect();
+        for (id, is_question) in active.into_iter().chain(queued) {
+            let lost = IntegrationError::ConnectionLost;
+            if is_question {
+                self.answers.push_back((id, Err(lost)));
+            } else {
+                self.finish(id, Err(lost));
+            }
         }
     }
 }
@@ -237,16 +287,7 @@ impl IntegrationPlugin for ObsClient {
             return Err(IntegrationError::WrongService(self.kind()));
         };
         action.validate()?;
-        if self.phase != Phase::Ready {
-            return Err(IntegrationError::NotReady(self.state()));
-        }
-        if self.queue.len() >= MAX_QUEUED_ACTIONS {
-            return Err(IntegrationError::QueueFull);
-        }
-        let id = ActionId(self.take_id());
-        self.queue.push_back((id, action.clone()));
-        self.start_next();
-        Ok(id)
+        self.line_up(Job::Act(action.clone()))
     }
 
     fn next_result(&mut self) -> Option<ActionResult> {

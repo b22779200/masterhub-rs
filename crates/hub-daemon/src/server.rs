@@ -1,5 +1,6 @@
 use crate::accounts::Accounts;
 use crate::activity::{self, Activity};
+use crate::alerts::Alerts;
 use crate::audio_devices::{self, AudioLister, VolumeReader};
 use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::backlight::Backlight;
@@ -309,6 +310,7 @@ pub struct Server {
     wall: Arc<Wall>,
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
+    alerts: Arc<Alerts>,
     weather: Arc<WeatherReader>,
     accounts: Arc<Accounts>,
     history: History,
@@ -388,6 +390,7 @@ impl Server {
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
         let backlight = Arc::new(Backlight::open(&path));
+        let alerts = Arc::new(Alerts::open(&path));
         let backend = || DaemonBackend {
             backlight: Some(Arc::clone(&backlight)),
             native,
@@ -463,6 +466,7 @@ impl Server {
                 wall: Arc::clone(&wall),
                 gauges: Arc::clone(&gauges),
                 backlight: Arc::clone(&backlight),
+                alerts: Arc::clone(&alerts),
                 timers: Arc::clone(&timers),
                 now_playing: Arc::clone(&now_playing),
             },
@@ -512,6 +516,7 @@ impl Server {
             wall,
             gauges,
             backlight,
+            alerts,
             weather,
             accounts,
             history,
@@ -815,6 +820,14 @@ impl Server {
             }
             ("GET", "/api/integrations/obs/status") => return self.obs.status(),
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
+            ("GET", "/api/integrations/obs/names") => return Ok(self.obs.names()),
+            ("GET", "/api/alerts") => return Ok(self.alerts.describe()),
+            ("PUT", "/api/alerts") => return self.alerts.put(&req.body),
+            ("POST", "/api/alerts/try") => {
+                let result = self.alerts.try_out(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
             ("GET", "/api/language") => return Ok(self.language.describe()),
             ("PUT", "/api/language") => return self.choose_language(&req.body),
             ("GET", "/api/window") => return Ok(self.closing.describe()),
@@ -1148,6 +1161,7 @@ impl Server {
         });
         json!({"events": activity::describe(&self.activity), "volume": volume,
             "readings": self.gauges.describe(shown), "dial_page": at, "dial_readings": all, "panels": self.panels(),
+            "notice": self.alerts.now(),
             "dark": self.backlight.is_dark(), "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
             "knob_modes": self.knob_modes(), "playing": self.playing(),
             "ended": self.playback_control.ended()})

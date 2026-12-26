@@ -1,10 +1,12 @@
 use super::client::{ObsClient, CLOSE_AUTHENTICATION_FAILED, CLOSE_UNSUPPORTED_RPC_VERSION};
 use super::endpoint::ObsEndpoint;
+use super::message::Request;
 use crate::ws::{Event, WebSocket, CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR};
 use crate::{
     ActionId, ActionResult, ConnectionError, ConnectionState, Diagnostics, IntegrationAction,
     IntegrationError, IntegrationPlugin, Secret, SecretKey, SecretStore, SecretStoreError,
 };
+use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -30,6 +32,13 @@ impl Default for ObsTimeouts {
             reply: Duration::from_secs(5),
         }
     }
+}
+
+/// Names the way the user has given them in OBS.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObsNames {
+    pub scenes: Vec<String>,
+    pub sounds: Vec<String>,
 }
 
 /// Connects an [`ObsClient`] to a running OBS.
@@ -167,6 +176,49 @@ impl ObsWebSocketRunner {
             if let Err(error) = self.poll(self.timeouts.reply) {
                 // Already told by the error.
                 self.take_result(id);
+                return Err(error);
+            }
+        }
+    }
+
+    /// What the user can choose from: the scenes, and the sources that have sound.
+    pub fn names(&mut self) -> Result<ObsNames, ConnectionError> {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let list = self.ask("GetSceneList", Value::Null)?;
+        let mut scenes: Vec<_> = (list["scenes"].as_array().into_iter().flatten())
+            .filter_map(|one| Some((one["sceneIndex"].as_u64(), text(&one["sceneName"])?)))
+            .collect();
+        // OBS counts from the bottom of its list.
+        scenes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let list = self.ask("GetInputList", Value::Null)?;
+        let mut sounds = Vec::new();
+        for one in list["inputs"].as_array().into_iter().flatten() {
+            let Some(name) = text(&one["inputName"]) else {
+                continue;
+            };
+            // OBS refuses this for a source without sound.
+            match self.ask("GetInputMute", json!({ "inputName": name })) {
+                Ok(_) => sounds.push(name),
+                Err(ConnectionError::Service(IntegrationError::Rejected(_))) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(ObsNames {
+            scenes: scenes.into_iter().map(|(_, name)| name).collect(),
+            sounds,
+        })
+    }
+
+    fn ask(&mut self, name: &'static str, data: Value) -> Result<Value, ConnectionError> {
+        let id = self.client.ask(Request::new(name, data))?;
+        self.note_waiting();
+        let _ = self.flush();
+        loop {
+            if let Some(answer) = self.client.take_answer(id) {
+                return Ok(answer?);
+            }
+            if let Err(error) = self.poll(self.timeouts.reply) {
+                self.client.take_answer(id);
                 return Err(error);
             }
         }
