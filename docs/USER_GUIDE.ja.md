@@ -6,11 +6,11 @@
 
 ## 3 ステップで開始
 
-**いちばん簡単な方法**：[Releases](https://github.com/b22779200/masterhub-rs/releases) から `MasterHub-Setup-x64.exe` をダウンロードし、純正ソフトを終了してからダブルクリックします。現在のユーザーにだけインストールされ、管理者権限は不要です。更新も新しい版を同じようにインストールするだけで、設定は残ります。削除するには、Windows の「設定 → アプリ」で「Starlatch」を選びます。設定は `%LOCALAPPDATA%\masterhub-rs` に残ります。署名がないため、Windows やウイルス対策ソフトが確認することがあります。
+**いちばん簡単な方法**：[Releases](https://github.com/b22779200/starlatch/releases) から `MasterHub-Setup-x64.exe` をダウンロードし、純正ソフトを終了してからダブルクリックします。現在のユーザーにだけインストールされ、管理者権限は不要です。更新も新しい版を同じようにインストールするだけで、設定は残ります。削除するには、Windows の「設定 → アプリ」で「Starlatch」を選びます。設定は `%LOCALAPPDATA%\masterhub-rs` に残ります。署名がないため、Windows やウイルス対策ソフトが確認することがあります。
 
 インストールせずに使う場合や、仮想モジュールで試す場合は、インストール不要版を使います：
 
-1. このプロジェクトの [Releases](https://github.com/b22779200/masterhub-rs/releases) から Windows 用 ZIP と `SHA256SUMS.txt` をダウンロードします。ダウンロードしたフォルダーの PowerShell で次を実行し、ハッシュが同じか確認してから、ZIP を自分のフォルダーに**すべて展開**します。ZIP の中から直接実行しないでください。
+1. このプロジェクトの [Releases](https://github.com/b22779200/starlatch/releases) から Windows 用 ZIP と `SHA256SUMS.txt` をダウンロードします。ダウンロードしたフォルダーの PowerShell で次を実行し、ハッシュが同じか確認してから、ZIP を自分のフォルダーに**すべて展開**します。ZIP の中から直接実行しないでください。
 
    ```powershell
    Get-FileHash .\masterhub-rs-windows-x64.zip -Algorithm SHA256
@@ -375,7 +375,7 @@ Discord は音声の操作を厳しく制限しています。先にお読みく
 
 普段使うだけなら、内部の構成を知る必要はありません。
 
-- [すべての構成要素](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
-- [`hub-probe` 実機データの取得](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：コマンドラインツールで、インストール不要版には入っていません
-- [`hub-plugins` プラグインの形式](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)
-- [ローカル API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)
+- [すべての構成要素](https://github.com/b22779200/starlatch/blob/main/README.md)
+- [`hub-probe` 実機データの取得](https://github.com/b22779200/starlatch/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：コマンドラインツールで、インストール不要版には入っていません
+- [`hub-plugins` プラグインの形式](https://github.com/b22779200/starlatch/blob/main/docs/plugin-sdk.md)
+- [ローカル API](https://github.com/b22779200/starlatch/blob/main/docs/daemon-ipc.md)

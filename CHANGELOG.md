@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The project is at https://github.com/b22779200/starlatch now. Old links lead there.
+
 ## [0.1.0-preview.7] - 2026-12-27
 
 Tried on Windows with simulated modules, not yet with real ones.

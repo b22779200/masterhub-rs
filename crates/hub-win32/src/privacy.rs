@@ -72,7 +72,7 @@ mod tests {
 
     #[test]
     fn url_validator_blocks_unsafe_schemes() {
-        assert!(is_safe_web_url("https://github.com/b22779200/masterhub-rs"));
+        assert!(is_safe_web_url("https://github.com/b22779200/starlatch"));
         assert!(is_safe_web_url("http://127.0.0.1:8080"));
         assert!(!is_safe_web_url("file:///C:/Windows/System32/cmd.exe"));
         assert!(!is_safe_web_url("javascript:alert(1)"));

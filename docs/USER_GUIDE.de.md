@@ -6,11 +6,11 @@ Du brauchst weder die Hardware noch Entwicklerwerkzeuge. Lerne das Programm zuer
 
 ## In drei Schritten starten
 
-**Am einfachsten**: Lade `MasterHub-Setup-x64.exe` von den [Releases](https://github.com/b22779200/masterhub-rs/releases) herunter, schließe die Originalsoftware und doppelklicke darauf. Es wird nur für den aktuellen Benutzer installiert und braucht keine Administratorrechte. Zum Aktualisieren installierst du die neue Version genauso; deine Einstellungen bleiben. Zum Entfernen wählst du in Windows unter „Einstellungen → Apps“ „Starlatch“. Die Einstellungen bleiben in `%LOCALAPPDATA%\masterhub-rs`. Das Programm ist nicht signiert; Windows oder dein Virenschutz fragt vielleicht nach.
+**Am einfachsten**: Lade `MasterHub-Setup-x64.exe` von den [Releases](https://github.com/b22779200/starlatch/releases) herunter, schließe die Originalsoftware und doppelklicke darauf. Es wird nur für den aktuellen Benutzer installiert und braucht keine Administratorrechte. Zum Aktualisieren installierst du die neue Version genauso; deine Einstellungen bleiben. Zum Entfernen wählst du in Windows unter „Einstellungen → Apps“ „Starlatch“. Die Einstellungen bleiben in `%LOCALAPPDATA%\masterhub-rs`. Das Programm ist nicht signiert; Windows oder dein Virenschutz fragt vielleicht nach.
 
 Ohne Installation oder zum Ausprobieren mit virtuellen Modulen nimm die portable Version:
 
-1. Lade das Windows-ZIP und `SHA256SUMS.txt` von den [Releases](https://github.com/b22779200/masterhub-rs/releases) dieses Projekts herunter. Führe im Download-Ordner in PowerShell diese Befehle aus und prüfe, ob beide Hashwerte gleich sind. **Entpacke dann das ganze ZIP** in einen eigenen Ordner; starte nichts direkt aus dem ZIP.
+1. Lade das Windows-ZIP und `SHA256SUMS.txt` von den [Releases](https://github.com/b22779200/starlatch/releases) dieses Projekts herunter. Führe im Download-Ordner in PowerShell diese Befehle aus und prüfe, ob beide Hashwerte gleich sind. **Entpacke dann das ganze ZIP** in einen eigenen Ordner; starte nichts direkt aus dem ZIP.
 
    ```powershell
    Get-FileHash .\masterhub-rs-windows-x64.zip -Algorithm SHA256
@@ -375,7 +375,7 @@ Fehler stehen in diesem Fenster. `Strg+C` beendet es; Schließen des Fensters be
 
 Für den Alltag musst du die Bestandteile von Starlatch nicht kennen. Falls du neugierig bist:
 
-- [Alle Bestandteile](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
-- [`hub-probe`, Hardwaredaten aufzeichnen](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md): ein Werkzeug für die Kommandozeile, nicht in der portablen Version
-- [`hub-plugins`, das Format der Plugins](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)
-- [Die lokale API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)
+- [Alle Bestandteile](https://github.com/b22779200/starlatch/blob/main/README.md)
+- [`hub-probe`, Hardwaredaten aufzeichnen](https://github.com/b22779200/starlatch/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md): ein Werkzeug für die Kommandozeile, nicht in der portablen Version
+- [`hub-plugins`, das Format der Plugins](https://github.com/b22779200/starlatch/blob/main/docs/plugin-sdk.md)
+- [Die lokale API](https://github.com/b22779200/starlatch/blob/main/docs/daemon-ipc.md)

@@ -7,8 +7,8 @@
 
 **English** | [繁體中文](README.zh-TW.md)
 
-[![CI](https://github.com/b22779200/masterhub-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/b22779200/masterhub-rs/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/b22779200/masterhub-rs?include_prereleases&label=release)](https://github.com/b22779200/masterhub-rs/releases)
+[![CI](https://github.com/b22779200/starlatch/actions/workflows/ci.yml/badge.svg)](https://github.com/b22779200/starlatch/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/b22779200/starlatch?include_prereleases&label=release)](https://github.com/b22779200/starlatch/releases)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)](#start-in-30-seconds)
 
@@ -16,14 +16,14 @@
 
 **Starlatch** is an unofficial open-source controller, written in Rust. No administrator rights, no account, and the keys can keep working after you close the window. Without a device, you can try it with simulated modules.
 
-**[Download the latest preview](https://github.com/b22779200/masterhub-rs/releases)** · [Start in 30 seconds](#start-in-30-seconds) · [User guide](docs/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
+**[Download the latest preview](https://github.com/b22779200/starlatch/releases)** · [Start in 30 seconds](#start-in-30-seconds) · [User guide](docs/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
 
 ![The Starlatch console: keys show what is left of the Claude, Codex and Antigravity limits, and the dial shows the 5-hour and weekly limits of Claude](docs/images/overview.en.webp)
 
 > [!NOTE]
 > This is an independent community project. It is **not affiliated with, authorised, endorsed or sponsored by** Cooler Master Technology Inc. It is a preview: the newer functions have been tried only with simulated modules, see [what was tested on real hardware](#modules-and-what-was-tested-on-real-hardware).
 
-*Starlatch was called MasterHub before, or masterhub-rs. The downloads, folders and the address of this project still have the old name. All pictures show it running with simulated modules; the values are examples.*
+*Starlatch was called MasterHub before, or masterhub-rs. The downloads and folders still have the old name; old links to this project lead here. All pictures show it running with simulated modules; the values are examples.*
 
 ## Six things to try first
 
@@ -68,7 +68,7 @@ Virtual mode has all six modules built in. Choose "Try it" to press keys, turn k
 
 ## Start in 30 seconds
 
-1. Quit the official software. Download `MasterHub-Setup-x64.exe` from [Releases](https://github.com/b22779200/masterhub-rs/releases) and double-click it. It installs for you only, and a newer version goes over the old one and keeps your settings. If that page has no installer yet (up to preview 5 there was only a ZIP), use the ZIP below.
+1. Quit the official software. Download `MasterHub-Setup-x64.exe` from [Releases](https://github.com/b22779200/starlatch/releases) and double-click it. It installs for you only, and a newer version goes over the old one and keeps your settings. If that page has no installer yet (up to preview 5 there was only a ZIP), use the ZIP below.
 2. Open **Starlatch** from the Start menu (older versions call it **MasterHub**). It has a window of its own.
 3. Click any key in the picture and choose an action. It is done when the page says "Saved automatically".
 
@@ -129,7 +129,7 @@ All six modules are supported. This was tried on real modules on 25 and 26 Decem
 > - Discord and Streamlabs were tested only against simulated programs, not the real ones.
 > - Temperature and load of the graphics card work only with NVIDIA. A real sign-out or shutdown of Windows, and the brightness of a built-in laptop screen, are not confirmed either.
 >
-> If you have a device, please [report what you find](https://github.com/b22779200/masterhub-rs/issues/new?template=hardware_capture.yml); the [capture guide](docs/HARDWARE_CAPTURE_GUIDE.md) shows how.
+> If you have a device, please [report what you find](https://github.com/b22779200/starlatch/issues/new?template=hardware_capture.yml); the [capture guide](docs/HARDWARE_CAPTURE_GUIDE.md) shows how.
 
 ## Common questions
 
