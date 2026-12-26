@@ -57,7 +57,7 @@ async function take(language, port) {
     await picture('overview');
     await press('level:adv', 'view:ai');
     await picture('ai-limits');
-    await press('view:arrange', 'boardgroup:');
+    await press('view:arrange');
     await picture('board-builder');
     await press('view:sets', 'set:0', 'trialover', 'view:icons', 'keyart:arcade');
     await picture('icon-styles');
