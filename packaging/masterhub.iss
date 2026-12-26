@@ -101,18 +101,20 @@ begin
   if Result then Sleep(1500);
 end;
 
-{ Whether an icon opens something in the folder of this installation. }
+{ Whether an icon opens something in the folder of this installation. It is read from a copy, because
+  WScript.Shell cannot open a Chinese file name on a Windows of another language. }
 function OpensThis(const Icon: String): Boolean;
 var
   Shell: Variant;
-  Folder, Target: String;
+  Copied, Folder, Target: String;
 begin
   Result := False;
-  if not FileExists(ExpandConstant(Icon)) then Exit;
+  Copied := ExpandConstant('{tmp}\icon.lnk');
+  if not FileExists(ExpandConstant(Icon)) or not FileCopy(ExpandConstant(Icon), Copied, False) then Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
     Folder := ExpandConstant('{app}\');
-    Target := Shell.CreateShortcut(ExpandConstant(Icon)).TargetPath;
+    Target := Shell.CreateShortcut(Copied).TargetPath;
     Result := CompareText(Copy(Target, 1, Length(Folder)), Folder) = 0;
   except
     { It stays, which does no harm. }
