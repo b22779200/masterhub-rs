@@ -464,6 +464,9 @@ pub struct AppConfig {
     /// Arrangements of the modules on the base that the user has saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub boards: Vec<Board>,
+    /// How the icons on the keys are drawn: a style of the console. Empty for the usual one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_art: String,
 }
 
 /// Where one module of a saved arrangement sits, in the terms of `hub_hal::ModulePlacement`: seen
@@ -599,6 +602,7 @@ impl AppConfig {
             snippets: Vec::new(),
             panels: Vec::new(),
             boards: Vec::new(),
+            key_art: String::new(),
         }
     }
 
@@ -913,6 +917,9 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     }
 
     /// The first page of the set of keys that is in use.
+    pub fn key_art(&self) -> &str {
+        &self.config.key_art
+    }
     pub fn picture_turns(&self) -> &[PictureTurn] {
         &self.config.picture_turns
     }

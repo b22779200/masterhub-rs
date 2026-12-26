@@ -199,6 +199,12 @@ Bitte beachte:
 - Bilder liegen im Einstellungsordner dieses Computers. Ein exportiertes Profil enthält sie nicht; andere sehen die üblichen Symbole.
 - Der Display-Drehknopf ist rund, die Ecken fehlen. Der Kreis beim Zuschneiden zeigt, was zu sehen ist.
 
+### Symbolstil
+
+Drücke „Symbolstil“ und wähle einen von zehn: Platine, Stahl, Zweifarbig, Titan, Arcade, Zirkel, Monsterchen, Sturm, Instrument oder Faltlicht. Die Tasten ändern sich im Bild und am Gerät, samt Hintergrund, Symbolen und Schriftfarbe. „Wie bisher“ bringt das frühere Aussehen zurück. Eigene Bilder, Namen und gewählte Farben bleiben.
+
+Jeder Stil hat eigene Symbole für 33 Aktionen. Andere Symbole aus der Liste werden in den Farben und auf dem Hintergrund des Stils gezeichnet. Anzeigen für Werte wie Uhrzeit, Temperatur oder Kontingent ändern sich nicht.
+
 ## 15-Display-Bildwand
 
 „15-Display-Bildwand“ auf der ersten Seite verteilt ein Bild oder Video über alle 15 Tasten-Displays. Es wird mittig zugeschnitten; du kannst ziehen, zoomen oder alles einpassen und drückst dann „Auf die 15 Displays“.

@@ -193,11 +193,21 @@ fn name_on(binding: &Binding) -> &str {
 
 const SQUARE: &str = "1";
 const ROUND: &str = "r1";
+/// The styles are drawn by `app/key-art.js`; the plain one is from before there were any.
+const USUAL_ART: &str = "twokey";
+const PLAIN_ART: &str = "plain";
 
 /// Everything that the drawn picture of a key depends on, like `lookOf` in `app/model.js`. The
 /// number changes with the way pictures are drawn, so that old ones are not used any more. The
-/// user's own picture counts in place of the block if the name is written on it.
-pub fn look_of(binding: &Binding) -> String {
+/// user's own picture counts in place of the block if the name is written on it. `art` is the style
+/// that the user has chosen for all keys.
+pub fn look_of(binding: &Binding, art: &str) -> String {
+    let art = if art.is_empty() { USUAL_ART } else { art };
+    let art = if art == PLAIN_ART {
+        String::new()
+    } else {
+        format!("-{art}")
+    };
     let label: String = name_on(binding).chars().take(16).collect();
     let own = binding.picture.as_deref().filter(|_| !label.is_empty());
     let subject = own.unwrap_or_else(|| block_of(&binding.action));
@@ -224,7 +234,7 @@ pub fn look_of(binding: &Binding) -> String {
         let (icon, back) = (text(&style.icon), text(&style.back));
         format!("~{icon}~{back}~{size}~{place}")
     });
-    format!("{kind}{style}|{subject}|{label}")
+    format!("{kind}{art}{style}|{subject}|{label}")
 }
 
 const GESTURES: [Gesture; 5] = [
@@ -306,7 +316,7 @@ fn is_look(text: &str) -> bool {
         .next()
         .filter(|kind| kind.len() <= 64 && kind.bytes().all(plain));
     matches!(
-        kind.and_then(|kind| kind.split('~').next()),
+        kind.and_then(|kind| kind.split(['~', '-']).next()),
         Some(SQUARE | ROUND)
     ) && parts
         .next()
@@ -387,8 +397,10 @@ impl PictureStore {
             let faces = GESTURES.map(|gesture| moved_face(&page, gesture));
             faces.into_iter().flatten()
         });
-        let mut used: std::collections::HashSet<_> = bindings().map(look_of).collect();
-        used.extend(moved.map(|face| look_of(&face)));
+        let mut used: std::collections::HashSet<_> = bindings()
+            .map(|binding| look_of(binding, &config.key_art))
+            .collect();
+        used.extend(moved.map(|face| look_of(&face, &config.key_art)));
         self.fresh.retain(|_, since| since.elapsed() < FRESH);
         let fresh = &self.fresh;
         self.looks
@@ -603,7 +615,7 @@ enum StateKind {
 }
 
 impl Wanted {
-    fn of(binding: &Binding) -> Self {
+    fn of(binding: &Binding, art: &str) -> Self {
         let id = block_of(&binding.action);
         let block = BLOCKS.iter().position(|(b, _)| *b == id);
         let block = block.unwrap_or(BLOCKS.len() - 1);
@@ -613,7 +625,7 @@ impl Wanted {
             _ => StateKind::None,
         };
         Self::Key {
-            look: look_of(binding),
+            look: look_of(binding, art),
             block,
             named: name_on(binding) == hub_lang::key(BLOCKS[block].1),
             own: binding.picture.clone(),
@@ -649,12 +661,13 @@ impl Wishes {
     fn of<B: ActionBackend>(dispatcher: &FlowDispatcher<B>) -> Self {
         let page = dispatcher.active_profile();
         let page = page.as_deref();
+        let art = dispatcher.key_art();
         let several = (dispatcher.knob_modes().iter()).any(|(m, ..)| *m == ModuleModel::M131E);
         let on = |model: &ModuleModel| {
             let slots = 0..screen(model).0 as u8;
             let face = |slot| page.and_then(|p| p.face(model, slot));
             slots
-                .map(|slot| face(slot).map_or(Wanted::Blank, Wanted::of))
+                .map(|slot| face(slot).map_or(Wanted::Blank, |face| Wanted::of(face, art)))
                 .collect()
         };
         let moved = |gesture| match page {
@@ -671,7 +684,8 @@ impl Wishes {
             marquee_speed: page.and_then(|p| p.marquee_speed).unwrap_or_default(),
             levels: GESTURES.map(|gesture| page.and_then(|p| level_of(p, gesture))),
             screens: SCREENS.iter().map(on).collect(),
-            moved: GESTURES.map(|gesture| moved(gesture).as_ref().map(Wanted::of)),
+            moved: GESTURES
+                .map(|gesture| moved(gesture).as_ref().map(|face| Wanted::of(face, art))),
             lights: page.map(|p| p.lights.clone()).unwrap_or_default(),
             turns: dispatcher.picture_turns().to_vec(),
             key_faces: page.map(|p| p.key_faces.clone()).unwrap_or_default(),
@@ -2185,7 +2199,7 @@ mod tests {
     #[test]
     fn everything_is_drawn_again_after_a_reconnect_a_reset_and_a_restart() {
         let mut bench = Bench::new();
-        let look = look_of(bench.bind(0, "播放", play()));
+        let look = look_of(bench.bind(0, "播放", play()), "");
         let own = bench.put(&json!({"images": [png(72, [200, 0, 0])], "faces": [{"look": look, "png": png(72, [0, 200, 0])}]}));
         let own = own.unwrap()["images"][0].as_str().unwrap().to_owned();
         bench.bind(1, "歌", play()).picture = Some(own.clone());
@@ -2234,7 +2248,7 @@ mod tests {
         // Until the page has written the name on it, the picture alone.
         assert_eq!(bench.after(0), ALL);
         assert_eq!(pixel(&bench, 1), [200, 0, 0]);
-        let look = format!("1|{own}|歌");
+        let look = format!("1-twokey|{own}|歌");
         let named = json!({"faces": [{"look": look, "png": png(72, [0, 200, 0])}]});
         bench.put(&named).unwrap();
         assert_eq!(bench.after(0), [1]);
@@ -2282,11 +2296,11 @@ mod tests {
         assert_ne!(shown(&bench), BLANK);
 
         // A face of a key is not used on the dial, and the other way round.
-        let square = json!({"faces": [{"look": "1|play|播放", "png": png(72, [9, 9, 9])}]});
+        let square = json!({"faces": [{"look": "1-twokey|play|播放", "png": png(72, [9, 9, 9])}]});
         bench.put(&square).unwrap();
         assert!(dial(&mut bench, 0).is_empty());
-        let look = look_of(bench.bind_dial("播放", play()));
-        assert_eq!(look, "r1|play|播放");
+        let look = look_of(bench.bind_dial("播放", play()), "");
+        assert_eq!(look, "r1-twokey|play|播放");
         bench
             .put(&json!({"faces": [{"look": look, "png": png(240, [0, 200, 0])}]}))
             .unwrap();
@@ -2329,7 +2343,7 @@ mod tests {
         let mut bench = Bench::new();
         bench.bind_dial("音量", step(5));
         let face = |bench: &Bench, gesture| {
-            moved_face(&bench.config.profiles[0], gesture).map(|face| look_of(&face))
+            moved_face(&bench.config.profiles[0], gesture).map(|face| look_of(&face, "plain"))
         };
         // One action for every movement: only the direction can say something new.
         assert_eq!(face(&bench, Gesture::Increase), None);

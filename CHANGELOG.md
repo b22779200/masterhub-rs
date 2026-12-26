@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.4] - 2026-12-26
+
+The board builder, the ten icon styles and the new way of talking to the modules have not been tried with real modules yet.
+
+### Added
+- **Board builder**: lists every arrangement of the chosen modules that fits and gets power, and guides through building it. It tells apart "does not fit" and "fits but gets no power". Arrangements can be saved and can switch the key set when they are really built.
+- **Ten icon styles** for all keys, each with its own background and its own icons for 33 actions. "Two-tone" is the new usual look; "As before" brings back the earlier one. Screens with values do not change.
+
+### Changed
+- `cmh-sdk` is part of this repository now. Listing the devices no longer opens the modules, a module that hangs no longer holds up the others, and a missed plug or unplug is noticed within a second.
+
 ## [0.1.0-preview.3] - 2026-12-26
 
 Signing in to an account and the new device picture have not been tried with real modules yet. Positions in the picture were read from published photos and are not measurements.

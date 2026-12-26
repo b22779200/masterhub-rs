@@ -136,9 +136,11 @@ export function blockOf(action) {
 }
 /** The name as the key shows it, empty if the user does not want it there. */
 export const nameOn = binding => binding.hide_name ? '' : binding.label;
+/** The style of the icons when nothing else was chosen. */
+export const USUAL_ART = 'twokey';
 /** Everything that the drawn picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
 export const hasStyle = style => !!style && Object.values(style).some(Boolean);
-export const lookOf = binding => { const name = [...nameOn(binding)].slice(0, 16).join(''), { icon = '', back = '', size = '', place = '' } = binding.style || {}; return `${binding.model === 'M131E' ? 'r1' : 1}${hasStyle(binding.style) ? `~${icon}~${back}~${size}~${place}` : ''}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
+export const lookOf = (binding, art) => { const name = [...nameOn(binding)].slice(0, 16).join(''), { icon = '', back = '', size = '', place = '' } = binding.style || {}; return `${binding.model === 'M131E' ? 'r1' : 1}${art === 'plain' ? '' : `-${art || USUAL_ART}`}${hasStyle(binding.style) ? `~${icon}~${back}~${size}~${place}` : ''}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
 /** The binding with the name and the picture of a control. The same as `Profile::face` in hub-flow. */
 export const faceOf = (bindings, model, index) => [undefined, ...WAYS.M131E].map(way => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === way)).find(Boolean);
 /** What an action for every movement does on one of them: a step follows the direction. The same as `Gesture::turned` in hub-flow. */

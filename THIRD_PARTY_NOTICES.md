@@ -208,8 +208,8 @@ The console also contains the works below.
 | 底座接口位置與模組形狀 / Contact pads and module shapes | `app/device-spec.json`, `app/mount.js`, `crates/hub-modules/src/device_spec.rs` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
 | Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0 與 1.96.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
 
-裝置向量圖為原創程式化幾何圖形，沒有使用、描摹或嵌入 HubDeck 或原廠圖片。舊的八張圖已移除。Lucide 圖示形狀未修改。
-Device artwork consists of original procedural geometry, without tracing or embedding HubDeck or manufacturer images. The eight old images were removed. Lucide icon shapes are unchanged.
+裝置向量圖為原創程式化幾何圖形，沒有使用、描摹或嵌入 HubDeck 或原廠圖片。舊的八張圖已移除。Lucide 圖示形狀未修改。`app/key-art.js` 的十種按鍵風格是本專案原創，不是 Lucide 的衍生作品；沒有專用圖案的圖示才在其中使用 Lucide 的形狀。
+Device artwork consists of original procedural geometry, without tracing or embedding HubDeck or manufacturer images. The eight old images were removed. Lucide icon shapes are unchanged. The ten key styles of `app/key-art.js` are original work of this project and not derived from Lucide; only icons without a drawing of their own use the shapes of Lucide.
 
 外殼尺寸資料來自 APH Networks 2024 年試產機評測：https://aphnetworks.com/reviews/cooler-master-masterhub 。只採用尺寸及連接埠描述等事實資料，沒有複製評測圖片。控制元件位置及 USB-C 座標是未量測的示意幾何，已在共用規格明確標記為未確認。
 Enclosure dimensions are factual data from the APH Networks 2024 pre-production review at the link above. No review images were copied. Authored control geometry and USB-C coordinates are unmeasured and explicitly unconfirmed in the shared specification.

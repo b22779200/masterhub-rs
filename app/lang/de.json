@@ -1761,7 +1761,22 @@
   "這個擺法是底座橫放看的，拼好後把底座放平。": "Diese Anordnung gilt für die quer liegende Basis. Leg sie danach hin.",
   "這個擺法是底座直放看的，拼好後把底座立起來。": "Diese Anordnung gilt für die hochkant stehende Basis. Stell sie danach auf.",
   "選一種，畫面會一步一步帶你拼。這裡只列出卡得進去、也會通電的擺法。": "Wähle eine, dann geht es Schritt für Schritt. Hier stehen nur Anordnungen, die passen und Strom bekommen.",
-  "還沒有存過擺法。": "Noch keine Anordnung gespeichert."
+  "還沒有存過擺法。": "Noch keine Anordnung gespeichert.",
+  "迴路": "Platine",
+  "切鋼": "Stahl",
+  "雙鍵": "Zweifarbig",
+  "鈦金": "Titan",
+  "街機": "Arcade",
+  "圓規": "Zirkel",
+  "小怪": "Monsterchen",
+  "疾風": "Sturm",
+  "儀表": "Instrument",
+  "摺光": "Faltlicht",
+  "原本的樣子": "Wie bisher",
+  "圖示風格": "Symbolstil",
+  "選一種，圖上和裝置上的按鍵就一起換。你自己放的圖片、名字和底色都會留著。": "Wähle einen Stil, dann ändern sich die Tasten im Bild und am Gerät. Eigene Bilder, Namen und Farben bleiben.",
+  "顯示時間、溫度、額度這些數值的畫面不會跟著換。": "Anzeigen für Werte wie Uhrzeit, Temperatur oder Kontingent bleiben, wie sie sind.",
+  "十種風格，選一種，全部的按鍵就一起換": "Zehn Stile. Wähle einen, und alle Tasten ändern sich zusammen"
  },
  "keys": {
   "連續動作": "Ablauf",
