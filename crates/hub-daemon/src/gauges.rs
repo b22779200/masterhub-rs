@@ -98,6 +98,8 @@ pub(crate) enum Reading {
     Calling(Word, u8),
     /// Both limits of an account.
     Usage(Word, Option<Usage>),
+    /// When they begin again.
+    Resets(Word, Option<Usage>),
     /// One of them, `true` for the one of a week.
     Limit(Word, bool, Option<Limit>),
     Disk(Option<Disk>),
@@ -137,18 +139,28 @@ fn left(percent: Option<u8>) -> ([u8; 3], [u8; 3]) {
         _ => (INK, CYAN),
     }
 }
-/// The account of a face that shows one, and which limit of it: `true` for the one of a week.
-fn account(face: DialFace) -> Option<(Word, Option<bool>)> {
+#[derive(Clone, Copy)]
+enum Part {
+    Both,
+    Session,
+    Week,
+    Resets,
+}
+/// The account of a face that shows one, and what of it.
+fn account(face: DialFace) -> Option<(Word, Part)> {
     Some(match face {
-        DialFace::ClaudeUsage => (Word::Claude, None),
-        DialFace::ClaudeSession => (Word::Claude, Some(false)),
-        DialFace::ClaudeWeek => (Word::Claude, Some(true)),
-        DialFace::CodexUsage => (Word::Codex, None),
-        DialFace::CodexSession => (Word::Codex, Some(false)),
-        DialFace::CodexWeek => (Word::Codex, Some(true)),
-        DialFace::AntigravityUsage => (Word::Antigravity, None),
-        DialFace::AntigravitySession => (Word::Antigravity, Some(false)),
-        DialFace::AntigravityWeek => (Word::Antigravity, Some(true)),
+        DialFace::ClaudeUsage => (Word::Claude, Part::Both),
+        DialFace::ClaudeSession => (Word::Claude, Part::Session),
+        DialFace::ClaudeWeek => (Word::Claude, Part::Week),
+        DialFace::ClaudeReset => (Word::Claude, Part::Resets),
+        DialFace::CodexUsage => (Word::Codex, Part::Both),
+        DialFace::CodexSession => (Word::Codex, Part::Session),
+        DialFace::CodexWeek => (Word::Codex, Part::Week),
+        DialFace::CodexReset => (Word::Codex, Part::Resets),
+        DialFace::AntigravityUsage => (Word::Antigravity, Part::Both),
+        DialFace::AntigravitySession => (Word::Antigravity, Part::Session),
+        DialFace::AntigravityWeek => (Word::Antigravity, Part::Week),
+        DialFace::AntigravityReset => (Word::Antigravity, Part::Resets),
         _ => return None,
     })
 }
@@ -286,12 +298,13 @@ impl Gauges {
     }
 
     pub fn read(&self, face: DialFace) -> Reading {
-        if let Some((name, which)) = account(face) {
+        if let Some((name, part)) = account(face) {
             let usage = usage_of(self.agents.latest(About::Usage), name);
-            return match which {
-                None => Reading::Usage(name, usage),
-                Some(false) => Reading::Limit(name, false, usage.and_then(|u| u.session)),
-                Some(true) => Reading::Limit(name, true, usage.and_then(|u| u.week)),
+            return match part {
+                Part::Both => Reading::Usage(name, usage),
+                Part::Resets => Reading::Resets(name, usage),
+                Part::Session => Reading::Limit(name, false, usage.and_then(|u| u.session)),
+                Part::Week => Reading::Limit(name, true, usage.and_then(|u| u.week)),
             };
         }
         let now = match face {
@@ -561,6 +574,14 @@ impl Pen {
                 sketch.word(left_word(weekly) as u32, 146, INK);
                 sketch.resets(limit.and_then(|limit| limit.resets), 186);
             }
+            Reading::Resets(name, usage) => {
+                sketch.word(name as u32, 28, SOFT);
+                for ((word, limit, _), y) in both(usage).into_iter().zip([70, 122]) {
+                    sketch.at_left(word as u32, 26, y + 9, SOFT);
+                    sketch.sized(&reset_text(limit), 1.25, (214, 1.0), y, INK);
+                }
+                sketch.word(Word::Resets as u32, 178, SOFT);
+            }
             Reading::Usage(name, usage) => {
                 sketch.word(name as u32, 18, SOFT);
                 for (word, limit, y) in both(usage) {
@@ -693,8 +714,15 @@ impl Pen {
                 sketch.enlarge(sketch.word_cut(left_word(weekly) as u32), 1.5, 140, INK);
                 sketch.bar_at((24, SIDE - 48), (204, 16), percent.unwrap_or(0), color);
             }
+            Reading::Resets(name, usage) => {
+                sketch.titled(name, Word::Resets, 6);
+                for ((word, limit, _), y) in both(usage).into_iter().zip([82, 154]) {
+                    sketch.word_at(word as u32, 1.2, 14, y + 8, SOFT);
+                    sketch.sized(&reset_text(limit), 1.4, (228, 1.0), y, INK);
+                }
+            }
             Reading::Usage(name, usage) => {
-                sketch.named_left(name, 6);
+                sketch.titled(name, Word::Left, 6);
                 for (word, limit, y) in [(66, 0), (146, 1)].map(|(y, at)| {
                     let (word, limit, _) = both(usage)[at];
                     (word, limit, y)
@@ -820,6 +848,10 @@ fn left_word(weekly: bool) -> Word {
     } else {
         Word::SessionLeft
     }
+}
+fn reset_text(limit: Option<Limit>) -> String {
+    let resets = limit.and_then(|limit| limit.resets);
+    resets.map_or("--".into(), Reset::text)
 }
 /// The rows of a picture with both limits, and where they are on the dial.
 fn both(usage: Option<Usage>) -> [(Word, Option<Limit>, u32); 2] {
@@ -1001,8 +1033,8 @@ impl Sketch<'_> {
         self.enlarge_at(self.word_cut(word), by, (x, y), color);
     }
     /// For example `Claude 剩餘`, as wide as a key has room for.
-    fn named_left(&mut self, name: Word, y: u32) {
-        let (name, left) = (self.word_cut(name as u32), self.word_cut(Word::Left as u32));
+    fn titled(&mut self, name: Word, what: Word, y: u32) {
+        let (name, left) = (self.word_cut(name as u32), self.word_cut(what as u32));
         let width = name.2 + 8 + left.2;
         let by = ((SIDE - 36) as f32 / width as f32).min(1.5);
         let x = SIDE / 2 - (width as f32 * by) as u32 / 2;
@@ -1182,6 +1214,11 @@ mod tests {
             Reading::Limit(Word::Claude, false, limit(100, time)),
             Reading::Limit(Word::Codex, true, limit(28, Some(Reset::Date(12, 28)))),
             Reading::Limit(Word::Antigravity, true, limit(7, time)),
+            Reading::Resets(Word::Codex, None),
+            Reading::Resets(
+                Word::Antigravity,
+                usage(limit(28, time), limit(7, Some(Reset::Date(12, 28)))),
+            ),
             Reading::Disk(None),
             Reading::Disk(Some(Disk {
                 free_gb: 1862,

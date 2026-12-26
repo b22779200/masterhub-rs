@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.1] - 2026-12-26
+
+The first preview to try. Not everything was tried on real modules; the program is not signed, so Windows and virus scanners may ask.
+
 ### Changed
 - Rebuilt the browser console around a picture of one base with its modules, in an easy and an advanced view: block picker, page thumbnails, ready-made sets, undo, and a queue that reports a change as saved only after the engine confirmed it. All former settings moved to the advanced view ([old-to-new map](docs/ui-redesign/feature-map.md)).
 - The keys of the M4315 and the dial (M131E) show the icon and name of what they do, or a picture of the user, without the browser being open. The engine keeps the pictures beside the configuration, sends only what changed, and draws everything again after a replug, a restart or a pause. Pictures are turned to be upright however the module is mounted.
@@ -38,6 +42,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The key and the dial flash while Claude Code or Codex waits for the user. Free space of the system drive (`disk_free`).
 - Quick panels for development, work with agents, monitoring, the office, games and a board of values, shown before they are applied, over this page or as a new one. The user can save own ones (`panels`). One button clears the 15 keys of a page.
 - A key without an action that is set to show a value also gets one that fits, such as the task manager.
+- When the limits of an account begin again (`claude_reset`, `codex_reset`, `antigravity_reset`).
+- A key is set in two parts, what it shows and what it does, and every value that it can show is drawn as it will look.
+- A set of keys and a page can be deleted above the picture, in the easy view too.
+- `開始使用.cmd` and `沒有裝置先試用.cmd` start the program with a double click; the first start copies the settings of a test version.
 - **An older engine rejects a configuration that uses the new values.** Keep a copy of the folder before going back.
 - **Sequences can be built and not only recorded.** Steps can be added, copied, dragged and changed one by one: every action, waits, keys and buttons that stay down, clicks, moves and the wheel. The whole or a part of it repeats, so many times or until it is stopped (up to four parts inside each other). Pressing the key again stops it at once and lets go of everything. Longer sequences run on a thread of their own and keep no other key waiting.
 - Recording listens in every window, with the mouse if wanted, and shows a red sign at the top of the screen all the time. Ctrl+F12, a click on the sign, five minutes or 1000 events end it. The keyboard and mouse hooks exist only during a recording.

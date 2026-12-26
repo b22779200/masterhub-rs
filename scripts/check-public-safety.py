@@ -73,10 +73,10 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 def list_files(root: Path, staged_only: bool) -> list[Path]:
     if staged_only:
         out = subprocess.check_output(
-            ["git", "-C", str(root), "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
-            text=True,
+            ["git", "-C", str(root), "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"],
         )
-        return [root / line.strip() for line in out.splitlines() if line.strip()]
+        # Without -z, git writes names that are not ASCII as quoted escapes.
+        return [root / name.decode("utf-8") for name in out.split(b"\0") if name]
 
     files: list[Path] = []
     for path in root.rglob("*"):

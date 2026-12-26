@@ -9,6 +9,7 @@ pub struct App {
 }
 
 /// Where Windows keeps everything that can be started, apps of the Store included.
+#[cfg(windows)]
 const FOLDER: &str = "shell:AppsFolder\\";
 
 /// How Windows splits a command line: an argument with blanks or quotes goes in quotes.

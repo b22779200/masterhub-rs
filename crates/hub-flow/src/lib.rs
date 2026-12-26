@@ -322,6 +322,10 @@ pub enum DialFace {
     CodexWeek,
     AntigravitySession,
     AntigravityWeek,
+    /// When both limits of an account begin again.
+    ClaudeReset,
+    CodexReset,
+    AntigravityReset,
     /// Free space on the drive that Windows is on.
     DiskFree,
     Date,

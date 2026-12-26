@@ -189,10 +189,12 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['weather', '天氣'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_session', 'Claude 額度：5 小時剩餘'], ['claude_week', 'Claude 額度：本週剩餘'], ['claude_usage', 'Claude 額度：兩個一起'], ['codex_session', 'Codex 額度：5 小時剩餘'], ['codex_week', 'Codex 額度：本週剩餘'], ['codex_usage', 'Codex 額度：兩個一起'], ['antigravity_session', '反重力額度：5 小時剩餘'], ['antigravity_week', '反重力額度：本週剩餘'], ['antigravity_usage', '反重力額度：兩個一起'], ['disk_free', '硬碟剩餘空間'], ['page_number', '第幾頁']];
+const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['weather', '天氣'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_session', 'Claude 額度：5 小時剩餘'], ['claude_week', 'Claude 額度：本週剩餘'], ['claude_usage', 'Claude 額度：兩個一起'], ['claude_reset', 'Claude 額度：重置時間'], ['codex_session', 'Codex 額度：5 小時剩餘'], ['codex_week', 'Codex 額度：本週剩餘'], ['codex_usage', 'Codex 額度：兩個一起'], ['codex_reset', 'Codex 額度：重置時間'], ['antigravity_session', '反重力額度：5 小時剩餘'], ['antigravity_week', '反重力額度：本週剩餘'], ['antigravity_usage', '反重力額度：兩個一起'], ['antigravity_reset', '反重力額度：重置時間'], ['disk_free', '硬碟剩餘空間'], ['page_number', '第幾頁']];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
 /** Where most users are: name, latitude, longitude. Everything else is looked up. */
 export const PLACES = [['基隆市', 25.13, 121.74], ['臺北市', 25.04, 121.56], ['新北市', 25.01, 121.46], ['桃園市', 24.99, 121.3], ['新竹市', 24.8, 120.97], ['新竹縣', 24.84, 121.01], ['苗栗縣', 24.56, 120.82], ['臺中市', 24.15, 120.67], ['彰化縣', 24.08, 120.54], ['南投縣', 23.91, 120.68], ['雲林縣', 23.71, 120.54], ['嘉義市', 23.48, 120.45], ['嘉義縣', 23.46, 120.25], ['臺南市', 22.99, 120.21], ['高雄市', 22.63, 120.3], ['屏東縣', 22.67, 120.49], ['宜蘭縣', 24.76, 121.75], ['花蓮縣', 23.99, 121.6], ['臺東縣', 22.76, 121.14], ['澎湖縣', 23.57, 119.58], ['金門縣', 24.43, 118.32], ['連江縣（馬祖）', 26.16, 119.95]].map(([name, latitude, longitude]) => ({ name, latitude, longitude }));
+/** The same in groups, for choosing one of them. */
+export const FACE_GROUPS = [['時間和天氣', ['clock', 'date', 'weather']], ['電腦狀態', ['cpu_temperature', 'gpu_temperature', 'temperatures', 'cpu_load', 'gpu_load', 'memory', 'disk_free', 'download', 'upload']], ['AI 狀態', ['claude', 'codex']], ['AI 額度', ['claude', 'codex', 'antigravity'].flatMap(name => ['session', 'week', 'usage', 'reset'].map(what => `${name}_${what}`))], ['聲音和其他', ['volume', 'now_playing', 'page_number']]];
 export const DIAL_FACES = FACES.filter(([face]) => face !== 'page_number');
 export const KEY_FACES = FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
 /** Bytes a second as gauges.rs writes them: thousands, or tenths of a million. */
@@ -214,9 +216,10 @@ export function readingOf(face, { volume, readings, nowPlaying }, now = new Date
   if (face === 'now_playing') return nowPlaying?.available ? { nowPlaying: true } : undefined;
   const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
   if (face === 'download' || face === 'upload') return speedReading(face === 'upload', get(face));
-  const account = face.match(/^(claude|codex|antigravity)_(session|week|usage)$/);
+  const account = face.match(/^(claude|codex|antigravity)_(session|week|usage|reset)$/);
   if (account) {
     const { usage } = readings || {}, name = { claude: 'Claude', codex: 'Codex', antigravity: '反重力' }[account[1]], of = which => leftReading(usage?.[which]?.left ?? null, '%');
+    if (account[2] === 'reset') return { resetsAt: [['5 小時', 'session'], ['本週', 'week']].map(([word, which]) => ({ word, text: usage?.[which]?.resets ?? '--' })), word: name };
     if (account[2] === 'usage') return { both: [{ word: '5 小時', ...of('session') }, { word: '本週', ...of('week') }], word: name, resets: usage?.session?.resets };
     return { limit: true, word: name, below: account[2] === 'week' ? '本週剩餘' : '5 小時剩餘', ...of(account[2]), resets: usage?.[account[2]]?.resets };
   }

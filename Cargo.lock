@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "hub-actions"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "hub-autostart"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-daemon",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "hub-cmh"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "cmh-sdk",
  "hub-cmh",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "hub-daemon"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-autostart",
@@ -234,7 +234,7 @@ dependencies = [
 
 [[package]]
 name = "hub-display"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "gif",
  "image",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "hub-flow"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-hal",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "hub-hal"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "hub-integrations"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "serde",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "hub-macros"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "serde",
@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "hub-modules"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-display",
  "hub-hal",
@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "hub-plugins"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "hub-probe"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-cmh",
  "hub-display",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "hub-profiles"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-flow",
@@ -335,11 +335,11 @@ dependencies = [
 
 [[package]]
 name = "hub-tray"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 
 [[package]]
 name = "hub-win32"
-version = "0.1.0"
+version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-hal",

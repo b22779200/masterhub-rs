@@ -42,7 +42,7 @@
 
 <section data-view="page" aria-labelledby="page-title">
   <h2 id="page-title" tabindex="-1">這組按鍵</h2>
-  <div class="card adv-only"><label class="field">這一組的名字<input id="page-name" maxlength="40" autocomplete="off"></label></div>
+  <div class="card"><label class="field">這一組的名字<input id="page-name" maxlength="40" autocomplete="off"></label></div>
   <div class="card"><h3>分頁</h3><p>15 顆鍵不夠用時，可以加到 10 頁。旋鈕、滾輪、推桿和燈光每一頁都一樣。</p><div id="leaf-tools"></div></div>
   <div class="card"><h3>跟著程式換</h3><p>打開指定的程式時，自動換成這一組；離開後回到你最後自己選的那一組。</p>
     <label class="field">程式的檔名<input id="match-process" placeholder="例如 obs64.exe" list="common-apps" autocomplete="off"></label><datalist id="common-apps"><option value="obs64.exe"><option value="chrome.exe"><option value="Discord.exe"></datalist>
@@ -50,7 +50,7 @@
     <div class="row-buttons"><button id="use-obs">用 OBS 時</button><button id="use-chrome">用 Chrome 時</button><button id="clear-rule">取消綁定</button></div>
     <ul id="rule-list" class="plain"></ul></div>
   <div class="card adv-only"><h3>模擬切換程式</h3><p id="foreground-note">假裝換到某個程式，看看會換成哪一組。只有虛擬體驗能用。</p><label class="field">程式的檔名<input id="foreground-process" placeholder="例如 obs64.exe" autocomplete="off"></label><div class="row-buttons"><button id="test-foreground">模擬換到這個程式</button><button id="leave-foreground">模擬離開程式</button></div><p id="foreground-result" role="status"></p></div>
-  <div class="card adv-only"><button id="page-delete" class="danger">刪除這一組</button><p id="page-delete-note"></p></div>
+  <div class="card"><button id="page-delete" class="danger">刪除這一組</button><p id="page-delete-note"></p></div>
 </section>
 
 <section data-view="links" aria-labelledby="links-title">

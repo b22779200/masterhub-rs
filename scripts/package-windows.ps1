@@ -27,13 +27,15 @@ try {
     # Use tracked UI files only; never include local profiles, credentials or build outputs.
     $appFiles = @(git ls-files -- app/)
     if ($LASTEXITCODE -ne 0 -or $appFiles.Count -eq 0) { throw 'Tracked app files unavailable.' }
-    $files = $appFiles + @('config/quirks.toml', 'scripts/start-masterhub.ps1',
+    $files = $appFiles + @('config/quirks.toml', 'scripts/start-masterhub.ps1', 'scripts/start-native.ps1',
         'README.md', 'docs/USER_GUIDE.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD_PARTY_NOTICES.md')
     foreach ($file in $files) {
         $destination = Join-Path $stage $file
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $root $file) -Destination $destination
     }
+    # What people double-click lies at the top.
+    Copy-Item -Path (Join-Path $root 'packaging/*.cmd') -Destination $stage
     $archive = Join-Path $dist 'masterhub-rs-windows-x64.zip'
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal -Force
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()

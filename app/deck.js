@@ -103,6 +103,8 @@ export function dialFace(reading) {
     inside = '<foreignObject width="240" height="240" data-song></foreignObject>';
   } else if (reading.calling && reading.lit) {
     inside = `<circle cx="120" cy="120" r="117" fill="${TONES.amber}"/>` + text(120, 142, 168 / reading.text.length, reading.text, '#111015') + text(120, 199, 26, reading.word, '#111015') + (reading.note ? text(120, 74, 26, reading.note, '#111015') : '');
+  } else if (reading.resetsAt) {
+    inside = text(120, 55, 26, reading.word, TONES.soft) + reading.resetsAt.map((one, i) => text(26, 106 + i * 52, 26, one.word, TONES.soft, 'start') + text(214, 110 + i * 52, 37, one.text, undefined, 'end')).join('') + text(120, 205, 26, '重置', TONES.soft);
   } else if (reading.limit || reading.both) {
     const resets = y => reading.resets ? text(128, y + 25, 24, reading.resets, TONES.soft, 'end') + text(136, y + 23, 21, '重置', TONES.soft, 'start') : '', bar = (y, level, color) => `<rect x="26" y="${y}" width="188" height="8" fill="#33313c"/><rect x="26" y="${y}" width="${1.88 * level}" height="8" fill="${TONES[color]}"/>`;
     inside = reading.limit ? arc(100, '#33313c') + (reading.level > 0 ? arc(reading.level, TONES[reading.color]) : '') + text(120, 61, 26, reading.word, TONES.soft) + text(120, 136, 76, reading.text, TONES[reading.ink]) + text(120, 173, 26, reading.below) + resets(186)

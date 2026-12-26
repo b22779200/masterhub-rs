@@ -2,6 +2,7 @@
 //! or this program is sent beyond the address itself.
 use std::time::Duration;
 
+#[cfg(windows)]
 const MOST: usize = 200_000;
 
 /// `None` if it fails, takes longer than about `patience` or is not a short text.

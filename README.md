@@ -44,7 +44,9 @@ Lightweight background daemon decoupled from the browser console — zero Electr
 
 ### Option A: Portable Windows x64 ZIP / 免安裝啟動
 
-Download `masterhub-rs-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/b22779200/masterhub-rs/releases), verify the SHA-256 hash, extract to any folder, and run in PowerShell:
+Download `masterhub-rs-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/b22779200/masterhub-rs/releases), verify the SHA-256 hash, extract to any folder, and double-click **`開始使用.cmd`** (real modules; exit the vendor software first) or **`沒有裝置先試用.cmd`** (no hardware needed). Previews are marked *Pre-release*, and the program is not code-signed, so Windows SmartScreen may ask before the first start.
+
+The same from PowerShell:
 
 ```powershell
 # Virtual 6-module playground (no hardware required, simulates actions safely)
@@ -163,7 +165,8 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting guidelines.
 - [x] **Phase 0 — Clean-Room Foundation**: Dual licensing, automated de-identification gate, 3-job Windows + Linux CI.
 - [x] **Phase 1 — Full Software & OS Stack**: 15 decoupled crates, 6-module virtual playground, native Win32 HID/Core Audio/SendInput/Tray, OBS/Discord/Streamlabs/Twitch, safe profile import/export, portable Windows ZIP packager.
 - [ ] **Phase 1.5 — Physical Hardware Verification**: Capture live `hub-probe --listen` input/display/RGB reports across all 6 physical modules (`M0064`, `M4315`, `M003K`, `M032LE`, `M131E`, `M005S`) and align real wire codecs.
-- [ ] **Phase 1.6 — UI Visual Redesign & `v0.1.0` Release**: Finalize visual design direction, verify real hardware end-to-end, and tag `v0.1.0`.
+- [x] **Phase 1.6 — UI Visual Redesign & first preview**: New console in an easy and an advanced view, `v0.1.0-preview.1`.
+- [ ] **Phase 1.7 — `v0.1.0` Release**: Verify real hardware end-to-end and tag `v0.1.0`.
 - [ ] **Phase 2 — Plugin Ecosystem**: Live external plugin host & Stream Deck compatible plugin bridge.
 
 ---
