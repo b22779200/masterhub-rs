@@ -1872,6 +1872,12 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         }
         validate_bindings(&panel.bindings, config)?;
     }
+    let mut boards = std::collections::HashSet::new();
+    if !(config.boards.iter()).all(|board| board.is_possible() && boards.insert(&board.id))
+        || boards.len() > hub_flow::Board::MOST
+    {
+        return Err((400, "invalid or duplicate arrangement of the user"));
+    }
     Ok(())
 }
 
@@ -1963,6 +1969,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
+        "/boards.js" => (SCRIPT, include_bytes!("../../../app/boards.js")),
         "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
         "/steps.js" => (SCRIPT, include_bytes!("../../../app/steps.js")),
         "/song.js" => (SCRIPT, include_bytes!("../../../app/song.js")),

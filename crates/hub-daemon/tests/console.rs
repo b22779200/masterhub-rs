@@ -20,6 +20,7 @@ fn modules_sit_only_where_their_contacts_meet() {
         for file in [
             "lang.js",
             "mount.js",
+            "boards.js",
             "model.js",
             "deck.js",
             "icons.js",
@@ -46,6 +47,16 @@ fn modules_sit_only_where_their_contacts_meet() {
         String::from_utf8_lossy(&output.stderr)
     );
     println!("{}", String::from_utf8_lossy(&output.stdout));
+    let output = Command::new("node")
+        .arg(root.join("tests/console/boards.mjs"))
+        .arg(&copies[0])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// The engine has to find the picture that the page drew for a key.

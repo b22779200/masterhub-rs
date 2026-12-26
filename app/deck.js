@@ -16,7 +16,7 @@ export const icon = (name, size = 20) => `<svg class="ui" width="${size}" height
 
 export function definitions() {
   const stops = Object.entries(COLORS).map(([name, [light, main, dark, back]]) => `<linearGradient id="g-${name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${light}"/><stop offset=".45" stop-color="${main}"/><stop offset="1" stop-color="${dark}"/></linearGradient><linearGradient id="b-${name}" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${back}"/><stop offset="1" stop-color="#0f0e13"/></linearGradient>`).join('');
-  return `<svg class="defs" width="0" height="0" aria-hidden="true"><defs>${stops}
+  return `<svg class="defs" width="0" height="0" aria-hidden="true"><defs><marker id="way-end" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0 10 5 0 10z" fill="#f4f2f7"/></marker>${stops}
 <linearGradient id="g-rainbow"><stop stop-color="#ff3030"/><stop offset=".2" stop-color="#ffb000"/><stop offset=".4" stop-color="#30e050"/><stop offset=".6" stop-color="#20c8ff"/><stop offset=".8" stop-color="#6040ff"/><stop offset="1" stop-color="#ff30b0"/></linearGradient>
 <linearGradient id="darker" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#000" stop-opacity="0"/><stop offset="1" stop-opacity=".55"/></linearGradient>
 <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#000" stop-opacity="0"/><stop offset=".5" stop-opacity=".6"/><stop offset="1" stop-opacity=".8"/></linearGradient>
@@ -296,6 +296,34 @@ export const drawPlaces = (layout, model, turn) => placesFor(layout, model, turn
 export function drawLanding(layout, model, at) {
   const { w, h } = sizeOf(model, at[2]);
   return `<g class="${inTheWay(layout, model, at).length ? 'no' : ''}" transform="translate(${at[0] * 100} ${at[1] * 100})"><g opacity=".5">${still(model, at[2])}</g><rect x="4" y="4" width="${w * 100 - 8}" height="${h * 100 - 8}" rx="17"/></g>`;
+}
+/** A small, plain picture of an arrangement. The purple corner shows which way every module is turned. */
+export function boardThumb(at, standing) {
+  const [cols, rows] = grid({ standing });
+  const parts = Object.keys(at).map(model => {
+    const [x, y, turn] = at[model], { w, h } = MODULES[model];
+    const controls = controlsOf(model).map(c => c.kind === 'key' ? `<rect x="${c.x - 24}" y="${c.y - 24}" width="48" height="48" rx="9"/>` : c.kind === 'fader' ? `<rect x="${c.x - 5}" y="26" width="10" height="148" rx="5"/><rect x="${c.x - 21}" y="84" width="42" height="30" rx="8"/>` : c.kind === 'roller' ? `<rect x="${c.x - c.w / 2}" y="${c.y - c.h / 2}" width="${c.w}" height="${c.h}" rx="9"/>` : `<circle cx="${c.x}" cy="${c.y}" r="${c.kind === 'dial' ? 74 : 26}"/>`).join('');
+    return `<g transform="translate(${x * 100} ${y * 100})"><g transform="${facing(model, turn)}"><rect class="plate" x="5" y="5" width="${w * 100 - 10}" height="${h * 100 - 10}" rx="16"/><g class="parts">${controls}</g><path class="corner" d="M9 46V25A16 16 0 0 1 25 9H46"/></g></g>`;
+  }).join('');
+  return `<svg class="board" viewBox="-8 -8 ${cols * 100 + 16} ${rows * 100 + 16}" aria-hidden="true"><rect class="desk" x="-6" y="-6" width="${cols * 100 + 12}" height="${rows * 100 + 12}" rx="24"/>${parts}</svg>`;
+}
+/** What is wrong with the place where a module is held: the posts in the way, or where the contact would meet. `to`: where it goes instead. */
+export function drawSeat(model, { state, seat, posts }, to) {
+  const { w, h } = sizeOf(model, seat[2]), middle = ([x, y, turn]) => { const size = sizeOf(model, turn); return [(x + size.w / 2) * 100, (y + size.h / 2) * 100]; };
+  const stuck = posts.map(([x, y]) => `<g class="post" transform="translate(${x * 100} ${y * 100})"><circle r="17"/><path d="M-7-7 7 7M7-7-7 7"/></g>`).join('');
+  if (state === 'ok' || state === 'outside') return '';
+  if (state === 'blocked') return stuck;
+  const [x, y] = middle(seat), [u, v] = middle(to), far = Math.hypot(u - x, v - y);
+  return `<rect class="dry" x="${seat[0] * 100 + 4}" y="${seat[1] * 100 + 4}" width="${w * 100 - 8}" height="${h * 100 - 8}" rx="17"/>${far > 20 ? `<path class="way" marker-end="url(#way-end)" d="M${x} ${y}L${u - (u - x) / far * 14} ${v - (v - y) / far * 14}"/>` : ''}`;
+}
+/** The base while an arrangement is put together: what is still open as outlines, and the next module where it goes. */
+export function drawTarget(target, step, now, layout) {
+  const outline = (model, cls) => { const { w, h } = sizeOf(model, target[model][2]); return `<g class="${cls}" transform="translate(${target[model][0] * 100} ${target[model][1] * 100})"><rect x="9" y="9" width="${w * 100 - 18}" height="${h * 100 - 18}" rx="15"/><text x="${w * 50}" y="${h * 50 + 6}">${MODULES[model].name}</text></g>`; };
+  const open = Object.keys(target).filter(model => !layout.shown.includes(model) && model !== step.model).map(model => outline(model, 'later')).join('');
+  if (step.do === 'done') return '';
+  if (step.do === 'lift') { const [x, y, turn] = now[step.model], { w, h } = sizeOf(step.model, turn); return `${open}<g class="lift" transform="translate(${x * 100} ${y * 100})"><g opacity=".75">${still(step.model, turn)}</g><rect x="4" y="4" width="${w * 100 - 8}" height="${h * 100 - 8}" rx="17"/></g>`; }
+  const { model, at } = step, { w, h } = sizeOf(model, at[2]), corner = { 0: [0, 0], 90: [w, 0], 180: [w, h], 270: [0, h] }[at[2]];
+  return `${open}<g class="next" transform="translate(${at[0] * 100} ${at[1] * 100})"><g opacity=".8">${still(model, at[2])}</g><rect x="4" y="4" width="${w * 100 - 8}" height="${h * 100 - 8}" rx="17"/><circle class="corner-spot" cx="${corner[0] * 100 + (corner[0] ? -20 : 20)}" cy="${corner[1] * 100 + (corner[1] ? -20 : 20)}" r="17"/></g>`;
 }
 /** A small picture for a module that is not on the base. */
 export const moduleThumb = (model, turn = 0) => { const { w, h } = sizeOf(model, turn), k = 26; return `<svg class="thumb" width="${w * k}" height="${h * k}" viewBox="0 0 ${w * 100} ${h * 100}" aria-hidden="true">${still(model, turn)}</svg>`; };

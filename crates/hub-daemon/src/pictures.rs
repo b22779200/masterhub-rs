@@ -19,10 +19,10 @@ use hub_display::{
     DisplayTarget, FitMode, LoopMode, RenderedFrame, SourceImage,
 };
 use hub_flow::{
-    AppConfig, Binding, BindingAction, DialFace, FaceStyle, FlowDispatcher, Gesture, KeyFace,
-    Light, MarqueeSpeed, NamePlace, NameSize, PictureTurn, Profile, Resting,
+    AppConfig, Binding, BindingAction, BoardSeat, DialFace, FaceStyle, FlowDispatcher, Gesture,
+    KeyFace, Light, MarqueeSpeed, NamePlace, NameSize, PictureTurn, Profile, Resting,
 };
-use hub_hal::{display_size, DeviceCommand, HidTransport, ModuleModel};
+use hub_hal::{display_size, DeviceCommand, DeviceDescriptor, HidTransport, ModuleModel};
 use hub_modules::ControlId;
 use hub_win32::media::NowPlaying;
 use serde_json::{json, Value};
@@ -1253,6 +1253,9 @@ struct Keeper<T> {
     now_playing: Arc<NowPlayingReader>,
     started_at: Instant,
     scan: Option<Instant>,
+    /// Where the modules sat when they were last listed, and that it has been so twice and nobody
+    /// was told yet.
+    seats: (Vec<BoardSeat>, bool),
     /// The screens whose action did not work, and since when.
     failed: HashMap<(ModuleModel, u8), Instant>,
     /// Since when an agent waits for the user.
@@ -1275,6 +1278,7 @@ impl<T: HidTransport> Keeper<T> {
             return;
         };
         self.lamps.look(&devices, &self.display, now);
+        self.look_at_board(&devices);
         let there: Vec<_> = devices
             .iter()
             .filter(|d| SCREENS.contains(&d.model))
@@ -1296,6 +1300,24 @@ impl<T: HidTransport> Keeper<T> {
             let turns = device.placement.map(|p| p.turns_to_upright());
             panel.mounted = turns.unwrap_or(panel.mounted);
         }
+    }
+
+    /// Modules come one after the other when the base is plugged in, so an arrangement counts only
+    /// when it is seen a second time, and only when the place of every module is known.
+    fn look_at_board(&mut self, devices: &[DeviceDescriptor]) {
+        let seat = |d: &DeviceDescriptor| {
+            d.placement.map(|p| BoardSeat {
+                model: d.model.clone(),
+                column: p.column,
+                row: p.row,
+                rotation_degrees: p.rotation_degrees,
+            })
+        };
+        let modules = devices.iter().filter(|d| d.model != ModuleModel::M0064);
+        let seats: Option<Vec<_>> = modules.map(seat).collect();
+        let seats = seats.unwrap_or_default();
+        let again = !seats.is_empty() && seats == self.seats.0;
+        self.seats = (seats, again);
     }
 
     /// `moved`: what was just done with the dial, and the level that came of it. Returns when the
@@ -1713,6 +1735,7 @@ impl Pictures {
             started_at: now_playing.started(),
             now_playing,
             scan: None,
+            seats: Default::default(),
             failed: HashMap::new(),
             called: None,
         };
@@ -1740,6 +1763,12 @@ impl Pictures {
                             keeper.round(now, &last, moved.map(|(_, way, level)| (way, level)));
                         done_now.store(seen, Ordering::Release);
                         wait = next.map_or(TICK, |next| next.min(TICK));
+                    }
+                    if keeper.seats.1 {
+                        if let Ok(mut dispatcher) = dispatcher.try_lock() {
+                            keeper.seats.1 = false;
+                            dispatcher.on_board_seen(&keeper.seats.0);
+                        }
                     }
                     if let Some((at, ..)) = moved {
                         wait = wait.min(MOVED.saturating_sub(now.duration_since(at)));
@@ -1900,7 +1929,7 @@ mod tests {
     use crate::agents::{Agent, Doing};
     use crate::weather::WeatherReader;
     use hub_flow::Glow;
-    use hub_hal::{DeviceCommand, DeviceDescriptor, HalError, VirtualHubTransport};
+    use hub_hal::{DeviceCommand, HalError, ModulePlacement, VirtualHubTransport};
     use std::sync::atomic::AtomicUsize;
 
     const PANEL: &str = "sim-m4315-0";
@@ -2025,6 +2054,7 @@ mod tests {
                 now_playing: Arc::new(NowPlayingReader::new(true)),
                 started_at: Instant::now(),
                 scan: None,
+                seats: Default::default(),
                 failed: HashMap::new(),
                 called: None,
             };
@@ -2859,5 +2889,43 @@ mod tests {
         }
         // A few actions share icon and colour, and three of those the name as well.
         assert!(keys.len() > 55, "{}", keys.len());
+    }
+
+    #[test]
+    fn an_arrangement_counts_when_it_is_seen_twice_and_every_place_is_known() {
+        let mut bench = Bench::new();
+        let all = VirtualHubTransport::full_six_module_kit()
+            .discover()
+            .unwrap();
+        let place = |column| ModulePlacement {
+            column,
+            row: 1,
+            columns: 2,
+            rows: 2,
+            rotation_degrees: 0,
+            standing: None,
+        };
+        let mut two: Vec<_> = all
+            .into_iter()
+            .filter(|d| {
+                matches!(
+                    d.model,
+                    ModuleModel::M0064 | ModuleModel::M131E | ModuleModel::M003K
+                )
+            })
+            .collect();
+        for (at, device) in two.iter_mut().enumerate() {
+            device.placement = Some(place(at as i8 + 1));
+        }
+        bench.keeper.look_at_board(&two);
+        assert!(!bench.keeper.seats.1);
+        bench.keeper.look_at_board(&two);
+        assert!(bench.keeper.seats.1 && bench.keeper.seats.0.len() == 2);
+        let last = two.iter_mut().find(|d| d.model == ModuleModel::M131E);
+        last.unwrap().placement = None;
+        for _ in 0..2 {
+            bench.keeper.look_at_board(&two);
+            assert!(!bench.keeper.seats.1);
+        }
     }
 }
