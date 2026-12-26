@@ -126,9 +126,18 @@ fn imports_recompute_consent_even_when_shared_file_clears_both_flags() {
     )
     .unwrap();
     let cfg = configured(sequence);
+    let mut cfg = cfg;
+    cfg.panels.push(crate::KeyPanel {
+        id: "panel-1".into(),
+        name: "mine".into(),
+        bindings: cfg.profiles[0].bindings.clone(),
+        key_faces: Vec::new(),
+    });
     let raw = serde_json::to_string(&cfg).unwrap();
     let imported = AppConfig::import_json(&raw).unwrap();
     assert!(imported.profiles[0].bindings[0].awaiting_import_consent);
+    // Nothing that others have put aside comes along, and nothing of one's own leaves.
+    assert!(imported.panels.is_empty() && cfg.export_sanitized().panels.is_empty());
     let mut flow = FlowDispatcher::new(imported, RecordingBackend::default());
     assert!(matches!(
         flow.handle_event(&press()),

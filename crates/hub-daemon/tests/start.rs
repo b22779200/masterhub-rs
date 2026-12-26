@@ -1,12 +1,12 @@
-//! The ways to start the daemon without a window: the background program for sign-in, and
-//! the PowerShell script. The script runs on Windows only.
+//! The ways to start the daemon without a window: by itself, as at sign-in, and with the
+//! PowerShell script. The script runs on Windows only.
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const BACKGROUND: &str = env!("CARGO_BIN_EXE_hub-daemon-background");
+const DAEMON: &str = env!("CARGO_BIN_EXE_hub-daemon");
 
 /// The script looks for running daemons, so it must not meet one of another test.
 fn one_at_a_time() -> MutexGuard<'static, ()> {
@@ -70,26 +70,36 @@ impl Drop for Running {
 }
 
 #[test]
-fn the_background_program_hands_over_and_ends() {
+fn the_daemon_starts_as_at_sign_in_and_ends_when_asked() {
     let _alone = one_at_a_time();
-    let folder = std::env::temp_dir().join(format!("masterhub background {}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("masterhub sign-in {}", std::process::id()));
     let running = Running(free_port());
-    let status = Command::new(BACKGROUND)
+    let mut daemon = Command::new(DAEMON)
         .args(["--serve", "--allow-multiple-instances", "--port"])
         .arg(running.0.to_string())
         // The space has to survive.
         .arg("--config")
         .arg(folder.join("profiles.json"))
-        .status()
+        .spawn()
         .unwrap();
-    assert!(status.success());
     wait_until("ready", || is_serving(running.0));
     let config = request(running.0, "GET", "/api/config", "").unwrap();
     let config = config.split_once("\r\n\r\n").unwrap().1;
     request(running.0, "PUT", "/api/config", config).unwrap();
     assert!(folder.join("profiles.json").is_file());
     running.end();
+    assert!(daemon.wait().unwrap().success());
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// It has no console window of its own, but what it says can still be read.
+#[test]
+fn its_answers_can_be_read() {
+    let answer = Command::new(DAEMON).arg("--diagnose").output().unwrap();
+    assert!(answer.status.success());
+    assert!(String::from_utf8_lossy(&answer.stdout).contains("privacy_scrubbed"));
+    let wrong = Command::new(DAEMON).arg("--nonsense").output().unwrap();
+    assert!(String::from_utf8_lossy(&wrong.stderr).contains("--console"));
 }
 
 /// Windows PowerShell 5.1 reads a script without the mark in the code page of the computer,
@@ -116,9 +126,8 @@ mod windows {
     }
 
     #[test]
-    fn only_the_background_program_is_without_a_window() {
-        assert_eq!(subsystem(BACKGROUND), 2);
-        assert_eq!(subsystem(env!("CARGO_BIN_EXE_hub-daemon")), 3);
+    fn no_black_window_opens_at_sign_in() {
+        assert_eq!(subsystem(DAEMON), 2);
     }
 
     /// Laid out like the downloaded archive.

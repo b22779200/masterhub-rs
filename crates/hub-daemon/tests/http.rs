@@ -783,6 +783,50 @@ fn a_page_says_which_values_its_keys_show() {
 }
 
 #[test]
+fn panels_of_the_user_are_kept_and_checked_like_the_keys() {
+    let mut f = Fixture::new(false);
+    let key = |index: u8| json!({"model":"M4315","control_index":index,"label":"播放","awaiting_import_consent":false,"action":{"type":"media","command":"PlayPause"}});
+    let panel = |id: &str| json!({"id":id,"name":"我的開發","bindings":[key(2)],"key_faces":[{"slot":0,"face":"claude_session"},{"slot":1,"face":"disk_free"}]});
+    let mut config = f.config();
+    config["panels"] = json!([panel("a"), panel("b")]);
+    let (status, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200);
+    assert_eq!(saved["panels"], json!([panel("a"), panel("b")]));
+    let with = |field: &str, value: Value| {
+        let mut one = panel("a");
+        one[field] = value;
+        json!([one])
+    };
+    let mut knob = key(0);
+    knob["model"] = json!("M003K");
+    let many: Vec<_> = (0..31).map(|n| panel(&n.to_string())).collect();
+    let wrong = [
+        json!([panel("a"), panel("a")]),
+        json!(many),
+        with("name", json!(" ")),
+        with("bindings", json!([knob])),
+        with("bindings", json!([key(15)])),
+        with("bindings", json!([key(1), key(1)])),
+        with("key_faces", json!([{"slot":1,"face":"now_playing"}])),
+    ];
+    for panels in wrong {
+        let mut config = saved.clone();
+        config["panels"] = panels.clone();
+        let (status, _) = f.request("PUT", "/api/config", config);
+        assert_eq!(status, 400, "{panels}");
+    }
+    let names = "claude_session,claude_week,claude_usage,antigravity_usage,disk_free";
+    let path = format!("/api/key-faces/{names}");
+    let (status, faces) = f.request("GET", &path, Value::Null);
+    assert_eq!(status, 200);
+    let mut pictures: Vec<_> = names.split(',').map(|name| faces[name].as_str()).collect();
+    assert!(pictures.iter().all(Option::is_some));
+    pictures.sort();
+    pictures.dedup();
+    assert_eq!(pictures.len(), 5);
+}
+
+#[test]
 fn brightness_and_programs_never_touch_this_computer_in_a_test() {
     let level = |level: Value| json!({"level":level});
     let modules = json!({"keys":80,"dial":60,"dim_after_seconds":300,"dim_to":5});

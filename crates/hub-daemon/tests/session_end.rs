@@ -81,7 +81,7 @@ fn the_screens_are_given_back_even_while_the_server_is_busy() {
 
 struct Daemon(Child, PathBuf, u16);
 impl Daemon {
-    /// As `hub-daemon-background` starts it.
+    /// As it is started at sign-in.
     fn start(name: &str, mode: &str, tray: bool) -> Self {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

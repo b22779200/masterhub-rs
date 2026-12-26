@@ -189,7 +189,7 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['weather', '天氣'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_usage', 'Claude 額度用了多少'], ['codex_usage', 'Codex 額度用了多少'], ['page_number', '第幾頁']];
+const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['weather', '天氣'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_session', 'Claude 額度：5 小時剩餘'], ['claude_week', 'Claude 額度：本週剩餘'], ['claude_usage', 'Claude 額度：兩個一起'], ['codex_session', 'Codex 額度：5 小時剩餘'], ['codex_week', 'Codex 額度：本週剩餘'], ['codex_usage', 'Codex 額度：兩個一起'], ['antigravity_session', '反重力額度：5 小時剩餘'], ['antigravity_week', '反重力額度：本週剩餘'], ['antigravity_usage', '反重力額度：兩個一起'], ['disk_free', '硬碟剩餘空間'], ['page_number', '第幾頁']];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
 /** Where most users are: name, latitude, longitude. Everything else is looked up. */
 export const PLACES = [['基隆市', 25.13, 121.74], ['臺北市', 25.04, 121.56], ['新北市', 25.01, 121.46], ['桃園市', 24.99, 121.3], ['新竹市', 24.8, 120.97], ['新竹縣', 24.84, 121.01], ['苗栗縣', 24.56, 120.82], ['臺中市', 24.15, 120.67], ['彰化縣', 24.08, 120.54], ['南投縣', 23.91, 120.68], ['雲林縣', 23.71, 120.54], ['嘉義市', 23.48, 120.45], ['嘉義縣', 23.46, 120.25], ['臺南市', 22.99, 120.21], ['高雄市', 22.63, 120.3], ['屏東縣', 22.67, 120.49], ['宜蘭縣', 24.76, 121.75], ['花蓮縣', 23.99, 121.6], ['臺東縣', 22.76, 121.14], ['澎湖縣', 23.57, 119.58], ['金門縣', 24.43, 118.32], ['連江縣（馬祖）', 26.16, 119.95]].map(([name, latitude, longitude]) => ({ name, latitude, longitude }));
@@ -203,6 +203,8 @@ export function speedReading(up, bytes) {
 const heat = degrees => degrees === null ? 'soft' : degrees >= 90 ? 'red' : degrees >= 80 ? 'amber' : 'green';
 /** The picture of a number as the engine draws it (gauges.rs), for `dialFace` in deck.js. `level`: a number or null. */
 export const levelReading = (word, level, muted = false) => ({ word: muted ? '靜音' : word, text: level === null ? '--' : `${level}%`, level: level ?? 0, color: muted ? 'red' : 'cyan' });
+/** What is left, in percent or null: amber when that is little, red when it is nearly nothing. The same as `left` in gauges.rs. */
+const leftReading = (left, unit) => ({ text: left === null ? '--' : `${left}${unit}`, level: left ?? 0, color: left !== null && left <= 10 ? 'red' : left !== null && left <= 30 ? 'amber' : 'cyan', ink: left !== null && left <= 10 ? 'red' : undefined });
 /** `known`: { volume: { percent, muted }, readings, nowPlaying }, as the engine tells them. */
 export function readingOf(face, { volume, readings, nowPlaying }, now = new Date()) {
   if (face === 'clock') return { day: `星期${'日一二三四五六'[now.getDay()]}`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, date: `${now.getMonth() + 1}/${now.getDate()}` };
@@ -212,13 +214,16 @@ export function readingOf(face, { volume, readings, nowPlaying }, now = new Date
   if (face === 'now_playing') return nowPlaying?.available ? { nowPlaying: true } : undefined;
   const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
   if (face === 'download' || face === 'upload') return speedReading(face === 'upload', get(face));
+  const account = face.match(/^(claude|codex|antigravity)_(session|week|usage)$/);
+  if (account) {
+    const { usage } = readings || {}, name = { claude: 'Claude', codex: 'Codex', antigravity: '反重力' }[account[1]], of = which => leftReading(usage?.[which]?.left ?? null, '%');
+    if (account[2] === 'usage') return { both: [{ word: '5 小時', ...of('session') }, { word: '本週', ...of('week') }], word: name, resets: usage?.session?.resets };
+    return { limit: true, word: name, below: account[2] === 'week' ? '本週剩餘' : '5 小時剩餘', ...of(account[2]), resets: usage?.[account[2]]?.resets };
+  }
+  if (face === 'disk_free') { const { free_gb = null, free_percent = null } = readings?.disk || {}; return { word: '硬碟剩餘 GB', ...leftReading(free_percent, ''), text: free_gb === null ? '--' : String(free_gb) }; }
   if (face === 'claude' || face === 'codex') {
     const { doing = 'closed', count = 0 } = readings?.agent || {}, [text, color] = { waiting: ['等您確認', 'amber'], busy: ['執行中', 'cyan'], done: ['已完成', 'green'], idle: ['閒置', 'soft'] }[doing] || ['沒在執行', 'soft'];
-    return { word: face === 'claude' ? 'Claude' : 'Codex', text, level: 100, color, ink: color, note: count > 1 && ['waiting', 'busy', 'done'].includes(doing) ? `${count} 個對話` : '' };
-  }
-  if (face === 'claude_usage' || face === 'codex_usage') {
-    const { percent = null, weekly = false } = readings?.agent || {};
-    return { ...levelReading(`${face === 'claude_usage' ? 'Claude' : 'Codex'} ${weekly ? '本週' : '5 小時'}`, percent), color: percent >= 90 ? 'red' : percent >= 70 ? 'amber' : 'cyan' };
+    return { word: face === 'claude' ? 'Claude' : 'Codex', text, level: 100, color, ink: color, calling: doing === 'waiting', note: count > 1 && ['waiting', 'busy', 'done'].includes(doing) ? `${count} 個對話` : '' };
   }
   if (face === 'weather') {
     const { weather } = readings || {};
@@ -399,4 +404,29 @@ export const SETS = [
   { name: '簡報', hint: 'PowerPoint 快速鍵：換頁、黑畫面、雷射筆和碼表', keys: [H('上一張', 'arrow-left', 'PageUp'), H('下一張', 'arrow-right', 'PageDown'), H('從頭播', 'presentation', 'F5'), H('從這張播', 'circle-play', 'Shift', 'F5'), H('結束', 'x', 'Esc'), H('黑畫面', 'moon', 'B'), H('白畫面', 'sun', 'W'), H('雷射筆', 'pointer', 'Ctrl', 'L'), H('畫筆', 'pen-line', 'Ctrl', 'P'), H('清掉筆跡', 'eraser', 'E'), K('stopwatch'), K('mic'), K('mute'), K('quieter'), K('louder')] },
   { name: '看影片', hint: '播放、快轉、全螢幕、字幕和常用影音網站', keys: [H('倒退', 'rewind', 'Left'), K('play'), H('快轉', 'fast-forward', 'Right'), H('全螢幕', 'maximize', 'F'), H('離開全螢幕', 'minimize', 'Esc'), K('prev'), K('next'), H('字幕', 'captions', 'C'), K('dimmer'), K('brighter'), K('mute'), K('quieter'), K('louder'), web('YouTube', 'https://www.youtube.com', 'tv'), web('Netflix', 'https://www.netflix.com', 'film')] }
 ];
+/** What a key that shows this value does when it is pressed, unless the user has chosen something: it opens where there is more about it. `orca`: what starts Orca, if it is installed. */
+export function faceAction(face, orca) {
+  if (/^(cpu|gpu)_|^(memory|download|upload)$/.test(face)) return { label: '工作管理員', action: hotkey('Ctrl', 'Shift', 'Esc') };
+  if (/^(claude|codex|antigravity)/.test(face)) return orca ? { label: '打開 Orca', action: { type: 'launch_app', program: orca, args: [] } } : null;
+  return { disk_free: { label: '檔案總管', action: hotkey('Win', 'E') }, volume: K('mute'), date: web('行事曆', 'https://calendar.google.com'), weather: web('氣象署', 'https://www.cwa.gov.tw/') }[face] || null;
+}
+/* ---------- quick panels: all 15 keys at once, some of which show a value ---------- */
+const say = (label, text) => ({ label, action: { type: 'type_text', text } }), ORCA = 'orca';
+const SOUND = [K('mute'), K('quieter'), K('louder')];
+/** A cell is a value, a key, or the program Orca. */
+export const PANELS = [
+  { name: '開發', hint: 'AI 額度、AI 狀態、電腦使用率，和 VS Code 常用鍵', cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'clock', 'claude', 'codex', 'cpu_load', 'gpu_load', 'memory', H('終端機', 'square-terminal', 'Ctrl', '`'), H('全部搜尋', 'search', 'Ctrl', 'Shift', 'F'), H('執行', 'bug', 'F5'), H('存檔', 'save', 'Ctrl', 'S'), K('undo')] },
+  { name: 'AI 工作台', hint: '三家 AI 的額度和狀態、打開 Orca、常用提示詞', cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage', 'claude', 'codex', ORCA, K('mic'), K('shot'), say('先講計畫', '請先說明你打算怎麼做，等我同意再動手。'), say('檢查一遍', '請把剛才的修改從頭檢查一遍，列出問題和風險。'), say('講重點', '請用白話、簡短的繁體中文告訴我目前進度和下一步。'), K('copy'), K('paste')] },
+  { name: '電腦監控', hint: '溫度、使用率、網速、硬碟和天氣', cells: ['cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'download', 'upload', 'disk_free', 'clock', 'weather', H('工作管理員', 'monitor', 'Ctrl', 'Shift', 'Esc'), K('shot'), ...SOUND] },
+  { name: '上班', hint: '日期、天氣、行事曆、信箱、番茄鐘和開會用的鍵', cells: ['date', 'clock', 'weather', web('行事曆', 'https://calendar.google.com', 'calendar'), web('信箱', 'https://mail.google.com', 'mail'), K('copy'), K('paste'), K('shot'), H('換視窗', 'app-window', 'Alt', 'Tab'), H('顯示桌面', 'monitor', 'Win', 'D'), K('timer', '番茄鐘'), K('mic'), ...SOUND] },
+  { name: '遊戲', hint: '溫度、使用率、聲音、截圖、音樂和碼表', cells: ['cpu_temperature', 'gpu_temperature', 'cpu_load', 'gpu_load', 'clock', K('mic'), ...SOUND, K('swap-output'), K('shot'), K('prev'), K('play'), K('next'), K('stopwatch')] },
+  { name: '資訊看板', hint: '15 顆全部拿來看：時間、天氣、電腦和 AI 額度', cells: ['clock', 'date', 'weather', 'volume', 'disk_free', 'cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage'] }
+];
+/** The keys and the values of a quick panel, as a page has them. */
+export function panelKeys({ cells }, orca) {
+  const key = cell => cell === ORCA ? { label: '打開 Orca', style: { icon: 'bot' }, action: { type: 'launch_app', program: orca || '', args: [] } } : typeof cell === 'string' ? faceAction(cell, orca) : cell;
+  return { bindings: cells.flatMap((cell, control_index) => { const own = key(cell); return own ? [{ model: 'M4315', control_index, ...structuredClone(own), awaiting_import_consent: false }] : []; }), key_faces: cells.flatMap((cell, slot) => typeof cell === 'string' && cell !== ORCA ? [{ slot, face: cell }] : []) };
+}
+export const faceName = face => FACES.find(([kind]) => kind === face)?.[1] || '';
+export const MOST_PANELS = 30;
 export const setBindings = set => set.keys.map((key, control_index) => ({ model: 'M4315', control_index, ...structuredClone(key), awaiting_import_consent: false }));

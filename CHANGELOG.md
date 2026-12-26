@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Building needs Rust 1.88.
 
 ### Fixed
+- **A virus scanner took `hub-daemon-background.exe` for malware.** All it did was start the engine without a window, which is what droppers do too. It is gone: `hub-daemon.exe` is a program without a console window itself, and writes to the terminal that it is started from. `--console` asks for that terminal while it serves. Autostart entries of older versions name the old file; switching autostart off and on corrects them.
 - **The console said now and then that the engine cannot be reached, and came back by itself.** The engine closed the connection after every answer, so the browser made several new ones a second, and Windows left about one in a hundred of them unanswered. Connections now stay open. One that says nothing no longer holds up the others, and a request that is too big gets its answer instead of a broken connection.
 - **The song on the dial looked different in the console.** The page was not allowed to show the cover, and moved a long title at a speed of its own. It now plays the pictures that the engine draws for the dial, in step with it (`GET /api/media/now-playing/face/<speed>`). Without a track it shows the icon of the action, as the dial does.
 - **Films on the keys ran at about half their speed and kept one core busy.** The engine listed all programs before every picture, to see whether the official software runs. For pictures it now uses an answer of the last half second; every other command still asks each time.
@@ -33,6 +34,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
 
 ### Added
+- What is **left** of the accounts of Claude, Codex and Antigravity, each limit on its own (`claude_session`, `claude_week` and so on) or both together, with the time of the reset on the dial. `claude_usage` and `codex_usage` showed what was used of the fuller limit; they now show both.
+- The key and the dial flash while Claude Code or Codex waits for the user. Free space of the system drive (`disk_free`).
+- Quick panels for development, work with agents, monitoring, the office, games and a board of values, shown before they are applied, over this page or as a new one. The user can save own ones (`panels`). One button clears the 15 keys of a page.
+- A key without an action that is set to show a value also gets one that fits, such as the task manager.
+- **An older engine rejects a configuration that uses the new values.** Keep a copy of the folder before going back.
 - **Sequences can be built and not only recorded.** Steps can be added, copied, dragged and changed one by one: every action, waits, keys and buttons that stay down, clicks, moves and the wheel. The whole or a part of it repeats, so many times or until it is stopped (up to four parts inside each other). Pressing the key again stops it at once and lets go of everything. Longer sequences run on a thread of their own and keep no other key waiting.
 - Recording listens in every window, with the mouse if wanted, and shows a red sign at the top of the screen all the time. Ctrl+F12, a click on the sign, five minutes or 1000 events end it. The keyboard and mouse hooks exist only during a recording.
 - A library of parts: some steps under a name that several sequences use. Changing the part changes all of them.
@@ -77,7 +83,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `hub-win32`: user-mode dynamic `HidP_GetCaps` HID discovery, salted opaque logical IDs, Windows Core Audio (system, foreground app, named app, named endpoint, default output switcher), `SendInput` hotkeys/media, basename-only foreground window monitor, gentle official-software coexistence probe, and native `Shell_NotifyIconW` tray icon.
   - `hub-probe`: de-identified hardware scan & JSONL report capture CLI.
   - `hub-plugins`: Phase 2 third-party plugin manifest validator and JSON-RPC 2.0 protocol contracts (preview-only; does not load external code).
-  - `hub-daemon` + `hub-daemon-background` + `app/`: lightweight loopback HTTP/JSON IPC engine and browser-based 6-module visual block console (Traditional Chinese) with zero WebView overhead when closed.
+  - `hub-daemon` + `app/`: lightweight loopback HTTP/JSON IPC engine and browser-based 6-module visual block console (Traditional Chinese) with zero WebView overhead when closed.
 - **Portable Windows packaging & 3-job CI**:
   - `scripts/package-windows.ps1` and `scripts/start-masterhub.ps1` (portable ZIP + SHA-256 checksums, windowless background launch, single-instance focus).
   - `.github/workflows/ci.yml` (`public-safety`, `linux-check`, `rust-check`) and `.github/workflows/release.yml`.

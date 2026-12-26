@@ -13,6 +13,15 @@ pub struct Readings {
     /// Bytes in a second.
     pub download: Option<u32>,
     pub upload: Option<u32>,
+    pub disk: Option<Disk>,
+}
+
+/// What is free on the drive that Windows is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Disk {
+    /// Counted as Windows shows it, 1024 × 1024 × 1024 bytes.
+    pub free_gb: u16,
+    pub free_percent: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +35,7 @@ pub struct Clock {
 }
 
 #[cfg(windows)]
-pub use native::{clock, Sensors};
+pub use native::{clock, clock_at, Sensors};
 
 #[cfg(not(windows))]
 pub fn clock() -> Clock {
@@ -37,6 +46,10 @@ pub fn clock() -> Clock {
         hour: 0,
         minute: 0,
     }
+}
+#[cfg(not(windows))]
+pub fn clock_at(_: u64) -> Option<Clock> {
+    None
 }
 #[cfg(not(windows))]
 #[derive(Default)]
@@ -53,12 +66,13 @@ impl Sensors {
 
 #[cfg(windows)]
 mod native {
-    use super::{Clock, Readings};
+    use super::{Clock, Disk, Readings};
     use std::ffi::c_void;
     use std::time::Instant;
     use windows::core::{s, w, PCSTR, PCWSTR};
-    use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+    use windows::Win32::Foundation::{FreeLibrary, FILETIME, HMODULE, SYSTEMTIME};
     use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     use windows::Win32::System::LibraryLoader::{
         GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
     };
@@ -69,17 +83,50 @@ mod native {
     use windows::Win32::System::SystemInformation::{
         GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     };
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
     pub fn clock() -> Clock {
         // SAFETY: Takes nothing and returns a value.
-        let now = unsafe { GetLocalTime() };
+        read(unsafe { GetLocalTime() })
+    }
+    fn read(time: SYSTEMTIME) -> Clock {
         Clock {
-            month: now.wMonth as u8,
-            day: now.wDay as u8,
-            weekday: now.wDayOfWeek as u8,
-            hour: now.wHour as u8,
-            minute: now.wMinute as u8,
+            month: time.wMonth as u8,
+            day: time.wDay as u8,
+            weekday: time.wDayOfWeek as u8,
+            hour: time.wHour as u8,
+            minute: time.wMinute as u8,
         }
+    }
+
+    /// What the clock of this computer shows at a moment, in milliseconds since 1970.
+    pub fn clock_at(moment: u64) -> Option<Clock> {
+        let ticks = moment
+            .checked_add(11_644_473_600_000)?
+            .checked_mul(10_000)?;
+        let moment = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        let (mut world, mut here) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        // SAFETY: All of them are local variables.
+        unsafe {
+            FileTimeToSystemTime(&moment, &mut world).ok()?;
+            SystemTimeToTzSpecificLocalTime(None, &world, &mut here).ok()?;
+        }
+        Some(read(here))
+    }
+
+    fn disk() -> Option<Disk> {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let folder = windows::core::HSTRING::from(format!("{drive}\\"));
+        let (mut free, mut whole) = (0u64, 0u64);
+        // SAFETY: The path lives until the call returns, and the numbers are local variables.
+        unsafe { GetDiskFreeSpaceExW(&folder, None, Some(&mut whole), Some(&mut free)) }.ok()?;
+        Some(Disk {
+            free_gb: u16::try_from(free >> 30).unwrap_or(u16::MAX),
+            free_percent: (free.saturating_mul(100) / whole.max(1)).min(100) as u8,
+        })
     }
 
     struct Counters {
@@ -317,6 +364,7 @@ mod native {
             if unsafe { GlobalMemoryStatusEx(&mut memory) }.is_ok() {
                 readings.memory = u8::try_from(memory.dwMemoryLoad).ok();
             }
+            readings.disk = disk();
             readings
         }
     }
@@ -335,6 +383,11 @@ mod native {
             }
             assert!(now.memory.is_some_and(|n| n > 0));
             assert!(now.download.is_some() && now.upload.is_some());
+            assert!(now.disk.is_some_and(|disk| disk.free_percent <= 100));
+            let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let (before, there) = (clock(), clock_at(time.unwrap().as_millis() as u64));
+            assert!(there == Some(before) || there == Some(clock()));
+            assert_eq!(clock_at(u64::MAX), None);
             assert!(clock().hour < 24 && clock().weekday < 7 && clock().month > 0);
         }
     }

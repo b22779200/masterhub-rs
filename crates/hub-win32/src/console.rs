@@ -53,6 +53,17 @@ unsafe extern "system" fn handler(event: u32) -> windows::core::BOOL {
     true.into()
 }
 
+/// Lets a program without a console window write to the terminal it was started from, and hear
+/// Ctrl+C there. Output that goes to a file or another program is left alone.
+pub fn use_terminal() {
+    #[cfg(windows)]
+    // SAFETY: Takes a constant. Without a terminal, or with one already, nothing changes.
+    unsafe {
+        use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 impl ConsoleGuard {
     pub fn install() -> io::Result<Self> {
         STOP.store(false, Ordering::Release);

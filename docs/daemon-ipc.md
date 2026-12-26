@@ -50,7 +50,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/integrations/obs/status` | 本機 endpoint、port、password_configured、最後連線 state 與白話 last_error，永不回傳密碼 |
 | `PUT /api/integrations/obs/config` | 本機 port、選填 password 或 clear_password；密碼只寫憑證庫，不寫 profiles.json |
 | `GET /api/autostart/status` | `{"status":"disabled"}`、`enabled`、`outdated`（登錄的是另一個位置）或 `unsupported`（不是 Windows）；讀不到時回傳 `503` 或 `422` 與可直接顯示的白話原因 |
-| `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的是同資料夾的 `hub-daemon-background.exe`（沒有它時才是 `hub-daemon.exe`），固定實機模式加系統匣，並帶入完整的 `--config` 路徑 |
+| `PUT /api/autostart` | `{"enabled":true}` 或 `{"enabled":false}`，不接受其他欄位；回傳變更後從系統讀到的狀態。登錄的是 `hub-daemon.exe` 自己（它不開視窗），固定實機模式加系統匣，並帶入完整的 `--config` 路徑 |
 | `GET /api/audio/endpoints` | `{simulated, outputs, inputs}`，每個裝置只有不透明 `id` 與友善名稱 `name`。虛擬模式固定回傳示範裝置，不讀取真正的裝置；原生模式列出作用中的裝置，讀不到時（含非 Windows）回傳 `503`。`id` 每次啟動都不同，設定檔只存 `name` |
 | `GET /api/diagnostics/bundle` | 去敏診斷報告，只有數字、是非與程式內建的字詞；列不出裝置時 `modules` 為 `null` |
 | `POST /api/display/preview` | 縮放 PNG／GIF 並回傳首幀，不接觸裝置；詳見[控制台整合文件](daemon-console-integration.md) |
@@ -69,7 +69,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/live-state` | 音量、最高溫度、計時器與正在播放的歌，供頁面預覽 |
 | `POST /api/timers/toggle`、`reset` | 頁面上操作計時器：`model`、`control_index`，`toggle` 另有 `seconds`、`mode`（`countdown`、`pomodoro`、`stopwatch`）、`flash_seconds` |
 | `POST /api/knob-mode` | `{"model","control_index","mode"}`，換旋鈕的用途；沒有這種用途是 `404` |
-| `GET /api/key-faces/<名稱,名稱>` | 按鍵數值的圖，和送到裝置的相同 |
+| `GET /api/key-faces/<名稱,名稱>` | 按鍵數值的圖，和送到裝置的相同；一次最多 15 個。Claude Code 或 Codex 等人確認時，另外有名稱後面加 `!` 的那張，兩張每 0.7 秒輪流 |
 | `POST /api/apps/icon` | `{"program","side"}`，程式自己的圖示：`{"available","png"}` |
 | `GET /api/backup/export`、`POST /api/backup/restore` | 完整備份（設定、圖片、拼圖牆與 SHA-256）；還原會取代現在的設定，內容最大 36 MB |
 | `GET /api/history`、`POST /api/history/restore` | 自動留下的最近 10 份設定：`states`（`time`、`same` 等）；`{"time":…}` 退回。存在設定檔旁的 `history` 資料夾 |
@@ -207,7 +207,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 - 綁定：`mode`（旋鈕的第幾種用途，0 到 3）、`style`（`icon`、`back` 六位十六進位、`size`、`place`）、`picture`、`moved_picture`、`hide_name`；`gesture` 另有 `long_press`、`double_press`、`hold_increase`、`hold_decrease`。
 - 設定頁：`page_of`（是哪一組的後續頁面）、`back_to_first`、`key_faces`（`[{"slot","face"}]`）、`resting`（`{"seconds","faces"}`）、`dial`、`marquee_speed`、`lights`。
-- 最外層：`picture_turns`（`[{"model","turns"}]`，每個機型的圖片多轉幾個 90 度）、`snippets`。
+- 最外層：`picture_turns`（`[{"model","turns"}]`，每個機型的圖片多轉幾個 90 度）、`snippets`、`panels`（使用者自己存的面板 `[{"id","name","bindings","key_faces"}]`，最多 30 個，只能有 15 鍵螢幕的設定；匯出和匯入都不帶）。
 - 動作：`alternate`（`first`、`second`）、`key_page`（`go` 為 `next`、`previous`、`first`）、`timer`、`type_text`、`screens_off`，以及 `audio` 的 `SwapDefaultOutput`。
 
 ## 外掛清單檢查

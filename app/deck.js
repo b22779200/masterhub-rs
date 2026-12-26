@@ -101,6 +101,12 @@ export function dialFace(reading) {
   if (reading.nowPlaying) {
     // Drawn by the engine for the dial itself; song.js plays it here.
     inside = '<foreignObject width="240" height="240" data-song></foreignObject>';
+  } else if (reading.calling && reading.lit) {
+    inside = `<circle cx="120" cy="120" r="117" fill="${TONES.amber}"/>` + text(120, 142, 168 / reading.text.length, reading.text, '#111015') + text(120, 199, 26, reading.word, '#111015') + (reading.note ? text(120, 74, 26, reading.note, '#111015') : '');
+  } else if (reading.limit || reading.both) {
+    const resets = y => reading.resets ? text(128, y + 25, 24, reading.resets, TONES.soft, 'end') + text(136, y + 23, 21, '重置', TONES.soft, 'start') : '', bar = (y, level, color) => `<rect x="26" y="${y}" width="188" height="8" fill="#33313c"/><rect x="26" y="${y}" width="${1.88 * level}" height="8" fill="${TONES[color]}"/>`;
+    inside = reading.limit ? arc(100, '#33313c') + (reading.level > 0 ? arc(reading.level, TONES[reading.color]) : '') + text(120, 61, 26, reading.word, TONES.soft) + text(120, 136, 76, reading.text, TONES[reading.ink]) + text(120, 173, 26, reading.below) + resets(186)
+      : text(120, 45, 26, reading.word, TONES.soft) + reading.both.map((one, i) => { const y = 54 + i * 60; return text(26, y + 39, 26, one.word, TONES.soft, 'start') + text(214, y + 43, 37, one.text, TONES[one.ink], 'end') + bar(y + 53, one.level, one.color); }).join('') + resets(178);
   } else {
     const singleSize = /[^\x00-\x7f°]/.test(reading.text ?? '') ? 168 / reading.text.length : String(reading.text ?? '').length > 6 ? 28 : String(reading.text ?? '').length > 4 ? 52 : 76;
     inside = reading.time ? text(120, 68, 26, reading.day, TONES.soft) + text(120, 146, 74, reading.time) + text(120, 198, 30, reading.date, TONES.soft)
@@ -110,8 +116,10 @@ export function dialFace(reading) {
   return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
 }
 const KEY = i => [50.5 + (i % 5) * 61.5, 53.5 + Math.floor(i / 5) * 62];
-export function miniDeck(bindings) {
-  return `<svg class="mini" viewBox="0 0 299 177" aria-hidden="true"><rect width="299" height="177" fill="#08080a"/>${range(15).map(i => { const [x, y] = KEY(i); return `<svg x="${x - 50.5}" y="${y - 53.5}" width="53" height="53" viewBox="0 0 72 72">${face(bindings.find(b => b.model === 'M4315' && b.control_index === i))}</svg>`; }).join('')}</svg>`;
+/** `shownOf`: the picture of the value that a key shows instead, as in `face`. */
+export function miniDeck(bindings, shownOf, pictureOf) {
+  const keys = range(15).map(i => { const mine = bindings.filter(b => b.model === 'M4315' && b.control_index === i); return mine.find(b => !b.gesture) || mine[0]; });
+  return `<svg class="mini" viewBox="0 0 299 177" aria-hidden="true"><rect width="299" height="177" fill="#08080a"/>${keys.map((b, i) => { const [x, y] = KEY(i); return `<svg x="${x - 50.5}" y="${y - 53.5}" width="53" height="53" viewBox="0 0 72 72">${face(b, undefined, pictureOf?.(b), undefined, shownOf?.(i))}</svg>`; }).join('')}</svg>`;
 }
 
 /* ---------- where the modules sit: one base, 6 × 4 cells lying down or 4 × 6 standing ---------- */

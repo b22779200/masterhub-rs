@@ -309,11 +309,21 @@ pub enum DialFace {
     Upload,
     /// Which page of the set of keys is in use, for a key.
     PageNumber,
-    /// What Claude Code or Codex is doing, and how much of the account is used.
+    /// What Claude Code or Codex is doing.
     Claude,
     Codex,
+    /// What is left of both limits of an account together, and of each one.
     ClaudeUsage,
     CodexUsage,
+    AntigravityUsage,
+    ClaudeSession,
+    ClaudeWeek,
+    CodexSession,
+    CodexWeek,
+    AntigravitySession,
+    AntigravityWeek,
+    /// Free space on the drive that Windows is on.
+    DiskFree,
     Date,
     Weather,
 }
@@ -444,6 +454,32 @@ pub struct AppConfig {
     /// Parts that the sequences of the user share.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snippets: Vec<Snippet>,
+    /// Sets of keys that the user has put aside, to use them again on any page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panels: Vec<KeyPanel>,
+}
+
+/// The keys with a screen of one page, under a name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeyPanel {
+    pub id: String,
+    pub name: String,
+    pub bindings: Vec<Binding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_faces: Vec<KeyFace>,
+}
+impl KeyPanel {
+    /// How many somebody can have.
+    pub const MOST: usize = 30;
+
+    /// Whether it has a name and only what belongs to the keys. What the keys do is not looked at.
+    pub fn is_possible(&self) -> bool {
+        !self.id.is_empty()
+            && !self.name.trim().is_empty()
+            && self.name.chars().count() <= 40
+            && self.bindings.iter().all(|b| b.model == ModuleModel::M4315)
+            && KeyFace::all_exist(&self.key_faces)
+    }
 }
 
 /// Quarter turns clockwise before a picture is sent, instead of those that follow from how the
@@ -504,6 +540,7 @@ impl AppConfig {
             }],
             picture_turns: Vec::new(),
             snippets: Vec::new(),
+            panels: Vec::new(),
         }
     }
 
@@ -569,6 +606,8 @@ impl AppConfig {
 
     pub fn mark_imported(&mut self) {
         self.put_parts_in();
+        // What somebody has put aside is theirs, and nothing of it is in use.
+        self.panels.clear();
         for profile in &mut self.profiles {
             for binding in &mut profile.bindings {
                 // The file with the picture stays on the computer it belongs to.

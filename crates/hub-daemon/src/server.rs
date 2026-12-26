@@ -1808,58 +1808,76 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         {
             return Err((400, "invalid or duplicate key value"));
         }
-        let mut controls = std::collections::HashSet::new();
-        for binding in &profile.bindings {
-            if !binding
-                .style
-                .as_ref()
-                .is_none_or(hub_flow::FaceStyle::is_possible)
-            {
-                return Err((400, "invalid look of a key"));
+        validate_bindings(&profile.bindings, config)?;
+    }
+    let mut panels = std::collections::HashSet::new();
+    for panel in &config.panels {
+        if !panel.is_possible()
+            || !panels.insert(&panel.id)
+            || panels.len() > hub_flow::KeyPanel::MOST
+        {
+            return Err((400, "invalid or duplicate panel of the user"));
+        }
+        validate_bindings(&panel.bindings, config)?;
+    }
+    Ok(())
+}
+
+fn validate_bindings(
+    bindings: &[hub_flow::Binding],
+    config: &AppConfig,
+) -> Result<(), (u16, &'static str)> {
+    let mut controls = std::collections::HashSet::new();
+    for binding in bindings {
+        if !binding
+            .style
+            .as_ref()
+            .is_none_or(hub_flow::FaceStyle::is_possible)
+        {
+            return Err((400, "invalid look of a key"));
+        }
+        match &binding.action {
+            hub_flow::BindingAction::Single(ActionKind::Alternate { first, second }) => {
+                validate_app_action(first)?;
+                validate_app_action(second)?;
             }
-            match &binding.action {
-                hub_flow::BindingAction::Single(ActionKind::Alternate { first, second }) => {
-                    validate_app_action(first)?;
-                    validate_app_action(second)?;
+            hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
+            hub_flow::BindingAction::Sequence(sequence) => {
+                validate_steps(sequence.steps())?;
+                if sequence.with_parts(&config.snippets).is_err() {
+                    return Err((400, "a part of a sequence is missing or it is too long"));
                 }
-                hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
-                hub_flow::BindingAction::Sequence(sequence) => {
-                    validate_steps(sequence.steps())?;
-                    if sequence.with_parts(&config.snippets).is_err() {
-                        return Err((400, "a part of a sequence is missing or it is too long"));
-                    }
-                }
             }
-            let count = match binding.model {
-                ModuleModel::M4315 => 15,
-                ModuleModel::M003K => 3,
-                ModuleModel::M032LE => 2,
-                ModuleModel::M131E => 1,
-                ModuleModel::M005S => 5,
-                _ => 0,
-            };
-            let picture = binding.picture.as_deref();
-            let moved = binding.moved_picture.as_deref();
-            if picture.is_some_and(|name| {
-                !pictures::is_name(name) || hub_hal::display_size(&binding.model).is_none()
-            }) || moved.is_some_and(|name| {
-                !pictures::is_name(name)
-                    || binding.model != ModuleModel::M131E
-                    || binding.gesture.is_none()
-            }) {
-                return Err((400, "invalid picture"));
-            }
-            let gesture = binding.gesture;
-            if binding.control_index >= count
-                || gesture.is_some_and(|gesture| !gesture.exists_on(&binding.model))
-                || binding.mode >= hub_flow::Profile::MODES
-                || (binding.mode > 0
-                    && !(binding.turns()
-                        && matches!(binding.model, ModuleModel::M003K | ModuleModel::M131E)))
-                || !controls.insert((&binding.model, binding.control_index, gesture, binding.mode))
-            {
-                return Err((400, "invalid or duplicate control binding"));
-            }
+        }
+        let count = match binding.model {
+            ModuleModel::M4315 => 15,
+            ModuleModel::M003K => 3,
+            ModuleModel::M032LE => 2,
+            ModuleModel::M131E => 1,
+            ModuleModel::M005S => 5,
+            _ => 0,
+        };
+        let picture = binding.picture.as_deref();
+        let moved = binding.moved_picture.as_deref();
+        if picture.is_some_and(|name| {
+            !pictures::is_name(name) || hub_hal::display_size(&binding.model).is_none()
+        }) || moved.is_some_and(|name| {
+            !pictures::is_name(name)
+                || binding.model != ModuleModel::M131E
+                || binding.gesture.is_none()
+        }) {
+            return Err((400, "invalid picture"));
+        }
+        let gesture = binding.gesture;
+        if binding.control_index >= count
+            || gesture.is_some_and(|gesture| !gesture.exists_on(&binding.model))
+            || binding.mode >= hub_flow::Profile::MODES
+            || (binding.mode > 0
+                && !(binding.turns()
+                    && matches!(binding.model, ModuleModel::M003K | ModuleModel::M131E)))
+            || !controls.insert((&binding.model, binding.control_index, gesture, binding.mode))
+        {
+            return Err((400, "invalid or duplicate control binding"));
         }
     }
     Ok(())

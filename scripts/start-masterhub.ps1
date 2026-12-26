@@ -95,7 +95,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($daemon.HasExited) {
-            throw "引擎沒有啟動成功（代碼 $($daemon.ExitCode)）。請依使用者指南直接執行 hub-daemon.exe 查看原因。"
+            throw "引擎沒有啟動成功（代碼 $($daemon.ExitCode)）。請在終端機執行 hub-daemon.exe --serve --console 查看原因。"
         }
         try {
             $health = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 1

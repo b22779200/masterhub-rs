@@ -1239,10 +1239,14 @@ struct Keeper<T> {
     scan: Option<Instant>,
     /// The screens whose action did not work, and since when.
     failed: HashMap<(ModuleModel, u8), Instant>,
+    /// Since when an agent waits for the user.
+    called: Option<Instant>,
 }
 /// How long a screen says so, and how long it is red or not meanwhile.
 const FAILED: Duration = Duration::from_millis(2000);
 const BLINK: Duration = Duration::from_millis(400);
+/// How long each of the two pictures is there while an agent waits for the user.
+const CALL: Duration = Duration::from_millis(700);
 
 impl<T: HidTransport> Keeper<T> {
     fn look_for_panels(&mut self, now: Instant) {
@@ -1418,6 +1422,22 @@ impl<T: HidTransport> Keeper<T> {
         } else if let Some(reading) = reading {
             sources.insert(ModuleModel::M131E, vec![Source::Reading(reading)]);
         }
+        // An agent that waits for the user calls until that is done.
+        let mut calls = false;
+        for source in sources.values_mut().flatten() {
+            if let Source::Reading(reading) | Source::KeyReading(reading) = source {
+                if let Some(calling) = reading.calling() {
+                    calls = true;
+                    let time = now.saturating_duration_since(*self.called.get_or_insert(now));
+                    if (time.as_millis() / CALL.as_millis()).is_multiple_of(2) {
+                        *reading = calling;
+                    }
+                }
+            }
+        }
+        if !calls {
+            self.called = None;
+        }
         (self.failed).retain(|_, since| now.saturating_duration_since(*since) < FAILED);
         for ((model, slot), since) in &self.failed {
             let time = now.saturating_duration_since(*since).as_millis();
@@ -1563,6 +1583,8 @@ impl<T: HidTransport> Keeper<T> {
         } else if any_timer_active || any_animated || !self.failed.is_empty() {
             let anim_wait = Duration::from_millis(120);
             Some(film_wait.map_or(anim_wait, |d| d.min(anim_wait)))
+        } else if calls {
+            Some(film_wait.map_or(CALL / 2, |d| d.min(CALL / 2)))
         } else {
             film_wait
         }
@@ -1676,6 +1698,7 @@ impl Pictures {
             now_playing,
             scan: None,
             failed: HashMap::new(),
+            called: None,
         };
         let ended = Arc::clone(&stop);
         let (asked, done) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
@@ -1858,6 +1881,7 @@ impl HidTransport for Simulated {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::{Agent, Doing};
     use crate::weather::WeatherReader;
     use hub_flow::Glow;
     use hub_hal::{DeviceCommand, DeviceDescriptor, HalError, VirtualHubTransport};
@@ -1981,6 +2005,7 @@ mod tests {
                 started_at: Instant::now(),
                 scan: None,
                 failed: HashMap::new(),
+                called: None,
             };
             Self {
                 keeper,
@@ -2372,6 +2397,37 @@ mod tests {
         assert!(is_red(&bench));
         assert_eq!(bench.after(2), [3]);
         assert!(!is_red(&bench) && bench.keeper.failed.is_empty());
+    }
+
+    #[test]
+    fn a_key_calls_while_an_agent_waits_for_the_user() {
+        let mut bench = Bench::new();
+        let slot = |slot| KeyFace {
+            slot,
+            face: DialFace::Claude,
+        };
+        bench.config.profiles[0].key_faces = vec![slot(3)];
+        let agent = |doing| Agent { doing, count: 1 };
+        bench.keeper.gauges.pretend(agent(Doing::Busy));
+        assert_eq!(bench.after(0), ALL);
+        assert!(bench.after(1).is_empty());
+        let calls = |bench: &Bench| {
+            let source = bench.keeper.panels[PANEL].bound[3].clone();
+            matches!(source, Some(Source::KeyReading(Reading::Calling(..))))
+        };
+        bench.keeper.gauges.pretend(agent(Doing::Waiting));
+        assert_eq!(bench.after(0), [3]);
+        assert!(calls(&bench));
+        for lit in [false, true, false] {
+            bench.now += CALL;
+            assert_eq!(bench.after(0), [3]);
+            assert_eq!(calls(&bench), lit);
+        }
+        // Answered: it is quiet at once.
+        bench.keeper.gauges.pretend(agent(Doing::Busy));
+        assert_eq!(bench.after(0), [3]);
+        assert!(!calls(&bench) && bench.keeper.called.is_none());
+        assert!(bench.after(1).is_empty());
     }
 
     #[test]

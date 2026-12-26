@@ -29,7 +29,7 @@ const expression = `(async () => {
     for (const [cell, top, size, base] of [[60, 0, 80, 77], [26, 96, 32, 127]]) { font(size); const wide = ink.measureText(sign).width, k = Math.min(1, (cell - 4) / wide); ink.save(); ink.translate(i * cell + cell / 2, base); ink.scale(k, k); ink.fillText(sign, 0, 0); ink.restore(); }
   });
   font(26);
-  ['音量', '靜音', 'CPU 溫度', 'GPU 溫度', 'CPU 使用率', 'GPU 使用率', '記憶體', '亮度', 'CPU', 'GPU', ...[...'日一二三四五六'].map(day => '星期' + day), '下載 KB/s', '下載 MB/s', '上傳 KB/s', '上傳 MB/s', '碼表', '日期', '第幾頁', 'Claude', 'Codex', '執行中', '等您確認', '已完成', '閒置', '沒在執行', 'Claude 5 小時', 'Claude 本週', 'Codex 5 小時', 'Codex 本週', '個對話', '晴', '多雲', '陰', '霧', '毛毛雨', '下雨', '下雪', '雷雨', '天氣', '還沒選城市'].forEach((word, i) => ink.fillText(word, i % 4 * 210 + 105, 136 + Math.floor(i / 4) * 36 + 27));
+  ['音量', '靜音', 'CPU 溫度', 'GPU 溫度', 'CPU 使用率', 'GPU 使用率', '記憶體', '亮度', 'CPU', 'GPU', ...[...'日一二三四五六'].map(day => '星期' + day), '下載 KB/s', '下載 MB/s', '上傳 KB/s', '上傳 MB/s', '反重力', '重置', '第幾頁', 'Claude', 'Codex', '執行中', '等您確認', '已完成', '閒置', '沒在執行', '5 小時剩餘', '本週剩餘', '5 小時', '本週', '個對話', '晴', '多雲', '陰', '霧', '毛毛雨', '下雨', '下雪', '雷雨', '天氣', '還沒選城市', '硬碟剩餘 GB', '剩餘'].forEach((word, i) => ink.fillText(word, i % 4 * 210 + 105, 136 + Math.floor(i / 4) * 36 + 27));
   const bytes = async canvas => toBase64(new Uint8Array(await (await new Promise(done => canvas.toBlob(done, 'image/png'))).arrayBuffer()));
   return JSON.stringify({ 'default-faces.png': await bytes(sheet), 'dial-glyphs.png': await bytes(glyphs) });
 })()`;

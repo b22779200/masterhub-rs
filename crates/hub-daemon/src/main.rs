@@ -1,6 +1,10 @@
 //! Pure-Rust lightweight background engine for masterhub-rs.
 //!
 //! Runs with zero WebView/UI overhead when the settings window is closed.
+//!
+//! It is a program without a console window, so that nothing opens at sign-in that somebody could
+//! close by mistake. What it answers in a terminal goes to the one it was started from.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use hub_actions::{ActionKind, MediaCommand, RecordingBackend};
 use hub_flow::{AppConfig, Binding, FlowDispatcher};
@@ -63,13 +67,21 @@ fn run_diagnose() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    // The engine stays out of the terminal, whose closing would end it, unless it is asked to.
+    let shown = args.iter().position(|arg| arg == "--console");
+    if let Some(at) = shown {
+        args.remove(at);
+    }
+    if shown.is_some() || args.get(1).is_none_or(|arg| arg != "--serve") {
+        hub_win32::console::use_terminal();
+    }
     let result = match args.get(1).map(String::as_str) {
         Some("--serve") => hub_daemon::server::serve_args(&args[2..]),
         Some("--diagnose") => run_diagnose(),
         Some("--virtual-self-test") | None => run_virtual_self_test(),
         Some(other) => {
-            eprintln!("Usage: hub-daemon [--virtual-self-test | --diagnose | --serve [--tray] [--port 17890] [--mode virtual|native] [--config path] [--allow-multiple-instances]] (got: {other})");
+            eprintln!("Usage: hub-daemon [--virtual-self-test | --diagnose | --serve [--console] [--tray] [--port 17890] [--mode virtual|native] [--config path] [--allow-multiple-instances]] (got: {other})");
             std::process::exit(2);
         }
     };

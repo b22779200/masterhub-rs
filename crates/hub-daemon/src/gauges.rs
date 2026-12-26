@@ -2,7 +2,7 @@
 //!
 //! The engine draws it, because no page has to be open. Digits and words come from one picture that
 //! `scripts/draw-default-faces.mjs` makes.
-use crate::agents::{About, Agent, Agents, Doing, Usage};
+use crate::agents::{About, Agent, Agents, Doing, Limit, News, Reset, Usage};
 use crate::audio_devices::VolumeReader;
 use crate::now_playing::png;
 use crate::pictures::{fit, KEY_SIDE};
@@ -13,7 +13,7 @@ use hub_display::{
     decode_png, render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
 };
 use hub_flow::DialFace;
-use hub_win32::sensors::{self, Clock, Readings, Sensors};
+use hub_win32::sensors::{self, Clock, Disk, Readings, Sensors};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -40,7 +40,9 @@ pub(crate) enum Word {
     DownloadMega,
     UploadKilo,
     UploadMega,
-    PageNumber = 23,
+    Antigravity,
+    Resets,
+    PageNumber,
     Claude,
     Codex,
     Busy,
@@ -48,10 +50,10 @@ pub(crate) enum Word {
     Done,
     Idle,
     Closed,
-    ClaudeSession,
-    ClaudeWeek,
-    CodexSession,
-    CodexWeek,
+    SessionLeft,
+    WeekLeft,
+    Session,
+    Week,
     Sessions,
     Clear,
     Clouds,
@@ -63,6 +65,8 @@ pub(crate) enum Word {
     Thunder,
     Weather,
     NoPlace,
+    DiskFree,
+    Left,
 }
 fn sky(sky: Sky) -> (Word, [u8; 3]) {
     match sky {
@@ -90,8 +94,13 @@ pub(crate) enum Reading {
     Page(u8, u8),
     /// The name of the program, and what it does if that is known.
     Agent(Word, Option<Agent>),
-    /// `true` for Codex.
-    Usage(bool, Option<Usage>),
+    /// The same while the agent waits for the user, every other moment.
+    Calling(Word, u8),
+    /// Both limits of an account.
+    Usage(Word, Option<Usage>),
+    /// One of them, `true` for the one of a week.
+    Limit(Word, bool, Option<Limit>),
+    Disk(Option<Disk>),
     Date(Clock),
     Weather(Report),
 }
@@ -109,20 +118,46 @@ fn several(agent: Option<Agent>) -> Option<u8> {
     let known = agent.filter(|a| a.count > 1 && a.doing > Doing::Idle);
     known.map(|agent| agent.count)
 }
-fn usage(codex: bool, usage: Option<Usage>) -> (Word, Option<u8>, [u8; 3]) {
-    let word = match (codex, usage.is_some_and(|usage| usage.weekly)) {
-        (false, false) => Word::ClaudeSession,
-        (false, true) => Word::ClaudeWeek,
-        (true, false) => Word::CodexSession,
-        (true, true) => Word::CodexWeek,
-    };
-    let percent = usage.map(|usage| usage.percent);
-    let color = match percent {
-        Some(90..) => RED,
-        Some(70..) => AMBER,
-        _ => CYAN,
-    };
-    (word, percent, color)
+impl Reading {
+    /// What it changes to and back while somebody has to answer.
+    pub fn calling(self) -> Option<Self> {
+        match self {
+            Self::Agent(name, Some(agent)) if agent.doing == Doing::Waiting => {
+                Some(Self::Calling(name, agent.count))
+            }
+            _ => None,
+        }
+    }
+}
+/// The colours of the number and of the bar for what is left, in percent.
+fn left(percent: Option<u8>) -> ([u8; 3], [u8; 3]) {
+    match percent {
+        Some(..=10) => (RED, RED),
+        Some(..=30) => (INK, AMBER),
+        _ => (INK, CYAN),
+    }
+}
+/// The account of a face that shows one, and which limit of it: `true` for the one of a week.
+fn account(face: DialFace) -> Option<(Word, Option<bool>)> {
+    Some(match face {
+        DialFace::ClaudeUsage => (Word::Claude, None),
+        DialFace::ClaudeSession => (Word::Claude, Some(false)),
+        DialFace::ClaudeWeek => (Word::Claude, Some(true)),
+        DialFace::CodexUsage => (Word::Codex, None),
+        DialFace::CodexSession => (Word::Codex, Some(false)),
+        DialFace::CodexWeek => (Word::Codex, Some(true)),
+        DialFace::AntigravityUsage => (Word::Antigravity, None),
+        DialFace::AntigravitySession => (Word::Antigravity, Some(false)),
+        DialFace::AntigravityWeek => (Word::Antigravity, Some(true)),
+        _ => return None,
+    })
+}
+fn usage_of(news: News, account: Word) -> Option<Usage> {
+    match account {
+        Word::Claude => news.claude_usage,
+        Word::Codex => news.codex_usage,
+        _ => news.antigravity_usage,
+    }
 }
 
 /// As it is written, so that a change nobody can read is none: thousands of bytes a second, or
@@ -207,6 +242,12 @@ impl Gauges {
         gauges
     }
 
+    /// What Claude Code does from now on, for tests.
+    #[cfg(test)]
+    pub fn pretend(&self, claude: Agent) {
+        self.agents.pretend(claude);
+    }
+
     pub fn simulated(&self) -> bool {
         self.simulated
     }
@@ -245,6 +286,14 @@ impl Gauges {
     }
 
     pub fn read(&self, face: DialFace) -> Reading {
+        if let Some((name, which)) = account(face) {
+            let usage = usage_of(self.agents.latest(About::Usage), name);
+            return match which {
+                None => Reading::Usage(name, usage),
+                Some(false) => Reading::Limit(name, false, usage.and_then(|u| u.session)),
+                Some(true) => Reading::Limit(name, true, usage.and_then(|u| u.week)),
+            };
+        }
         let now = match face {
             DialFace::Clock => return Reading::Clock(sensors::clock()),
             DialFace::Volume => return self.volume(),
@@ -255,12 +304,6 @@ impl Gauges {
             }
             DialFace::Codex => {
                 return Reading::Agent(Word::Codex, self.agents.latest(About::Codex).codex)
-            }
-            DialFace::ClaudeUsage => {
-                return Reading::Usage(false, self.agents.latest(About::Usage).claude_usage)
-            }
-            DialFace::CodexUsage => {
-                return Reading::Usage(true, self.agents.latest(About::Usage).codex_usage)
             }
             _ => self.latest(face),
         };
@@ -274,6 +317,7 @@ impl Gauges {
             DialFace::GpuLoad => Reading::Percent(Word::GpuLoad, now.gpu_load),
             DialFace::Download => Reading::Traffic(false, now.download.map(Speed::of)),
             DialFace::Upload => Reading::Traffic(true, now.upload.map(Speed::of)),
+            DialFace::DiskFree => Reading::Disk(now.disk),
             // The caller knows the page.
             DialFace::PageNumber => Reading::Page(1, 1),
             _ => Reading::Percent(Word::Memory, now.memory),
@@ -290,6 +334,10 @@ impl Gauges {
                 memory: Some(43),
                 download: Some(12_300_000),
                 upload: Some(850_000),
+                disk: Some(Disk {
+                    free_gb: 412,
+                    free_percent: 44,
+                }),
             };
         }
         let mut shared = lock(&self.shared);
@@ -311,24 +359,25 @@ impl Gauges {
         let agent = match face {
             DialFace::Claude => (self.agents.latest(About::Claude).claude).map(Agent::json),
             DialFace::Codex => (self.agents.latest(About::Codex).codex).map(Agent::json),
-            DialFace::ClaudeUsage => {
-                (self.agents.latest(About::Usage).claude_usage).map(Usage::json)
-            }
-            DialFace::CodexUsage => (self.agents.latest(About::Usage).codex_usage).map(Usage::json),
             _ => None,
         };
+        let usage = account(face).and_then(|(name, _)| {
+            usage_of(self.agents.latest(About::Usage), name).map(Usage::json)
+        });
         let weather = (face == DialFace::Weather).then(|| match self.weather.latest() {
             Report::Known(weather) => weather.json(),
             Report::NoPlace => json!("no_place"),
             Report::Unknown => Value::Null,
         });
         let now = self.latest(face);
-        json!({"weather": weather, "agent": agent, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
+        json!({"weather": weather, "agent": agent, "usage": usage, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
             "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory,
-            "download": now.download, "upload": now.upload})
+            "download": now.download, "upload": now.upload,
+            "disk": now.disk.map(|disk| json!({"free_gb": disk.free_gb, "free_percent": disk.free_percent}))})
     }
 
-    /// The very pictures that the keys get for these values, which have commas between them.
+    /// The very pictures that the keys get for these values, which have commas between them. The
+    /// one that a key changes to and back has `!` after its name.
     pub fn key_faces(&self, names: &str) -> ApiResult {
         const WRONG: (u16, &str) = (400, "沒有這種數值");
         let failed = (500, "畫面畫不出來");
@@ -350,8 +399,13 @@ impl Gauges {
             if !face.fits_key() {
                 return Err(WRONG);
             }
-            let picture = self.key_png(&pen, &self.read(face)).ok_or(failed)?;
+            let reading = self.read(face);
+            let picture = self.key_png(&pen, &reading).ok_or(failed)?;
             faces.insert(name.into(), json!(picture));
+            if let Some(calling) = reading.calling() {
+                let picture = self.key_png(&pen, &calling).ok_or(failed)?;
+                faces.insert(format!("{name}!"), json!(picture));
+            }
         }
         Ok(Value::Object(faces))
     }
@@ -489,9 +543,43 @@ impl Pen {
                 sketch.text("--", LARGE, 120, 66, INK);
                 sketch.word(word as u32, 164, SOFT);
             }
-            Reading::Usage(codex, used) => {
-                let (word, percent, color) = usage(codex, used);
-                sketch.gauge(word, percent, "%", color);
+            Reading::Calling(name, count) => {
+                sketch.disc(AMBER);
+                sketch.wide_word(Word::Waiting as u32, 168, 88, PAPER);
+                sketch.word(name as u32, 172, PAPER);
+                if count > 1 {
+                    sketch.counted(count, 44, PAPER);
+                }
+            }
+            Reading::Limit(name, weekly, limit) => {
+                let percent = limit.map(|limit| limit.left);
+                let (ink, color) = left(percent);
+                sketch.ring(percent.unwrap_or(0), color);
+                sketch.word(name as u32, 34, SOFT);
+                let text = percent.map_or("--".into(), |n| format!("{n}%"));
+                sketch.text(&text, LARGE, 120, 60, ink);
+                sketch.word(left_word(weekly) as u32, 146, INK);
+                sketch.resets(limit.and_then(|limit| limit.resets), 186);
+            }
+            Reading::Usage(name, usage) => {
+                sketch.word(name as u32, 18, SOFT);
+                for (word, limit, y) in both(usage) {
+                    let percent = limit.map(|limit| limit.left);
+                    let (ink, color) = left(percent);
+                    sketch.at_left(word as u32, 26, y + 12, SOFT);
+                    let text = percent.map_or("--".into(), |n| format!("{n}%"));
+                    sketch.sized(&text, 1.25, (214, 1.0), y + 3, ink);
+                    sketch.bar_at((26, 188), (y + 53, 8), percent.unwrap_or(0), color);
+                }
+                let session = usage.and_then(|usage| usage.session);
+                sketch.resets(session.and_then(|limit| limit.resets), 178);
+            }
+            Reading::Disk(disk) => {
+                let (ink, color) = left(disk.map(|disk| disk.free_percent));
+                sketch.ring(disk.map_or(0, |disk| disk.free_percent), color);
+                let text = disk.map_or("--".into(), |disk| disk.free_gb.to_string());
+                sketch.text(&text, LARGE, 120, 66, ink);
+                sketch.word(Word::DiskFree as u32, 164, SOFT);
             }
             Reading::Date(now) => {
                 let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
@@ -589,10 +677,40 @@ impl Pen {
                 };
                 value(word, "--".into(), None, INK, INK);
             }
-            Reading::Usage(codex, used) => {
-                let (word, percent, color) = usage(codex, used);
-                let text = known(percent, "%");
-                value(word, text, Some(percent.unwrap_or(0)), INK, color);
+            Reading::Calling(name, count) => {
+                sketch.pixels = AMBER.repeat((SIDE * SIDE) as usize);
+                sketch.large_word(name as u32, 14, PAPER);
+                sketch.wide_word(Word::Waiting as u32, 204, 92, PAPER);
+                if count > 1 {
+                    sketch.counted(count, 178, PAPER);
+                }
+            }
+            Reading::Limit(name, weekly, limit) => {
+                let percent = limit.map(|limit| limit.left);
+                let (ink, color) = left(percent);
+                sketch.large_word(name as u32, 4, SOFT);
+                sketch.text(&known(percent, "%"), LARGE, 120, 58, ink);
+                sketch.enlarge(sketch.word_cut(left_word(weekly) as u32), 1.5, 140, INK);
+                sketch.bar_at((24, SIDE - 48), (204, 16), percent.unwrap_or(0), color);
+            }
+            Reading::Usage(name, usage) => {
+                sketch.named_left(name, 6);
+                for (word, limit, y) in [(66, 0), (146, 1)].map(|(y, at)| {
+                    let (word, limit, _) = both(usage)[at];
+                    (word, limit, y)
+                }) {
+                    let percent = limit.map(|limit| limit.left);
+                    let (ink, color) = left(percent);
+                    sketch.word_at(word as u32, 1.35, 14, y + 6, SOFT);
+                    sketch.sized(&known(percent, "%"), 1.45, (228, 1.0), y, ink);
+                    sketch.bar_at((14, 212), (y + 60, 10), percent.unwrap_or(0), color);
+                }
+            }
+            Reading::Disk(disk) => {
+                let (ink, color) = left(disk.map(|disk| disk.free_percent));
+                let text = disk.map_or("--".into(), |disk| disk.free_gb.to_string());
+                let percent = disk.map_or(0, |disk| disk.free_percent);
+                value(Word::DiskFree, text, Some(percent), ink, color);
             }
             Reading::Date(now) => {
                 let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
@@ -696,6 +814,21 @@ impl Pen {
     }
 }
 
+fn left_word(weekly: bool) -> Word {
+    if weekly {
+        Word::WeekLeft
+    } else {
+        Word::SessionLeft
+    }
+}
+/// The rows of a picture with both limits, and where they are on the dial.
+fn both(usage: Option<Usage>) -> [(Word, Option<Limit>, u32); 2] {
+    [
+        (Word::Session, usage.and_then(|usage| usage.session), 54),
+        (Word::Week, usage.and_then(|usage| usage.week), 114),
+    ]
+}
+
 /// The lowest and the highest temperature of the day.
 fn range(weather: Weather) -> String {
     format!("{}/{}°", weather.low, weather.high)
@@ -787,10 +920,27 @@ impl Sketch<'_> {
         self.stamp(cut, SIDE / 2 - cut.2 / 2, y, color);
     }
     /// A part of the sheet, enlarged and in the middle.
-    fn enlarge(&mut self, (left, top, width, height): Cut, by: f32, y: u32, color: [u8; 3]) {
-        let by = by.min((SIDE - 36) as f32 / width as f32);
+    fn enlarge(&mut self, cut: Cut, by: f32, y: u32, color: [u8; 3]) {
+        let by = by.min((SIDE - 36) as f32 / cut.2 as f32);
+        let x = SIDE / 2 - (cut.2 as f32 * by) as u32 / 2;
+        self.enlarge_at(cut, by, (x, y), color);
+    }
+    fn enlarge_at(&mut self, cut: Cut, by: f32, at: (u32, u32), color: [u8; 3]) {
+        let (left, top, width, height) = cut;
+        let sheet = self.sheet;
+        let ink = |x, y| sheet[(((top + y) * SHEET.0 + left + x) * 4) as usize];
+        self.blow_up(ink, (width, height), by, at, color);
+    }
+    /// Draws something of this size larger or smaller, smoothly.
+    fn blow_up(
+        &mut self,
+        ink: impl Fn(u32, u32) -> u8,
+        (width, height): (u32, u32),
+        by: f32,
+        (x, y): (u32, u32),
+        color: [u8; 3],
+    ) {
         let (w, h) = ((width as f32 * by) as u32, (height as f32 * by) as u32);
-        let x = SIDE / 2 - w / 2;
         for row in 0..h {
             for column in 0..w {
                 let place = |at: u32, size: u32| {
@@ -799,7 +949,7 @@ impl Sketch<'_> {
                 };
                 let (x0, x1, right) = place(column, width);
                 let (y0, y1, down) = place(row, height);
-                let ink = |x, y| f32::from(self.ink(left + x, top + y)) / 255.0;
+                let ink = |x, y| f32::from(ink(x, y)) / 255.0;
                 let mix = |a: f32, b: f32, part: f32| a + (b - a) * part;
                 let strength = mix(
                     mix(ink(x0, y0), ink(x1, y0), right),
@@ -829,26 +979,60 @@ impl Sketch<'_> {
     }
     /// Digits as large as such a word.
     fn large_text(&mut self, text: &str, y: u32, color: [u8; 3]) {
+        self.sized(text, 1.5, (120, 0.5), y, color);
+    }
+    /// Small digits in another size. `place`: a column, and which part of the text is left of it.
+    fn sized(&mut self, text: &str, by: f32, place: (u32, f32), y: u32, color: [u8; 3]) {
         // Written once in the usual size on a sheet of its own.
         let mut line = Sketch {
             sheet: self.sheet,
             pixels: vec![0; (SIDE * SIDE * 3) as usize],
         };
         line.text(text, SMALL, 120, 0, [255; 3]);
-        for row in 0..SMALL.1 * 3 / 2 {
-            for column in 0..SIDE {
-                let from = (120.0 + (column as f32 - 120.0) / 1.5) as u32;
-                let at = ((row * 2 / 3 * SIDE + from) * 3) as usize;
-                let strength = f32::from(line.pixels[at]) / 255.0;
-                self.dot(column, y + row, color, strength);
+        let ink = |x: u32, y: u32| line.pixels[((y * SIDE + x) * 3) as usize];
+        let used = |x: &u32| (0..SMALL.1).any(|y| ink(*x, y) > 40);
+        let first = (0..SIDE).find(used).unwrap_or(0);
+        let width = (first..SIDE).rfind(used).unwrap_or(first) + 1 - first;
+        let left = place.0 as f32 - width as f32 * by * place.1;
+        let at = (left.max(0.0) as u32, y);
+        self.blow_up(|x, y| ink(first + x, y), (width, SMALL.1), by, at, color);
+    }
+    fn word_at(&mut self, word: u32, by: f32, x: u32, y: u32, color: [u8; 3]) {
+        self.enlarge_at(self.word_cut(word), by, (x, y), color);
+    }
+    /// For example `Claude 剩餘`, as wide as a key has room for.
+    fn named_left(&mut self, name: Word, y: u32) {
+        let (name, left) = (self.word_cut(name as u32), self.word_cut(Word::Left as u32));
+        let width = name.2 + 8 + left.2;
+        let by = ((SIDE - 36) as f32 / width as f32).min(1.5);
+        let x = SIDE / 2 - (width as f32 * by) as u32 / 2;
+        self.enlarge_at(name, by, (x, y), SOFT);
+        let x = x + ((name.2 + 8) as f32 * by) as u32;
+        self.enlarge_at(left, by, (x, y), SOFT);
+    }
+    /// For example `18:30 重置`, small enough for the lower end of the round screen.
+    fn resets(&mut self, reset: Option<Reset>, y: u32) {
+        let Some(reset) = reset else { return };
+        self.sized(&reset.text(), 0.8, (128, 1.0), y, SOFT);
+        self.word_at(Word::Resets as u32, 0.8, 136, y + 1, SOFT);
+    }
+    /// The whole round screen.
+    fn disc(&mut self, color: [u8; 3]) {
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let away = (x as f32 - 119.5).hypot(y as f32 - 119.5);
+                self.dot(x, y, color, (117.0 - away).clamp(0.0, 1.0));
             }
         }
     }
     fn bar(&mut self, percent: u8, color: [u8; 3]) {
-        let (left, width) = (24, SIDE - 48);
-        let end = left + width * u32::from(percent.min(100)) / 100;
-        for y in 200..216 {
-            for x in left..left + width {
+        self.bar_at((24, SIDE - 48), (200, 16), percent, color);
+    }
+    /// `across`: left and width, `down`: top and height.
+    fn bar_at(&mut self, across: (u32, u32), down: (u32, u32), percent: u8, color: [u8; 3]) {
+        let end = across.0 + across.1 * u32::from(percent.min(100)) / 100;
+        for y in down.0..down.0 + down.1 {
+            for x in across.0..across.0 + across.1 {
                 self.dot(x, y, if x < end { color } else { RAIL }, 1.0);
             }
         }
@@ -908,6 +1092,19 @@ mod tests {
         Arc::new(Box::new(move || level))
     }
 
+    /// To look at what was drawn.
+    fn sample(kind: &str, number: usize, frame: &RenderedFrame) {
+        let Some(folder) = std::env::var_os("MASTERHUB_DIAL_SAMPLES") else {
+            return;
+        };
+        let path = std::path::Path::new(&folder).join(format!("{kind}-{number:02}.png"));
+        let file = std::fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(file, SIDE, SIDE);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(frame.bytes()).unwrap();
+    }
+
     fn nowhere() -> Arc<WeatherReader> {
         let nowhere = std::path::Path::new("nowhere/profiles.json");
         Arc::new(WeatherReader::open(nowhere, true, false))
@@ -950,21 +1147,16 @@ mod tests {
                     "{reading:?} at {x} {y}"
                 );
             }
-            if let Some(folder) = std::env::var_os("MASTERHUB_DIAL_SAMPLES") {
-                let path = std::path::Path::new(&folder).join(format!("{}.png", seen.len()));
-                let file = std::fs::File::create(path).unwrap();
-                let mut encoder = png::Encoder::new(file, SIDE, SIDE);
-                encoder.set_color(png::ColorType::Rgba);
-                let mut writer = encoder.write_header().unwrap();
-                writer.write_image_data(frame.bytes()).unwrap();
-            }
+            sample("dial", seen.len(), &frame);
             assert!(seen.insert(frame.key()), "{reading:?}");
         }
     }
 
     fn agents() -> Vec<Reading> {
         let agent = |doing, count| Some(Agent { doing, count });
-        let usage = |weekly, percent| Some(Usage { weekly, percent });
+        let limit = |left, resets| Some(Limit { left, resets });
+        let time = Some(Reset::Time(20, 48));
+        let usage = |session, week| Some(Usage { session, week });
         let weather = |sky, now| {
             let (low, high) = (-18, 35);
             Reading::Weather(Report::Known(Weather {
@@ -981,9 +1173,20 @@ mod tests {
             Reading::Agent(Word::Claude, agent(Doing::Busy, 12)),
             Reading::Agent(Word::Claude, agent(Doing::Waiting, 2)),
             Reading::Agent(Word::Codex, agent(Doing::Done, 1)),
-            Reading::Usage(false, None),
-            Reading::Usage(false, usage(true, 100)),
-            Reading::Usage(true, usage(false, 72)),
+            Reading::Calling(Word::Claude, 1),
+            Reading::Calling(Word::Codex, 12),
+            Reading::Usage(Word::Claude, None),
+            Reading::Usage(Word::Claude, usage(limit(100, time), limit(100, None))),
+            Reading::Usage(Word::Antigravity, usage(limit(28, time), limit(7, None))),
+            Reading::Limit(Word::Claude, false, None),
+            Reading::Limit(Word::Claude, false, limit(100, time)),
+            Reading::Limit(Word::Codex, true, limit(28, Some(Reset::Date(12, 28)))),
+            Reading::Limit(Word::Antigravity, true, limit(7, time)),
+            Reading::Disk(None),
+            Reading::Disk(Some(Disk {
+                free_gb: 1862,
+                free_percent: 88,
+            })),
             Reading::Weather(Report::NoPlace),
             Reading::Weather(Report::Unknown),
             weather(Sky::Clear, 31),
@@ -1022,10 +1225,13 @@ mod tests {
             for (at, pixel) in frame.bytes().chunks(4).enumerate() {
                 let x = at % SIDE as usize;
                 assert!(
-                    (4..236).contains(&x) || pixel[..3] == PAPER,
+                    (4..236).contains(&x)
+                        || pixel[..3] == PAPER
+                        || matches!(reading, Reading::Calling(..)),
                     "{reading:?} at {x}"
                 );
             }
+            sample("key", seen.len(), &frame);
             assert!(seen.insert(frame.key()), "{reading:?}");
         }
         assert!(pen.draw_key(&Reading::Temperatures(None, None)).is_none());

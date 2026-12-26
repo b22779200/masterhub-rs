@@ -5,8 +5,9 @@
 //! `claude agents --json`), and Codex a log of each conversation. Only the status and the times are
 //! kept; what was said is not looked at, stored or shown.
 //!
-//! How much of an account is used comes from Orca, if that is installed; nothing else tells it
+//! How much of an account is left comes from Orca, if that is installed; nothing else tells it
 //! without signing in.
+use hub_win32::sensors::clock_at;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -70,26 +71,64 @@ impl Agent {
     }
 }
 
-/// The fuller one of the two limits.
+/// When a limit begins again: the time if that is within a day, otherwise the date.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Usage {
-    pub weekly: bool,
-    pub percent: u8,
+pub(crate) enum Reset {
+    Time(u8, u8),
+    Date(u8, u8),
 }
-impl Usage {
-    fn of(limits: &Value) -> Option<Self> {
-        let used = |name: &str| {
-            let percent = limits[name]["usedPercent"].as_f64()?;
-            Some(percent.round().clamp(0.0, 100.0) as u8)
-        };
-        let (session, week) = (used("session"), used("weekly"));
-        Some(Self {
-            weekly: week > session,
-            percent: session.max(week)?,
+impl Reset {
+    fn of(moment: u64, now: u64) -> Option<Self> {
+        let left = moment.checked_sub(now)?;
+        let there = clock_at(moment)?;
+        Some(if left < 24 * 60 * 60 * 1000 {
+            Self::Time(there.hour, there.minute)
+        } else {
+            Self::Date(there.month, there.day)
         })
     }
+    pub fn text(self) -> String {
+        match self {
+            Self::Time(hour, minute) => format!("{hour:02}:{minute:02}"),
+            Self::Date(month, day) => format!("{month}/{day}"),
+        }
+    }
+}
+
+/// What is left of one limit of an account, in percent.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Limit {
+    pub left: u8,
+    pub resets: Option<Reset>,
+}
+impl Limit {
+    fn of(limit: &Value, now: u64) -> Option<Self> {
+        let used = limit["usedPercent"].as_f64()?;
+        let resets = limit["resetsAt"].as_f64().map(|at| at as u64);
+        Some(Self {
+            left: 100 - used.round().clamp(0.0, 100.0) as u8,
+            resets: resets.and_then(|at| Reset::of(at, now)),
+        })
+    }
+    fn json(self) -> Value {
+        json!({"left": self.left, "resets": self.resets.map(Reset::text)})
+    }
+}
+
+/// Both limits of an account: the one of five hours and the one of a week.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Usage {
+    pub session: Option<Limit>,
+    pub week: Option<Limit>,
+}
+impl Usage {
+    fn of(limits: &Value, now: u64) -> Option<Self> {
+        let session = Limit::of(&limits["session"], now);
+        let week = Limit::of(&limits["weekly"], now);
+        (session.is_some() || week.is_some()).then_some(Self { session, week })
+    }
     pub fn json(self) -> Value {
-        json!({"weekly": self.weekly, "percent": self.percent})
+        json!({"session": self.session.map(Limit::json), "week": self.week.map(Limit::json)})
     }
 }
 
@@ -106,6 +145,7 @@ pub(crate) struct News {
     pub codex: Option<Agent>,
     pub claude_usage: Option<Usage>,
     pub codex_usage: Option<Usage>,
+    pub antigravity_usage: Option<Usage>,
 }
 
 #[derive(Default)]
@@ -140,15 +180,30 @@ impl Agents {
         agents
     }
 
+    #[cfg(test)]
+    pub fn pretend(&self, claude: Agent) {
+        lock(&self.shared).news.claude = Some(claude);
+    }
+
     pub fn latest(&self, about: About) -> News {
         if self.simulated {
             let agent = |doing, count| Some(Agent { doing, count });
-            let usage = |weekly, percent| Some(Usage { weekly, percent });
+            let usage = |session, week| {
+                let limit = |left, resets| {
+                    let resets = Some(resets);
+                    Some(Limit { left, resets })
+                };
+                Some(Usage {
+                    session: limit(session, Reset::Time(18, 30)),
+                    week: limit(week, Reset::Date(12, 31)),
+                })
+            };
             return News {
                 claude: agent(Doing::Busy, 2),
                 codex: agent(Doing::Done, 1),
-                claude_usage: usage(false, 42),
-                codex_usage: usage(true, 78),
+                claude_usage: usage(58, 71),
+                codex_usage: usage(96, 22),
+                antigravity_usage: usage(84, 7),
             };
         }
         let mut shared = lock(&self.shared);
@@ -199,8 +254,10 @@ fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
                 .as_ref()
                 .map(|answer| &answer["result"]["rateLimits"]);
             let mut shared = lock(shared);
-            shared.news.claude_usage = limits.and_then(|limits| Usage::of(&limits["claude"]));
-            shared.news.codex_usage = limits.and_then(|limits| Usage::of(&limits["codex"]));
+            let of = |name: &str| limits.and_then(|limits| Usage::of(&limits[name], now));
+            shared.news.claude_usage = of("claude");
+            shared.news.codex_usage = of("codex");
+            shared.news.antigravity_usage = of("antigravity");
         }
     }
 }
@@ -451,11 +508,21 @@ mod tests {
     }
 
     #[test]
-    fn the_fuller_limit_counts() {
-        let limits = |session: Value, weekly: Value| json!({"session": {"usedPercent": session}, "weekly": {"usedPercent": weekly}});
-        let usage = |weekly, percent| Some(Usage { weekly, percent });
-        assert_eq!(Usage::of(&limits(json!(26), json!(37.4))), usage(true, 37));
-        assert_eq!(Usage::of(&limits(json!(50), Value::Null)), usage(false, 50));
-        assert_eq!(Usage::of(&json!({"session": null})), None);
+    fn both_limits_say_what_is_left_and_when_they_begin_again() {
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        let now = 1_798_000_000_000;
+        let limits = json!({"session": {"usedPercent": 26, "resetsAt": now + DAY / 8},
+            "weekly": {"usedPercent": 93.4, "resetsAt": now + 3 * DAY}});
+        let usage = Usage::of(&limits, now).unwrap();
+        let (session, week) = (usage.session.unwrap(), usage.week.unwrap());
+        assert_eq!((session.left, week.left), (74, 7));
+        assert!(matches!(session.resets, Some(Reset::Time(..))), "{usage:?}");
+        assert!(matches!(week.resets, Some(Reset::Date(..))), "{usage:?}");
+        let only = json!({"session": {"usedPercent": 140, "resetsAt": now - 1}, "weekly": null});
+        let left = |left| Limit { left, resets: None };
+        let only = Usage::of(&only, now).unwrap();
+        assert_eq!((only.session, only.week), (Some(left(0)), None));
+        assert_eq!(Usage::of(&json!({"session": null}), now), None);
+        assert_eq!(Reset::Time(9, 5).text(), "09:05");
     }
 }

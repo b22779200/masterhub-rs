@@ -1,4 +1,4 @@
-import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, hasStyle, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
+import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, PANELS, panelKeys, faceAction, faceName, MOST_PANELS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, hasStyle, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, face, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { ICONS } from './icons.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
@@ -29,7 +29,7 @@ let devices = [], devicesKnown = false, detected = null, trayPaused = false, pro
 // `places`: where the engine says the modules sit, by model; empty while it does not know.
 let places = {}, standing;
 let { layout, repaired } = loadLayout(), layoutBefore = null, layoutStored = true;
-const ui = { adv: false, mode: 'edit', view: 'home', sel: null, way: null, moment: false, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null, part: null, after: null };
+const ui = { adv: false, mode: 'edit', view: 'home', sel: null, way: null, moment: false, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null, part: null, after: null, clearing: null, trial: null, naming: null };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
 let pc = newComputer(), turns = {}, faders = {}, log = [];
 // The user's own pictures by name, `null` while one is missing, and `cut` for the one that is being cut.
@@ -68,8 +68,12 @@ const manyColours = light => ['cycling', 'rainbow', 'by_temperature', 'by_volume
 function dialReading() {
   const p = page(); if (!p) return undefined;
   if (flash?.id === 'M131E:0') { if (flash.reading) return flash.reading; if (flash.way === 'press' && several(flash.id) || movedFace(p.bindings, flash.way)) return undefined; }
-  return p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing } : { ...activity, nowPlaying: liveState.now_playing });
+  const reading = p.dial && readingOf(p.dial, trying() ? { volume: { percent: pc.volumes['電腦'], muted: pc.muted['電腦'] }, readings: activity.readings, nowPlaying: liveState.now_playing } : { ...activity, nowPlaying: liveState.now_playing });
+  return reading?.calling ? { ...reading, lit: callLit } : reading;
 }
+// While an agent waits for the user its key and the dial change to and back, as on the device (`CALL` in pictures.rs).
+let callLit = false;
+setInterval(() => { const calls = config && !document.hidden && (dialReading()?.calling || page()?.key_faces?.some(f => values.has(`${f.face}!`))); if (calls || callLit) { callLit = !!calls && !callLit; paintDeck(); } }, 700);
 /* What keys show instead of their picture. The engine draws it; `values` has the name of the latest picture of each. */
 const values = new Map(), valueData = new Map();
 let valueCount = 0;
@@ -77,13 +81,16 @@ const resting = () => !trying() && (ui.view === 'rest' || !!activity.resting);
 /** For `face` in deck.js: undefined for a key with its usual picture. */
 function shownOf(slot) {
   const p = page(), rests = resting() && p?.resting, one = (rests ? rests.faces : p?.key_faces)?.find(f => f.slot === slot);
-  return one ? values.get(valueName(one.face)) || 'dark' : rests ? 'dark' : undefined;
+  return one ? callLit && values.get(`${one.face}!`) || values.get(valueName(one.face)) || 'dark' : rests ? 'dark' : undefined;
 }
 /** What to ask the engine for: the number of the page is known here. */
 const valueName = face => { if (face !== 'page_number') return face; const pages = pagesOf(config, pageId()); return `page_number:${pages.findIndex(p => p.id === pageId()) + 1}:${pages.length}`; };
 async function loadValues() {
-  const p = page(), wanted = [...new Set([...p?.key_faces || [], ...resting() && p?.resting?.faces || []].map(f => valueName(f.face)))].sort(); if (!wanted.length) return;
-  const faces = await api(`key-faces/${wanted.join(',')}`);
+  const p = page(), wanted = [...new Set([...p?.key_faces || [], ...resting() && p?.resting?.faces || [], ...panelFaces()].map(f => valueName(f.face)))].sort(); if (!wanted.length) return;
+  // The engine draws 15 at a time.
+  const parts = []; for (let i = 0; i < wanted.length; i += 15) parts.push(wanted.slice(i, i + 15));
+  const faces = Object.assign({}, ...await Promise.all(parts.map(part => api(`key-faces/${part.join(',')}`))));
+  for (const face of wanted) if (!faces[`${face}!`] && values.has(`${face}!`)) { images.delete(values.get(`${face}!`)); values.delete(`${face}!`); valueData.delete(`${face}!`); }
   await Promise.all(Object.entries(faces).map(async ([face, png]) => {
     if (valueData.get(face) === png) return;
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' })), name = `value:${face}:${++valueCount}`;
@@ -110,8 +117,8 @@ function status(text, error = false, saved = false) {
 /* ---------- saving: shown at once, sent one at a time, reported as saved only after the engine says so ---------- */
 const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
-const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets) });
-const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets]);
+const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets), panels: structuredClone(config.panels) });
+const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets, config.panels]);
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
 function change(edit, { typing = null, select = false, delay = 0, always = false, raw = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
@@ -162,6 +169,7 @@ function undo() {
   config.profiles = before.profiles;
   if (before.turned) config.picture_turns = before.turned; else delete config.picture_turns;
   if (before.parts) config.snippets = before.parts; else delete config.snippets;
+  if (before.panels) config.panels = before.panels; else delete config.panels;
   if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
   queueSave(); refresh(); renderPanel(); toast('已復原');
@@ -282,8 +290,8 @@ function fillPictures(root) {
 }
 
 /* ---------- frame ---------- */
-const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '套用現成的一組'], ['wall', 'video', '十五屏拼圖牆'], ['rest', 'timer', '待機畫面'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度和方向'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
-const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '套用現成的一組', '日常、直播、開會，選了就能用'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['rest', 'timer', '待機畫面', '停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間'], ['bright', 'sun', '螢幕亮度和方向', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
+const TOOLS = [['page', 'app-window', '這組按鍵'], ['arrange', 'layout-grid', '排模組位置'], ['sets', 'layers', '快速面板'], ['wall', 'video', '十五屏拼圖牆'], ['rest', 'timer', '待機畫面'], ['base-light', 'sun', '底座燈光'], ['bright', 'sun', '螢幕亮度和方向'], ['links', 'cable', '連線服務'], ['share', 'download', '分享與備份'], ['computer', 'settings', '電腦與引擎'], ['plugin', 'shield', '檢查外掛清單'], ['later', 'timer', '還不能用的功能'], ['about', 'check', '關於']];
+const HOMES = [['which', 'hand', '按鍵和旋鈕', '點圖上的任何一顆，選它要做的事'], ['select:M131E:0', 'timer', '螢幕旋鈕顯示什麼', '時鐘、音量、正在播的歌、溫度，或你的圖片'], ['base-light', 'sun', '底座燈光', '設定底座燈光顏色，或跟著溫度、音量自動變色'], ['page', 'app-window', '跟著程式換', '打開 OBS，就自動換成直播用的按鍵'], ['sets', 'layers', '快速面板', '開發、AI、監控、上班、遊戲，15 顆一次排好；也能存自己的'], ['wall', 'video', '十五屏拼圖牆', '圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流'], ['rest', 'timer', '待機畫面', '停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間'], ['bright', 'sun', '螢幕亮度和方向', '按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗'], ['arrange', 'layout-grid', '排模組位置', '讓圖上的位置和你桌上的一樣']];
 function refresh() {
   $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
@@ -315,7 +323,9 @@ function renderPages() {
   put('side-pages', `<h3>按鍵組</h3>${setsOf(config).map(p => `<button class="pg" data-do="page:${esc(p.id)}" ${p.id === setOf(config, pageId()) ? 'aria-current="true"' : ''}>${miniDeck(p.bindings)}<span><b>${esc(pageName(p))}</b><small>${p.match_process ? `打開 ${esc(p.match_process)} 時` : '自己選'}</small></span></button>`).join('')}<button class="nav" data-do="page:">${icon('plus', 19)}新增一組</button>`);
   const pages = pagesOf(config, pageId());
   $('leaves').hidden = ui.view === 'arrange' && !trying();
-  put('leaves', `${pages.length > 1 ? pages.map((p, i) => `<button data-do="leaf:${esc(p.id)}" aria-label="第 ${i + 1} 頁" ${p.id === pageId() ? 'aria-current="page"' : ''}>${i + 1}</button>`).join('') : ''}${!trying() && pages.length < MAX_PAGES ? `<button class="more" data-do="leafadd">${icon('plus', 16)}加一頁</button>` : ''}`);
+  if (ui.clearing && ui.clearing !== pageId()) ui.clearing = null;
+  if (ui.clearing && !trying()) put('leaves', `<span class="ask" role="alert">清空${pages.length > 1 ? `第 ${pages.findIndex(p => p.id === pageId()) + 1} 頁` : '這一頁'}的 15 顆鍵？${pages.length > 1 ? '換頁用的鍵也會清掉。' : ''}</span><button class="danger" data-do="clearyes">清空</button><button data-do="clearno">不要</button>`);
+  else put('leaves', `${pages.length > 1 ? pages.map((p, i) => `<button data-do="leaf:${esc(p.id)}" aria-label="第 ${i + 1} 頁" ${p.id === pageId() ? 'aria-current="page"' : ''}>${i + 1}</button>`).join('') : ''}${!trying() && pages.length < MAX_PAGES ? `<button class="more" data-do="leafadd">${icon('plus', 16)}加一頁</button>` : ''}${trying() ? '' : `<button class="more" data-do="clear">${icon('eraser', 16)}清空這一頁</button>`}`);
   const models = connectedModels();
   put('side-modules', [BASE, ...Object.keys(MODULES)].map(m => `<li><i class="dot ${devicesKnown && models.has(m) ? 'ok' : ''}"></i>${MODULES[m]?.name || '底座'}<span>${m}　${stateText(m)}</span></li>`).join(''));
   put('side-tools', TOOLS.map(nav).join(''));
@@ -337,7 +347,7 @@ function renderPanel(top = false) {
   else {
     const active = document.activeElement, focus = active?.closest('#dynamic') && (active.dataset.do ? `[data-do="${CSS.escape(active.dataset.do)}"]` : active.dataset.field ? `[data-field="${active.dataset.field}"]` : '');
     const scroll = $('panel').scrollTop, box = $('dynamic');
-    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, arrange: renderArrange, module: renderModule, wall: renderWall, rest: renderRest, bright: renderBright, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
+    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, empty: renderEmpty, arrange: renderArrange, module: renderModule, wall: renderWall, rest: renderRest, bright: renderBright, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
     fillPictures(box); $('panel').scrollTop = scroll;
     if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
   }
@@ -348,8 +358,68 @@ function renderHome(box) {
 }
 const pickButtons = models => models.map(m => `<h3>${MODULES[m].name}</h3><div class="row-buttons">${[...Array(MODULES[m].count).keys()].map(i => { const id = cid(m, i); return `<button data-do="select:${id}">${esc(find(id)?.label || controlName(id))}</button>`; }).join('')}</div>`).join('');
 function renderWhich(box) { box.innerHTML = head('點圖上的任何一顆', '按鍵、旋鈕、滾輪都可以。也可以從下面挑。') + pickButtons(Object.keys(MODULES).filter(m => connectedModels().has(m) || layout.shown.includes(m))); }
+const ownPicture = b => images.get(b?.picture) ? b.picture : '';
+const shownIn = faces => slot => { const one = faces?.find(f => f.slot === slot); return one ? values.get(valueName(one.face)) || 'dark' : undefined; };
+/** The values that the quick panels show while somebody looks at them. */
+const panelFaces = () => ui.view !== 'sets' || trying() ? [] : ui.trial ? ui.trial.key_faces : [...PANELS.flatMap(p => panelKeys(p).key_faces), ...(config.panels || []).flatMap(p => p.key_faces || [])];
+/** What starts Orca on this computer, or undefined. */
+const orcaProgram = async () => { await quietly(loadApps()); return apps?.find(app => app.name.trim().toLowerCase() === 'orca')?.program; };
 function renderSets(box) {
-  box.innerHTML = head('套用現成的一組', `會換掉「${esc(pageName(page()))}」的 15 顆鍵，旋鈕和滾輪不變。不喜歡就按上面的「復原」。`) + SETS.map((set, i) => `<button class="set" data-do="set:${i}">${miniDeck(setBindings(set))}<span><b>${set.name}</b><small>${set.hint}</small></span></button>`).join('') + `<p class="tip">直播那一組要先連上 OBS 才有作用。<button data-do="links">去連線</button></p>`;
+  if (ui.trial) return renderTrial(box);
+  const row = (go, name, hint, bindings, faces) => `<button class="set" data-do="${go}">${miniDeck(bindings, shownIn(faces), ownPicture)}<span><b>${esc(name)}</b><small>${esc(hint)}</small></span></button>`, mine = config.panels || [];
+  box.innerHTML = head('快速面板', '15 顆鍵一次排好。點一個先看清楚，不會馬上換掉；旋鈕、滾輪和推桿都不變。') + PANELS.map((p, i) => { const { bindings, key_faces } = panelKeys(p); return row(`panel:${i}`, p.name, p.hint, bindings, key_faces); }).join('') +
+    `<div class="block"><h3>我的面板</h3>${mine.map(p => row(`mine:${p.id}`, p.name, '你自己存的', p.bindings, p.key_faces)).join('')}<p>${isBlank() ? '這一頁是空的，排好之後就能存成自己的面板。' : '把現在這一頁的 15 顆鍵存起來，之後在任何一頁都能一鍵套用。'}</p>${isBlank() ? '' : `<label class="field">取個名字<input id="panel-name" maxlength="40" value="${esc(ui.naming ?? pageName(page()))}" autocomplete="off"></label><div class="row-buttons"><button class="main" data-do="panelsave">${icon('bookmark', 18)}存成我的面板</button></div>`}</div>
+    <div class="block"><h3>其他現成的</h3>${SETS.map((set, i) => row(`set:${i}`, set.name, set.hint, setBindings(set), set.faces)).join('')}</div><p class="tip">直播那一組要先連上 OBS 才有作用。<button data-do="links">去連線</button></p>`;
+}
+/** Everything that a panel would put on the keys, before anything is changed. */
+function renderTrial(box) {
+  const { name, hint, id, bindings, key_faces } = ui.trial, own = id && config.panels?.some(p => p.id === id), pages = pagesOf(config, pageId()), full = pages.length >= MAX_PAGES;
+  const keys = [...Array(15).keys()].map(i => { const face = key_faces.find(f => f.slot === i)?.face, b = bindings.find(b => b.control_index === i && !b.gesture), wrong = b && problem(b.action, config); return `<li><b>${esc(face ? faceName(face) : b?.label || '空的')}</b><span>${face ? '一直顯示。' : ''}${b ? `按下去：${wrong ? '還要自己選' : esc(describe(b.action, config, 'M4315'))}` : face ? '按下去沒有動作' : ''}</span></li>`; });
+  const open = bindings.filter(b => problem(b.action, config)).map(b => b.label);
+  box.innerHTML = `<header><button class="back" data-do="trialback">${icon('arrow-left', 18)}看別的</button><h2 tabindex="-1">${esc(name)}</h2><p>${esc(hint)}。現在只是預覽，還沒有換掉任何按鍵。</p></header><div class="trial">${miniDeck(bindings, shownIn(key_faces), ownPicture)}</div>
+    <div class="row-buttons"><button class="main" data-do="trialover">蓋掉這一頁</button><button data-do="trialadd" ${full ? 'disabled' : ''}>加成新的一頁</button></div><p class="soft">${full ? `一組最多 ${MAX_PAGES} 頁，已經滿了。` : `加成新的一頁：現在的按鍵都留著。換頁時，按住右下角的鍵是下一頁，按住左下角的鍵是上一頁。`}</p>
+    ${open.length ? `<p class="tip">套用後，還要點這幾顆選一下才能用：${esc(open.join('、'))}。</p>` : ''}<h3>15 顆鍵各做什麼</h3><ol class="keys">${keys.join('')}</ol>
+    ${own ? `<div class="block"><label class="field">面板的名字<input id="panel-name" maxlength="40" value="${esc(ui.naming ?? name)}" autocomplete="off"></label><div class="row-buttons"><button data-do="panelname:${id}">改名字</button><button class="danger" data-do="paneldrop:${id}">刪掉這個面板</button></div></div>` : ''}`;
+}
+async function tryOn(trial) { ui.trial = trial; ui.naming = null; renderPanel(true); await quietly(loadImages()); await quietly(loadValues()); if (ui.trial === trial && ui.view === 'sets') renderPanel(); }
+/** Puts a key that leads to another page here: on its own if there is room, otherwise for holding it down. */
+function wayTo(p, slot, go) {
+  const mine = p.bindings.filter(b => b.model === 'M4315' && b.control_index === slot), { short, make: action } = ACTIONS[go === 'next' ? 'page-next' : 'page-prev'];
+  if (mine.some(b => b.action.type === 'key_page' && b.action.go === go)) return;
+  const taken = mine.length || p.key_faces?.some(f => f.slot === slot); if (mine.some(b => b.gesture === 'long_press')) return;
+  p.bindings.push({ model: 'M4315', control_index: slot, ...taken ? { gesture: 'long_press' } : {}, label: short, action: action(), awaiting_import_consent: false });
+}
+async function putPanel(adds) {
+  const { trial } = ui, at = config.active_profile_id; await trial.ready; if (ui.trial !== trial || at !== config.active_profile_id) return;
+  const { name, bindings, key_faces } = trial, pages = pagesOf(config, config.active_profile_id), set = setOf(config, config.active_profile_id); if (adds && pages.length >= MAX_PAGES) return;
+  const fill = p => { p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...structuredClone(bindings)]; if (key_faces.length) p.key_faces = structuredClone(key_faces); else delete p.key_faces; };
+  let number = pages.length + 1; while (config.profiles.some(p => p.id === `${set}-${number}`)) number++;
+  change(next => {
+    if (!adds) return fill(pageOf(next));
+    const last = next.profiles.find(p => p.id === pages.at(-1).id), added = { id: `${set}-${number}`, name: `${pageName(pages[0])} ${pages.length + 1}`, match_process: null, bindings: [], page_of: set };
+    fill(added); wayTo(added, 10, 'previous'); wayTo(added, 14, 'next'); wayTo(last, 14, 'next'); next.profiles.push(added); sharePages(next, next.active_profile_id); next.active_profile_id = added.id;
+  }, { raw: true, select: adds });
+  ui.trial = null; ui.sel = null; goTo(ui.adv ? 'sets' : 'home'); quietly(loadImages()); refreshValues(); toast(adds ? `「${name}」加成第 ${pages.length + 1} 頁了，按「復原」可以拿掉` : `這一頁換成「${name}」了，按「復原」可以改回來`);
+}
+function savePanel() {
+  const name = $('panel-name').value.trim(), p = pageOf(config), old = config.panels?.find(one => one.name === name); if (!name) return toast('先取個名字');
+  if (!old && (config.panels?.length || 0) >= MOST_PANELS) return toast(`最多存 ${MOST_PANELS} 個，請先刪掉不用的`);
+  // The parts of a sequence are put in, so that the panel stays whole when the library changes.
+  const bindings = structuredClone(p.bindings.filter(b => b.model === 'M4315')); for (const b of bindings) if (b.action.steps) b.action.steps = unpack(b.action.steps, config.snippets);
+  const panel = { id: old?.id || `panel-${Date.now().toString(36)}`, name, bindings, ...p.key_faces ? { key_faces: structuredClone(p.key_faces) } : {} };
+  change(next => { next.panels = [...(next.panels || []).filter(one => one.id !== panel.id), panel]; }, { raw: true }); ui.naming = null; renderPanel(); toast(old ? `「${name}」更新成現在這一頁了` : `存成「${name}」了，在任何一頁都能套用`);
+}
+/** Whether no key with a screen has anything on the page that is shown. */
+const isBlank = () => { const p = rawPage(); return !p?.key_faces?.length && !p?.bindings.some(b => b.model === 'M4315'); };
+function clearKeys() {
+  if (ui.clearing !== config.active_profile_id) return refresh();
+  closeCut(); ui.clearing = null; ui.sel = null; ui.pending = null; ui.picking = false; ui.step = null;
+  change(next => { const p = pageOf(next); p.bindings = p.bindings.filter(b => b.model !== 'M4315'); delete p.key_faces; }, { raw: true });
+  goTo('empty'); toast('15 顆都清空了，按「復原」可以拿回來');
+}
+function renderEmpty(box) {
+  const big = (go, name, title, text) => `<button class="big" data-do="${go}"><span class="pic">${icon(name, 30)}</span><span><b>${title}</b><small>${text}</small></span></button>`;
+  box.innerHTML = head(isBlank() ? '這一頁是空的，要怎麼排？' : '重新排這一頁', '旋鈕、滾輪、推桿和燈光都沒有動。') + `<div class="homes">${big('select:M4315:0', 'hand', '自己排', '從左上角第一顆開始，點哪顆改哪顆')}${big('view:sets', 'layers', '套用快速面板', '15 顆一次排好，套用前可以先看')}${pagesOf(config, pageId()).length > 1 ? big('leafkeys', 'chevrons-left', '放回換頁用的鍵', '左下角是上一頁，右下角是下一頁') : ''}</div>`;
 }
 const turnButton = (model, cls = '') => `<button class="${cls}" data-do="rotate:${model}">${icon('rotate-cw', 16)}轉方向</button>`;
 function renderModule(box) {
@@ -481,7 +551,11 @@ function renderControl(box) {
   box.innerHTML = `<header>${ui.adv ? '' : `<button class="back" data-do="view:home">${icon('arrow-left', 18)}返回</button>`}<div class="idrow">${face ? chip(face, 76, null, pictureOf(id)) : `<span class="blank">${icon('plus', 26)}</span>`}<div><h2 tabindex="-1">${controlName(id)}</h2><p id="does">${way ? `${way}：` : ''}${b ? esc(describe(b.action, config, model)) : '還沒設定'}</p>${ui.adv ? `<p class="soft">${MODULES[model].name}　${model}　第 ${parseCid(id).index + 1} 個</p>` : ''}</div></div>${b ? `<button class="line wide" data-do="once">${icon('hand', 18)}在畫面上試一次${way ? `「${way}」` : ''}</button>` : ''}${b || clip?.model === model || !isEmpty(contentOf(page(), id)) ? `<div class="row-buttons">${isEmpty(contentOf(page(), id)) ? '' : `<button data-do="copykey">${icon('copy', 16)}複製這顆</button>`}${clip?.model === model ? `<button data-do="pastekey">${icon('clipboard-paste', 16)}貼上${clip.bindings[0] ? `「${esc(clip.bindings[0].label)}」` : ''}</button>` : ''}</div>` : ''}</header>
   ${awaiting(b) ? `<div class="tip warn">這是匯入的設定，還沒允許執行。請先看清楚它會做什麼。<div class="row-buttons"><button class="main" data-do="allow">我已檢查內容，允許執行</button></div></div>` : ''}
   ${devicesKnown && !connectedModels().has(model) ? '<p class="tip">這個模組還沒接上，現在只是預覽。設定會照樣存起來，接上就能用。</p>' : ''}${model === 'M005S' ? faderChoice(b) : ''}${model === 'M131E' ? dialChoice(face) : ''}${model === 'M4315' ? keyChoice(id) : ''}${HAS_MODES.includes(model) ? useChoice(id) : ''}${ways ? `<h3 id="ways-title">哪個動作？</h3><div class="ways" role="group" aria-labelledby="ways-title">${ways.map(w => { const next = w === 'press' && several(id), own = !next && find(`${id}:${w}`); return `<button data-do="way:${w}" aria-pressed="${ui.way === w}">${model === 'M131E' && own ? movedChip(w) : ''}<b>${wayName(model, w)}</b><small>${own ? esc(own.action.steps ? '連續動作' : blockOf(own.action).name) : next ? '換下一種用途' : '還沒設定'}</small></button>`; }).join('')}</div>${model === 'M4315' ? '<p class="soft">只設「按一下」時按下立刻執行、零延遲；加設「長按」或「連按兩下」才會自動區分。</p>' : `<button class="line wide" data-do="whole:volume">${icon('volume-2', 18)}${model === 'M032LE' ? '整顆用來調音量（上大、下小）' : several(id) ? '這種用途用來調音量（右大、左小）' : '整顆用來調音量（右大、左小、按下靜音）'}</button><button class="line wide" data-do="whole:light">${icon('sun', 18)}${several(id) ? '這種用途' : '整顆'}用來調電腦螢幕亮度</button>`}` : ''}${untried(model)}<div id="lights"></div><div id="editor"></div>`;
-  if ($('key-face')) $('key-face').onchange = event => { change(next => { const p = pageOf(next), faces = withFace(p.key_faces, parseCid(id).index, event.target.value); if (faces.length) p.key_faces = faces; else delete p.key_faces; }); renderPanel(); refreshValues(); };
+  if ($('key-face')) $('key-face').onchange = async event => {
+    const { value } = event.target, { index } = parseCid(id), at = pageId(), use = value && !page().bindings.some(b => b.model === 'M4315' && b.control_index === index) && faceAction(value, await orcaProgram()); if (at !== pageId()) return;
+    change(next => { const p = pageOf(next), faces = withFace(p.key_faces, index, value); if (faces.length) p.key_faces = faces; else delete p.key_faces; if (use) p.bindings.push({ model: 'M4315', control_index: index, ...use, awaiting_import_consent: false }); });
+    renderPanel(); refreshValues(); if (use) toast(`按下去會做「${use.label}」，不喜歡可以在下面換掉`);
+  };
   if (HAS_LIGHTS.includes(model) && !ui.pending) renderLight($('lights'), id);
   const editor = $('editor');
   if (ui.way === 'press' && several(id)) { editor.innerHTML = '<p class="tip">這顆旋鈕有好幾種用途，所以按一下就是換下一種。想讓按下做別的事，可以改用「長按」或「連按兩下」，或把用途刪到剩一種。</p>'; $('panel').querySelector('[data-do="once"]')?.remove(); return; }
@@ -929,7 +1003,7 @@ async function sendFaces(profiles) {
 const quietly = async work => { try { await work; } catch { /* the engine has simpler pictures of its own */ } };
 /** Fetches the user's pictures that this page does not have yet. */
 async function loadImages() {
-  const names = new Set(config.profiles.flatMap(p => p.bindings).flatMap(b => [b.picture, b.moved_picture]).filter(name => name && !images.has(name)));
+  const names = new Set([...config.profiles, ...config.panels || []].flatMap(p => p.bindings).flatMap(b => [b.picture, b.moved_picture]).filter(name => name && !images.has(name)));
   await Promise.all([...names].map(async name => { images.set(name, null); try { images.set(name, await canvasFrom((await api(`pictures/${name}`)).png)); } catch { /* the usual picture is shown */ } }));
   if (names.size) { lastDeck = ''; refresh(); renderPanel(); }
 }
@@ -1856,8 +1930,8 @@ function goTo(view) {
   if (view === 'arrange') layoutBefore ||= structuredClone(layout);
   if (trying()) setMode('edit');
   closeCut();
-  Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '' });
-  refresh(); renderPanel(true); if (view === 'about') loadNotice(); if (view === 'share') loadStates(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
+  Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '', clearing: null, trial: null, naming: null });
+  refresh(); renderPanel(true); if (view === 'sets') loadValues().then(() => { if (ui.view === 'sets' && !ui.trial && document.activeElement?.id !== 'panel-name') renderPanel(); }).catch(() => {}); if (view === 'about') loadNotice(); if (view === 'share') loadStates(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
 }
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
@@ -1934,13 +2008,22 @@ const DO = {
   partput: id => addSteps({ snippet: id }), partopen: id => { ui.part = { id, at: placeNow() }; ui.step = null; renderPanel(true); }, partdone: () => { ui.part = null; ui.step = null; renderPanel(true); }, partdrop: dropPart,
   halt: async () => { try { await api('play/stop', 'POST', {}); } catch { /* engineDown has said so */ } pollActivity(); },
   single: () => { const first = find(acting()).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(acting())); bind(acting(), first); if (keep) editBinding(config, acting(), b => { b.awaiting_import_consent = true; }); renderPanel(); },
-  set: i => { const set = SETS[i]; change(next => { const p = next.profiles.find(p => p.id === next.active_profile_id); p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...setBindings(set)]; if (set.faces) p.key_faces = structuredClone(set.faces); else delete p.key_faces; }); refreshValues(); renderPanel(); toast(`已換成「${set.name}」的按鍵`); },
+  set: i => tryOn({ ...SETS[i], bindings: setBindings(SETS[i]), key_faces: SETS[i].faces || [] }),
+  // Shown at once; which program Orca is follows, and nothing is put on the keys before that.
+  panel: i => { const trial = { ...PANELS[i], ...panelKeys(PANELS[i]) }; trial.ready = orcaProgram().then(orca => { Object.assign(trial, panelKeys(PANELS[i], orca)); if (orca && ui.trial === trial) renderPanel(); }); tryOn(trial); },
+  mine: id => { const own = config.panels.find(p => p.id === id); tryOn({ ...structuredClone(own), hint: '你自己存的面板', key_faces: own.key_faces || [] }); },
+  trialback: () => { ui.trial = null; ui.naming = null; renderPanel(true); }, trialover: () => putPanel(false), trialadd: () => putPanel(true), panelsave: savePanel,
+  panelname: id => { const own = config.panels.find(p => p.id === id), name = $('panel-name').value.trim(); if (!name) return; change(next => { next.panels.find(p => p.id === id).name = name; }); ui.trial.name = name; ui.naming = null; renderPanel(); toast(`改名成「${own.name}」了`); },
+  paneldrop: id => { const { name } = config.panels.find(p => p.id === id); change(next => { next.panels = next.panels.filter(p => p.id !== id); if (!next.panels.length) delete next.panels; }); ui.trial = null; ui.naming = null; renderPanel(true); toast(`刪掉「${name}」了，已經套用的按鍵不受影響。按「復原」可以拿回來`); },
+  clear: () => { if (isBlank()) { goTo('empty'); return toast('這一頁本來就是空的'); } ui.clearing = pageId(); refresh(); $('leaves').querySelector('[data-do="clearno"]')?.focus(); },
+  clearno: () => { ui.clearing = null; refresh(); }, clearyes: clearKeys, leafkeys: () => { change(next => { const p = pageOf(next); wayTo(p, 10, 'previous'); wayTo(p, 14, 'next'); }); renderPanel(); toast('換頁用的鍵放回左下角和右下角了'); },
   put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
   base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(`模組跟著底座一起轉了。${knowsPlaces() ? '' : '想全部擺正，按「回到預設」'}`); } },
   layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? '已回到調整前的樣子' : knowsPlaces() ? '已照實際的位置和方向擺好' : '已回到預設的位置'); }
 };
 document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (name !== 'reconnect' && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
 document.addEventListener('input', event => {
+  if (event.target.id === 'panel-name') ui.naming = event.target.value;
   if (event.target.id === 'find') { ui.query = event.target.value; filterTiles(); }
   if (event.target.id === 'label') { const label = event.target.value, id = ui.sel; change(next => editBinding(next, id, b => { b.label = label; }), { typing: `label:${pageId()}:${id}`, delay: 400 }); touchHeader(); }
   if (event.target.id === 'led-pick') { const { model, index } = parseCid(lightTarget()); setLight([index], coloured(rgbOf(event.target.value)), { typing: `led:${pageId()}:${model}:${index}`, delay: 250 }); }

@@ -94,7 +94,7 @@ Hardware quirks stay isolated at the bottom layer so firmware revisions never re
 
 ```mermaid
 flowchart LR
-    UI["app/ Browser Console<br/>(Zero WebView when closed)"] <-->|Loopback HTTP/JSON| Daemon["hub-daemon / hub-daemon-background"]
+    UI["app/ Browser Console<br/>(Zero WebView when closed)"] <-->|Loopback HTTP/JSON| Daemon["hub-daemon"]
     Daemon --> Tray["hub-tray & hub-autostart"]
     Daemon --> Profiles["hub-profiles<br/>(Safe Import & Clean Export)"]
     Daemon --> Flow["hub-flow & hub-macros<br/>(Routing, Auto-Profile, Anti-Stuck-Key)"]
@@ -122,7 +122,7 @@ flowchart LR
 | `hub-win32` | User-mode HID discovery, salted opaque IDs, Core Audio (system/app/endpoint/switcher), `SendInput`, foreground basename monitor, native tray |
 | `hub-plugins` | Phase 2 third-party plugin manifest validator & JSON-RPC 2.0 contracts (preview-only; executes no external code) |
 | `hub-probe` | De-identified hardware scan, JSONL capture and guided hardware tests; asks before it opens a real module |
-| `hub-daemon` | Lightweight loopback HTTP/JSON server, `hub-daemon-background` windowless launcher, static `app/` host |
+| `hub-daemon` | Lightweight loopback HTTP/JSON server without a console window, static `app/` host |
 
 ---
 
