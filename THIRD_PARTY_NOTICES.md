@@ -1,8 +1,8 @@
 # Third-party notices / 第三方授權聲明
 
-masterhub-rs is licensed under MIT OR Apache-2.0, see `LICENSE-MIT` and `LICENSE-APACHE`. It also contains the works below, under their own licences.
+Starlatch (masterhub-rs) is licensed under MIT OR Apache-2.0, see `LICENSE-MIT` and `LICENSE-APACHE`. It also contains the works below, under their own licences.
 
-masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` 與 `LICENSE-APACHE`。另外使用下列作品，各自保留原本的授權：
+Starlatch（masterhub-rs）自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` 與 `LICENSE-APACHE`。另外使用下列作品，各自保留原本的授權：
 
 - [Rust 套件 / Rust crates](#rust-套件--rust-crates)
 - [前端資產 / Console assets](#前端資產--console-assets)
@@ -443,6 +443,7 @@ The console also contains the works below.
 | 素材 / Work | 位置 / Where | 來源 / Source | 授權 / Licence |
 | --- | --- | --- | --- |
 | 底座接口位置與模組形狀 / Contact pads and module shapes | `app/device-spec.json`, `app/mount.js`, `crates/hub-modules/src/device_spec.rs` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
+| 標誌裡的字 / Letters of the sign | `app/device-svg.js`, `docs/images/banner.*.svg` | Sora, https://github.com/sora-xor/sora-font ，「星艦對接」用 Noto Sans TC, https://github.com/notofonts/noto-cjk | SIL Open Font License 1.1。只有轉成外框的字形，沒有附上字型檔。 / Outlines only, no font files. |
 | Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0 與 1.96.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
 
 裝置向量圖為原創程式化幾何圖形，沒有使用、描摹或嵌入 HubDeck 或原廠圖片。舊的八張圖已移除。Lucide 圖示形狀未修改。`app/key-art.js` 的十種按鍵風格是本專案原創，不是 Lucide 的衍生作品；沒有專用圖案的圖示才在其中使用 Lucide 的形狀。

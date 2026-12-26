@@ -1440,6 +1440,7 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
             "css" => "text/css",
             "js" => "text/javascript",
             "json" => "application/json",
+            "svg" => "image/svg+xml",
             _ => "text/plain",
         };
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");

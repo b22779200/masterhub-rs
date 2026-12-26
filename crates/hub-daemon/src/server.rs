@@ -2006,6 +2006,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/css; charset=utf-8",
             include_bytes!("../../../app/app.css"),
         ),
+        "/logo.svg" => ("image/svg+xml", include_bytes!("../../../app/logo.svg")),
         "/lang.js" => (SCRIPT, include_bytes!("../../../app/lang.js")),
         "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
         "/device-spec.json" => (
