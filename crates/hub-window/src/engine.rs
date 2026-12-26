@@ -45,10 +45,25 @@ impl Engine {
         body_of(&answer)
     }
 
-    /// Whether the engine answers, and not another program on this port.
+    /// The mode of the engine that answers, and nothing for another program on this port.
+    fn running_mode(self) -> Option<String> {
+        let health = self.ask("GET", "/api/health", "")?;
+        health["version"].as_str()?;
+        Some(health["mode"].as_str()?.to_owned())
+    }
+
     pub fn runs(self) -> bool {
-        self.ask("GET", "/api/health", "")
-            .is_some_and(|health| health["version"].is_string() && health["mode"].is_string())
+        self.running_mode().is_some()
+    }
+
+    /// The engine that runs already decides about the mode. Starting it again must not turn a
+    /// trial without a device into one that takes over the modules.
+    pub fn as_it_runs(self) -> Self {
+        let native = self.running_mode().map(|mode| mode != "virtual");
+        Self {
+            native: native.unwrap_or(self.native),
+            ..self
+        }
     }
 
     fn start(self) -> Result<Child, Trouble> {
@@ -169,6 +184,23 @@ mod tests {
         ] {
             assert!(!answering(other, 1).runs(), "{other}");
         }
+    }
+
+    #[test]
+    fn keeps_the_mode_of_the_engine_that_runs() {
+        for (mode, native) in [("virtual", false), ("native", true)] {
+            let answer =
+                format!("HTTP/1.1 200 OK\r\n\r\n{{\"version\":\"1\",\"mode\":\"{mode}\"}}");
+            let engine = answering(answer.leak(), 1);
+            let asked = Engine {
+                native: !native,
+                ..engine
+            };
+            assert_eq!(asked.as_it_runs().native, native, "{mode}");
+        }
+        // Without an engine it is as asked for.
+        let nobody = answering("", 1);
+        assert!(!nobody.as_it_runs().native);
     }
 
     #[test]

@@ -2100,9 +2100,12 @@ if (ownWindow) ownWindow.closing = async () => {
   ownWindow.tell('busy');
   if ($('close-dialog').open) return;
   if (!connected) return ownWindow.tell('close');
-  if ((recording || cut?.busy || making) && !insists) { insists = setTimeout(() => { insists = 0; }, 6000); return toast(T('還有東西沒做完。再按一次 X 就直接關掉。')); }
+  const unfinished = recording || cut?.busy || making;
+  if (unfinished && !insists) { insists = setTimeout(() => { insists = 0; }, 6000); return toast(T('還有東西沒做完。再按一次 X 就直接關掉。')); }
   await atMost(settled(), 3000);
-  if (onClose === 'ask') return $('close-dialog').showModal();
+  // Nobody would stop it any more.
+  if (recording) await atMost(api('record/stop', 'POST', {}).catch(() => {}), 1000);
+  if (onClose === 'ask' && !unfinished) return $('close-dialog').showModal();
   if (onClose === 'quit') return endAll();
   ownWindow.tell('close');
 };
@@ -2319,7 +2322,7 @@ const DO = {
   base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(T('模組跟著底座一起轉了。{0}', knowsPlaces() ? '' : T('想全部擺正，按「回到預設」'))); } },
   layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? T('已回到調整前的樣子') : knowsPlaces() ? T('已照實際的位置和方向擺好') : T('已回到預設的位置')); }
 };
-document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (!['reconnect', 'engine', 'closing', 'quit'].includes(name) && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
+document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled) return; const [name, ...rest] = button.dataset.do.split(':'); if (recording && name !== 'closing') return; if (!['reconnect', 'engine', 'closing', 'quit'].includes(name) && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
 document.addEventListener('input', event => {
   if (event.target.id === 'panel-name') ui.naming = event.target.value;
   if (event.target.id === 'find') { ui.query = event.target.value; filterTiles(); }

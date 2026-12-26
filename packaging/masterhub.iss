@@ -56,9 +56,20 @@ de.StillRuns=MasterHub läuft noch. Wähle „Ganz beenden“ beim Symbol neben 
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [InstallDelete]
-; What an older version has and this one does not.
-Type: filesandordirs; Name: "{app}\app"
-Type: files; Name: "{app}\*.cmd"
+; What an older version has and this one does not. By name: the folder may hold files of the user.
+Type: files; Name: "{app}\app\device\dial-0.webp"
+Type: files; Name: "{app}\app\device\fadercap-0.webp"
+Type: files; Name: "{app}\app\device\faderled-light.webp"
+Type: files; Name: "{app}\app\device\faders-0.webp"
+Type: files; Name: "{app}\app\device\keys-0.webp"
+Type: files; Name: "{app}\app\device\knobled-light.webp"
+Type: files; Name: "{app}\app\device\knobs-180.webp"
+Type: files; Name: "{app}\app\device\rollers-0.webp"
+Type: dirifempty; Name: "{app}\app\device"
+Type: files; Name: "{app}\開始使用.cmd"
+Type: files; Name: "{app}\沒有裝置先試用.cmd"
+Type: files; Name: "{app}\Start MasterHub.cmd"
+Type: files; Name: "{app}\Try without a device.cmd"
 Type: files; Name: "{userprograms}\MasterHub 控制台.lnk"
 
 [Files]
@@ -92,6 +103,22 @@ begin
   ExtractTemporaryFile('{#Window}');
   if not EndMasterHub(ExpandConstant('{tmp}\{#Window}')) then
     Result := CustomMessage('StillRuns');
+end;
+
+{ Signing in would go on starting an older copy from another folder. Its settings stay. }
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Command, Before, Now: String;
+  Quote: Integer;
+begin
+  if (Step <> ssPostInstall) or not RegQueryStringValue(HKCU, StartupList, StartupName, Command) then Exit;
+  if Copy(Command, 1, 1) <> '"' then Exit;
+  Quote := Pos('"', Copy(Command, 2, Length(Command)));
+  if Quote = 0 then Exit;
+  Before := Copy(Command, 2, Quote - 1);
+  Now := '"' + ExpandConstant('{app}\hub-daemon.exe') + Copy(Command, Quote + 1, Length(Command));
+  if (CompareText(ExtractFileName(Before), 'hub-daemon.exe') = 0) and (Length(Now) <= 260) then
+    RegWriteStringValue(HKCU, StartupList, StartupName, Now);
 end;
 
 function InitializeUninstall(): Boolean;

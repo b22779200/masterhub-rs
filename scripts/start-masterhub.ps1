@@ -28,7 +28,11 @@ function Open-Console([string]$Url) {
     if ($NoBrowser) { return }
     # The window of MasterHub, or the browser in a folder without it.
     $window = Join-Path $root 'masterhub-window.exe'
-    if (Test-Path -LiteralPath $window -PathType Leaf) { Start-Process -FilePath $window -ArgumentList '--port', ([Uri]$Url).Port }
+    if (Test-Path -LiteralPath $window -PathType Leaf) {
+        $windowArgs = @('--port', ([Uri]$Url).Port)
+        if ($Mode -eq 'virtual') { $windowArgs += '--virtual' }
+        Start-Process -FilePath $window -ArgumentList $windowArgs
+    }
     else { Start-Process $Url }
 }
 

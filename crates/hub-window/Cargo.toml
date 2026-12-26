@@ -10,6 +10,7 @@ name = "masterhub-window"
 path = "src/main.rs"
 
 [dependencies]
+hub-autostart = { path = "../hub-autostart" }
 hub-lang = { path = "../hub-lang" }
 hub-win32 = { path = "../hub-win32" }
 hub-actions = { path = "../hub-actions" }

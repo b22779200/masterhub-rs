@@ -42,6 +42,7 @@ fn main() {
         eprintln!("Usage: masterhub-window [--port 17890] [--virtual] [--quit]");
         std::process::exit(2);
     };
+    let engine = engine.as_it_runs();
     engine::choose_language(engine.folder().as_deref());
     if quit {
         // Before an update and before removing the program.

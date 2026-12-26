@@ -1,6 +1,7 @@
 //! The window itself.
 use crate::engine::{self, Engine};
 use hub_actions::{ActionBackend, ActionKind};
+use hub_autostart::{InstanceError, SingleInstanceGuard};
 use hub_win32::console_window;
 use serde_json::{json, Value};
 use std::cell::OnceCell;
@@ -15,6 +16,8 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
 /// The page answers at once if it can. If it cannot, the window closes and the engine goes on.
 const ANSWER: Duration = Duration::from_secs(2);
+/// Longer than the engine may take.
+const APPEARING: Duration = Duration::from_secs(40);
 const SMALLEST: LogicalSize<f64> = LogicalSize::new(760.0, 560.0);
 const USUAL: LogicalSize<f64> = LogicalSize::new(1440.0, 940.0);
 /// The background of the page, so that nothing flashes before it is there.
@@ -50,10 +53,29 @@ fn in_browser(url: String) {
     let _ = hub_win32::Win32ActionBackend.execute(&ActionKind::OpenUrl { url });
 }
 
-pub fn run(engine: Engine) {
-    if console_window::show(engine.port) {
-        return;
+/// Proof that this is the only window for the port. Without it, the other one has been shown.
+/// A window takes a moment to appear, and two clicks can be faster than that.
+fn only_window(port: u16) -> Option<Result<SingleInstanceGuard, InstanceError>> {
+    let since = Instant::now();
+    loop {
+        if console_window::show(port) {
+            return None;
+        }
+        match SingleInstanceGuard::acquire_named(&console_window::class(port)) {
+            Err(InstanceError::AlreadyRunning) if since.elapsed() < APPEARING => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // It still asks its first question, or waits for the engine.
+            Err(InstanceError::AlreadyRunning) => return None,
+            held => return Some(held),
+        }
     }
+}
+
+pub fn run(engine: Engine) {
+    let Some(_only) = only_window(engine.port) else {
+        return;
+    };
     if let Err(trouble) = first_time(engine).and_then(|()| engine.make_sure()) {
         if !trouble.0.is_empty() {
             console_window::say(&trouble.0, false);
