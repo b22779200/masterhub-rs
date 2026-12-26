@@ -1925,7 +1925,6 @@ const PIECES: &str = "/api/wall/source/";
 /// The console and what it shows, built into the program.
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     const SCRIPT: &str = "text/javascript; charset=utf-8";
-    const WEBP: &str = "image/webp";
     Some(match path.split_once('?').map_or(path, |(path, _)| path) {
         "/" | "/index.html" => (
             "text/html; charset=utf-8",
@@ -1937,6 +1936,11 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         ),
         "/lang.js" => (SCRIPT, include_bytes!("../../../app/lang.js")),
         "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
+        "/device-spec.json" => (
+            "application/json",
+            include_bytes!("../../../app/device-spec.json"),
+        ),
+        "/device-svg.js" => (SCRIPT, include_bytes!("../../../app/device-svg.js")),
         "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
@@ -1949,20 +1953,6 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/plain; charset=utf-8",
             include_bytes!("../../../THIRD_PARTY_NOTICES.md"),
         ),
-        "/device/dial-0.webp" => (WEBP, include_bytes!("../../../app/device/dial-0.webp")),
-        "/device/fadercap-0.webp" => (WEBP, include_bytes!("../../../app/device/fadercap-0.webp")),
-        "/device/faderled-light.webp" => (
-            WEBP,
-            include_bytes!("../../../app/device/faderled-light.webp"),
-        ),
-        "/device/faders-0.webp" => (WEBP, include_bytes!("../../../app/device/faders-0.webp")),
-        "/device/keys-0.webp" => (WEBP, include_bytes!("../../../app/device/keys-0.webp")),
-        "/device/knobled-light.webp" => (
-            WEBP,
-            include_bytes!("../../../app/device/knobled-light.webp"),
-        ),
-        "/device/knobs-180.webp" => (WEBP, include_bytes!("../../../app/device/knobs-180.webp")),
-        "/device/rollers-0.webp" => (WEBP, include_bytes!("../../../app/device/rollers-0.webp")),
         _ => return None,
     })
 }

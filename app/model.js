@@ -2,12 +2,13 @@
 // Nothing here talks to the engine: `simulate` only changes the object it is given.
 
 import { T, Tk } from './lang.js';
+import SPEC from './device-spec.json' with { type: 'json' };
 export const MODULES = {
-  M4315: { name: T('15 鍵螢幕'), control: T('按鍵'), count: 15, w: 4, h: 3 },
-  M032LE: { name: T('雙滾輪'), control: T('滾輪'), count: 2, w: 4, h: 1 },
-  M003K: { name: T('三旋鈕'), control: T('旋鈕'), count: 3, w: 2, h: 2 },
-  M131E: { name: T('螢幕旋鈕'), control: T('螢幕旋鈕'), count: 1, w: 2, h: 2 },
-  M005S: { name: T('五推桿'), control: T('推桿'), count: 5, w: 4, h: 2 }
+  M4315: { name: T('15 鍵螢幕'), control: T('按鍵'), count: SPEC.modules.M4315.controls.length, w: SPEC.modules.M4315.cells[0], h: SPEC.modules.M4315.cells[1] },
+  M032LE: { name: T('雙滾輪'), control: T('滾輪'), count: SPEC.modules.M032LE.controls.length, w: SPEC.modules.M032LE.cells[0], h: SPEC.modules.M032LE.cells[1] },
+  M003K: { name: T('三旋鈕'), control: T('旋鈕'), count: SPEC.modules.M003K.controls.length, w: SPEC.modules.M003K.cells[0], h: SPEC.modules.M003K.cells[1] },
+  M131E: { name: T('螢幕旋鈕'), control: T('螢幕旋鈕'), count: SPEC.modules.M131E.controls.length, w: SPEC.modules.M131E.cells[0], h: SPEC.modules.M131E.cells[1] },
+  M005S: { name: T('五推桿'), control: T('推桿'), count: SPEC.modules.M005S.controls.length, w: SPEC.modules.M005S.cells[0], h: SPEC.modules.M005S.cells[1] }
 };
 export const BASE = 'M0064';
 export const HAS_SCREEN = ['M4315', 'M131E'];
@@ -43,7 +44,7 @@ export const outOfModes = (before, edited, modeOf) => [
 // This is the only place that says so: the picture, the click areas and the names all follow it.
 // The same as in the notes of cmh-sdk (experiment 0009): 0 left, 1 right, 2 the single knob. It also fits the first
 // try here (2026-12-25), where only the two lower knobs were the other way round than drawn. Confirmed on hardware on 2026-12-26.
-export const KNOB_PLACES = ['lower-left', 'lower-right', 'top'];
+export const KNOB_PLACES = SPEC.modules.M003K.controls.map(control => control.place);
 // What nobody has tried on real modules yet (as of 2026-12-25). Shown wherever the module is set up.
 export const UNTRIED = {};
 // The names hold for every direction a module can be turned to, so they do not say left or right.

@@ -1,10 +1,9 @@
-// Draws the base and its modules, and keeps where they sit. The module pictures are HubDeck's
-// (MIT, see THIRD_PARTY_NOTICES.md). Colours and positions go in SVG attributes: the page's content security
-// policy allows no inline styles.
+// Clean-room vector hardware. Live faces, lighting and interaction layers stay independent.
 import { T } from './lang.js';
 import { ICONS } from './icons.js';
 import { MODULES, KNOB_PLACES, cid, blockOf, nameOn } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
+import { SPEC, controlsOf, controlAt, hardwareDefinitions, moduleBody, coverGlass, flutes, faderCap, baseHardware, basePorts } from './device-svg.js';
 
 export const COLORS = {
   red: ['#ffb3a8', '#ff5d55', '#a81f2c', '#5a1f2c'], amber: ['#ffe2a6', '#ffa92e', '#a85a00', '#553612'], green: ['#c0f5c9', '#3fce78', '#0d7a47', '#14492f'],
@@ -25,8 +24,7 @@ export function definitions() {
 <filter id="f-glow" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="17"/></filter>
 <filter id="f-shadow" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="18" stdDeviation="16" flood-opacity=".6"/></filter>
 <filter id="f-pop" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.5" stdDeviation="1.6" flood-opacity=".75"/></filter>
-<mask id="knobled" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><image href="device/knobled-light.webp" width="100" height="100"/></mask>
-<mask id="faderled" maskUnits="userSpaceOnUse" x="0" y="0" width="60" height="200"><image href="device/faderled-light.webp" width="60" height="200"/></mask></defs></svg>`;
+${hardwareDefinitions()}</defs></svg>`;
 }
 
 /* ---------- what is on a key ---------- */
@@ -125,11 +123,11 @@ export function dialFace(reading) {
   }
   return `<svg width="100%" height="100%" viewBox="0 0 240 240"><defs><clipPath id="dial-round-clip"><circle cx="120" cy="120" r="118"/></clipPath></defs><g clip-path="url(#dial-round-clip)"><rect width="240" height="240" fill="#111015"/>${inside}</g></svg>`;
 }
-const KEY = i => [50.5 + (i % 5) * 61.5, 53.5 + Math.floor(i / 5) * 62];
+const KEY = i => { const c = controlAt('M4315', i); return [c.x-26.5, c.y-26.5]; };
 /** `shownOf`: the picture of the value that a key shows instead, as in `face`. */
 export function miniDeck(bindings, shownOf, pictureOf) {
   const keys = range(15).map(i => { const mine = bindings.filter(b => b.model === 'M4315' && b.control_index === i); return mine.find(b => !b.gesture) || mine[0]; });
-  return `<svg class="mini" viewBox="0 0 299 177" aria-hidden="true"><rect width="299" height="177" fill="#08080a"/>${keys.map((b, i) => { const [x, y] = KEY(i); return `<svg x="${x - 50.5}" y="${y - 53.5}" width="53" height="53" viewBox="0 0 72 72">${face(b, undefined, pictureOf?.(b), undefined, shownOf?.(i))}</svg>`; }).join('')}</svg>`;
+  return `<svg class="mini" viewBox="0 0 299 177" aria-hidden="true"><rect width="299" height="177" fill="#08080a"/>${keys.map((b, i) => { const [x, y] = [(i % 5)*61.5, Math.floor(i/5)*62]; return `<svg x="${x}" y="${y}" width="53" height="53" viewBox="0 0 72 72">${face(b, undefined, pictureOf?.(b), undefined, shownOf?.(i))}</svg>`; }).join('')}</svg>`;
 }
 
 /* ---------- where the modules sit: one base, 6 × 4 cells lying down or 4 × 6 standing ---------- */
@@ -142,7 +140,7 @@ export function miniDeck(bindings, shownOf, pictureOf) {
 //   seen: where the engine last said that a module sits, and whether the base stands
 // Only places where the contacts meet (mount.js) are ever used.
 const STORE = 'masterhub.layout.v1';
-export const grid = layout => layout.standing ? [4, 6] : [6, 4];
+export const grid = layout => layout.standing ? [...SPEC.base.cells].reverse() : SPEC.base.cells;
 export const defaultLayout = (standing = false) => ({ standing, at: standing ? { M4315: [0, 0, 0], M032LE: [0, 3, 0], M003K: [0, 4, 0], M131E: [2, 4, 0] } : { M032LE: [0, 0, 0], M4315: [0, 1, 0], M003K: [4, 0, 0], M131E: [4, 2, 0] }, shown: [], preview: [], off: [], seen: {} });
 /** Every place where a module can sit, one direction or all of them. */
 export const placesFor = (layout, model, turn) => placesOf(model, layout.standing).filter(p => turn === undefined || p.turn === turn).map(p => [p.x, p.y, p.turn]);
@@ -260,23 +258,19 @@ export function saveLayout(layout) { try { localStorage.setItem(STORE, JSON.stri
 /* ---------- the picture ---------- */
 // Every module is drawn upright and then turned as a whole, with its controls and lights, so a control
 // keeps its number. Only text and key pictures are turned back, so that they stay readable.
-const KNOBS = KNOB_PLACES.map(place => ({ 'lower-right': [147.5, 136.6], 'lower-left': [52.5, 136.6], top: [100, 62.8] })[place]);
-const picture = (file, w, h) => `<image href="device/${file}.webp" width="${w}" height="${h}" preserveAspectRatio="none"/>`;
-const FILES = { M4315: 'keys-0', M032LE: 'rollers-0', M003K: 'knobs-180', M131E: 'dial-0', M005S: 'faders-0' };
-// HubDeck draws the three knobs with the single one at the bottom. Upright it is at the top, so the picture
-// lit for half a turn is turned by that much.
-const outside = model => { const image = picture(FILES[model], MODULES[model].w * 100, MODULES[model].h * 100); return model === 'M003K' ? `<g transform="rotate(180 100 100)">${image}</g>` : image; };
+const KNOBS = KNOB_PLACES.map(place => { const c = controlsOf('M003K').find(c => c.place === place); return [c.x, c.y]; });
+const outside = moduleBody;
 /** Turns what is drawn upright into its place. */
 export const facing = (model, turn) => { const { w, h } = MODULES[model]; return { 0: '', 90: `translate(${h * 100} 0) rotate(90)`, 180: `translate(${w * 100} ${h * 100}) rotate(180)`, 270: `translate(0 ${w * 100}) rotate(270)` }[turn]; };
-const still = (model, turn) => `<g transform="${facing(model, turn)}">${outside(model)}${model === 'M005S' ? range(5).map(i => `<g transform="translate(${31 + i * 72} 82)">${picture('fadercap-0', 50, 36)}</g>`).join('') : ''}</g>`;
+const still = (model, turn) => `<g transform="${facing(model, turn)}">${outside(model, turn)}${model === 'M032LE' ? controlsOf(model).map(c => flutes(c,0,turn)).join('') : ''}${model === 'M005S' ? controlsOf(model).map(c => `<g transform="translate(${c.x - 25} 82)">${faderCap(turn)}</g>`).join('') : ''}</g>`;
 const caption = (x, y, text, color = '#e9e6ee', size = 13) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" class="cap" fill="${color}">${esc(cutText(text, 7, 6))}</text>`;
 function hits(model) {
   const hit = (index, shape) => `<g class="hit" data-c="${cid(model, index)}" tabindex="0" role="button">${shape('ring')}${shape('area')}</g>`;
   if (model === 'M4315') return range(15).map(i => { const [x, y] = KEY(i); return hit(i, c => `<rect class="${c}" x="${x - 3}" y="${y - 3}" width="59" height="59" rx="13"/>`); }).join('');
   if (model === 'M003K') return KNOBS.map(([x, y], i) => hit(i, c => `<circle class="${c}" cx="${x}" cy="${y}" r="31"/>`)).join('');
   if (model === 'M131E') return hit(0, c => `<circle class="${c}" cx="100" cy="100" r="86"/>`);
-  if (model === 'M032LE') return [45, 217].map((x, i) => hit(i, c => `<rect class="${c}" x="${x - 5}" y="25" width="148" height="50" rx="10"/>`)).join('');
-  return range(5).map(i => hit(i, c => `<rect class="${c}" x="${28 + i * 72}" y="18" width="56" height="164" rx="12"/>`)).join('');
+  if (model === 'M032LE') return controlsOf('M032LE').map(({ x: center }, i) => hit(i, c => `<rect class="${c}" x="${center - 74}" y="25" width="148" height="50" rx="10"/>`)).join('');
+  return controlsOf(model).map(({ x }, i) => hit(i, c => `<rect class="${c}" x="${x - 28}" y="18" width="56" height="164" rx="12"/>`)).join('');
 }
 const TURNS = { 0: T('正的'), 90: T('向右轉了 90 度'), 180: T('倒過來'), 270: T('向左轉了 90 度') };
 export const turnName = turn => TURNS[turn];
@@ -292,9 +286,9 @@ export function drawBase(layout, stateOf, arranging, placing) {
   const [cols, rows] = grid(layout), [w, h] = [cols * 100, rows * 100];
   const rim = (d, rx, more) => `<rect x="${-d}" y="${-d}" width="${w + 2 * d}" height="${h + 2 * d}" rx="${rx}" ${more}/>`;
   const cells = range(cols * rows).map(i => `<rect class="cell" x="${(i % cols) * 100 + 8}" y="${Math.floor(i / cols) * 100 + 8}" width="84" height="84" rx="12"/>`).join('');
-  return `<svg id="deck" class="${arranging ? 'arranging' : ''}" viewBox="-46 -38 ${w + 92} ${h + 78}" role="group" aria-label="${arranging ? T('排模組位置') : T('你的裝置')}">
-${rim(20, 30, 'class="glow" filter="url(#f-glow)"')}${rim(20, 30, 'fill="url(#board)" filter="url(#f-shadow)"')}${rim(18.5, 28.5, 'class="rim"')}${rim(7, 19, 'fill="#060608"')}${cells}
-${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y, turn] = layout.at[model], { w: mw, h: mh } = sizeOf(model, turn), state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="body" transform="${facing(model, turn)}"><g class="art"><g class="under"></g>${outside(model)}<g class="over"></g></g>${arranging ? '' : hits(model)}</g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${mw * 100 - 10}" height="${mh * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model, turn) : ''}${tag(state)}</g>`; }).join('')}<g id="places"></g><g id="landing"></g>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="${T('幫{0}選位置。用方向鍵移動，按 R 轉方向，按 Enter 放下，按 Esc 取消', MODULES[placing].name)}"/>` : ''}</svg>`;
+  return `<svg id="deck" class="${arranging ? 'arranging' : ''}" viewBox="-58 -38 ${w + 116} ${h + 78}" role="group" aria-label="${arranging ? T('排模組位置') : T('你的裝置')}">
+${rim(10, 27, 'class="glow" filter="url(#f-glow)"')}${rim(10, 27, 'fill="url(#board)" filter="url(#f-shadow)"')}${rim(8, 25, 'class="rim"')}${rim(5, 23, 'fill="#060608"')}${cells}${baseHardware(layout.standing)}${basePorts(layout.standing)}
+${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y, turn] = layout.at[model], { w: mw, h: mh } = sizeOf(model, turn), state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="body" transform="${facing(model, turn)}"><g class="art">${outside(model, turn)}<g class="under"></g>${coverGlass(model, turn)}<g class="over"></g></g>${arranging ? '' : hits(model)}</g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${mw * 100 - 10}" height="${mh * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model, turn) : ''}${arranging || state === 'preview' || state === 'unknown' ? tag(state) : ''}</g>`; }).join('')}<g id="places"></g><g id="landing"></g>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="${T('幫{0}選位置。用方向鍵移動，按 R 轉方向，按 Enter 放下，按 Esc 取消', MODULES[placing].name)}"/>` : ''}</svg>`;
 }
 /** Lights up every place where the contacts meet, as a dot where the middle of the module goes. */
 export const drawPlaces = (layout, model, turn) => placesFor(layout, model, turn).map(at => { const { w, h } = sizeOf(model, turn), taken = inTheWay(layout, model, at).length; return `<circle class="spot ${taken ? 'taken' : ''}" cx="${(at[0] + w / 2) * 100}" cy="${(at[1] + h / 2) * 100}" r="${taken ? 9 : 13}"/>`; }).join('');
@@ -309,24 +303,30 @@ export const moduleThumb = (model, turn = 0) => { const { w, h } = sizeOf(model,
 /** Redraws only what changes. `view`: { find, pc, turns, faders, pictureOf, lightOf, editing, turnOf, reading }. `lightOf` gives a colour or the rainbow, `reading` what the dial shows by itself. */
 export function paint(root, view) {
   const put = (model, part, html) => { const e = root.querySelector(`#m-${model} .${part}`); if (e && e.drawn !== html) { e.innerHTML = html; e.drawn = html; } };
-  const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : view.editing ? T('還沒設定') : '';
+  const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : '';
   const spin = id => (view.turns[id] || 0) * 14;
   // `html` is drawn around 0, 0 and stays upright; x, y are on the upright module.
   const upright = (model, x, y, html) => `<g transform="translate(${x} ${y}) rotate(${-view.turnOf(model)})">${html}</g>`;
-  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id), view.shownOf?.(i))}</svg>`); }).join(''));
+  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg class="key-screen" x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72">${face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id), view.shownOf?.(i))}</svg>`); }).join(''));
   put('M4315', 'over', view.editing ? range(15).filter(i => !view.find(cid('M4315', i)) && !view.shownOf?.(i)).map(i => { const [x, y] = KEY(i); return `<g class="addkey" transform="translate(${x + 17.5} ${y + 17.5}) scale(.75)">${ICONS.plus}</g>`; }).join('') : '');
   const dial = cid('M131E', 0), db = view.find(dial);
-  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${view.reading ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102">${dialFace(view.reading)}</svg>`) : db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial), view.timerOf?.(dial))}</svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
+  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${view.reading ? upright('M131E', 100, 100, `<svg class="dial-screen" x="-51" y="-51" width="102" height="102">${dialFace(view.reading)}</svg>`) : db ? upright('M131E', 100, 100, `<svg class="dial-screen" x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72">${face(db, view.pc, view.pictureOf(dial), view.timerOf?.(dial))}</svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
   put('M131E', 'over', upright('M131E', 100, 100, `<rect x="-1.5" y="-82" width="3" height="8" rx="1.5" fill="#fff" opacity=".85" transform="rotate(${spin(dial)})"/>`));
   put('M003K', 'over', KNOBS.map(([x, y], i) => {
     const id = cid('M003K', i), b = view.find(id), lit = view.lightOf('M003K', i), turn = view.turnOf('M003K'), low = { 0: y, 90: x, 180: 200 - y, 270: 200 - x }[turn];
-    return `<g transform="translate(${x - 50} ${y - 50})" mask="url(#knobled)" opacity="${lit || b ? 1 : .35}"><rect width="100" height="100" fill="${lit || light(b)[1]}"/></g>${upright('M003K', x, y, `<line y1="-8" y2="-16" stroke="#fff" stroke-width="2.2" stroke-linecap="round" transform="rotate(${spin(id)})"/>${caption(0, Math.min(45, 184 - low), text(b), light(b)[0])}`)}`;
+    const color = lit || light(b)[1];
+    const spill = lit || b ? `<circle r="33" fill="none" stroke="${color}" stroke-width="5" filter="url(#hw-soft6)" opacity=".42"/>` : '';
+    const led = `${spill}<g opacity="${lit || b ? 1 : .35}"><g transform="translate(-50 -50)" mask="url(#knobled)"><rect width="100" height="100" fill="${color}"/><circle cx="50" cy="50" r="30" fill="none" stroke="#fff" opacity="${color === '#000000' ? 0 : .55}" stroke-width="5" filter="url(#hw-soft1)"/></g></g>`;
+    return upright('M003K', x, y, `${led}<line y1="-20" y2="-26" stroke="#fff" stroke-width="1.5" stroke-opacity=".75" stroke-linecap="round" transform="rotate(${spin(id)} 0 -7)"/>${caption(0, Math.min(45, 184 - low), text(b), light(b)[0])}`);
   }).join(''));
-  put('M032LE', 'over', [45, 217].map((x, i) => { const id = cid('M032LE', i), phase = (((view.turns[id] || 0) * .2) % 1 + 1) % 1; return `<path stroke="#fff" stroke-opacity=".13" d="${range(14).map(n => 50 + 18 * Math.sin(-Math.PI / 2 + (n + phase) * Math.PI / 14)).filter(y => y > 33 && y < 67).map(y => `M${x + 1} ${y.toFixed(1)}h136`).join('')}"/>${upright('M032LE', x + 69, 50, caption(0, 5, text(view.find(id)), '#e9e6ee', view.turnOf('M032LE') % 180 ? 12 : 14))}`; }).join(''));
-  put('M005S', 'over', range(5).map(i => {
-    const id = cid('M005S', i), b = view.find(id), lit = view.lightOf('M005S', i), x = 56 + i * 72, y = 156 - 1.14 * (view.faders[id] ?? 50);
+  put('M032LE', 'over', controlsOf('M032LE').map(c => {
+    const id = cid('M032LE', c.index), phase = (((view.turns[id] || 0) * .2) % 1 + 1) % 1;
+    return flutes(c, phase, view.turnOf('M032LE')) + upright('M032LE', c.x, c.y, caption(0, 5, text(view.find(id)), '#e9e6ee', view.turnOf('M032LE') % 180 ? 12 : 14));
+  }).join(''));
+  put('M005S', 'over', controlsOf('M005S').map(({ x }, i) => {
+    const id = cid('M005S', i), b = view.find(id), lit = view.lightOf('M005S', i), y = 156 - 1.14 * (view.faders[id] ?? 50);
     // Below the track; the middle of it when it lies on its side, so that the text does not run over the next one.
     const [from, below] = { 0: [182, 4], 180: [14, 0] }[view.turnOf('M005S')] || [100, 39], words = upright('M005S', x, from, caption(0, below, text(b), light(b)[0], 12.5));
-    return `<clipPath id="fc${i}"><rect x="${x - 30}" y="${y}" width="60" height="${200 - y}"/></clipPath><g clip-path="url(#fc${i})" opacity="${lit || b ? 1 : .35}"><g transform="translate(${x - 30} 0)" mask="url(#faderled)"><rect width="60" height="200" fill="${lit || light(b)[1]}"/></g></g><rect x="${x - 22}" y="${y - 11}" width="44" height="28" rx="10" fill="#000" opacity=".35"/><g transform="translate(${x - 25} ${y - 18.5})">${picture('fadercap-0', 50, 36)}</g>${words}`;
+    return `<clipPath id="fc${i}"><rect x="${x - 30}" y="${y}" width="60" height="${200 - y}"/></clipPath><g clip-path="url(#fc${i})" opacity="${lit || b ? 1 : .35}"><g transform="translate(${x - 30} 0)" mask="url(#faderled)"><rect width="60" height="200" fill="${lit || light(b)[1]}"/></g></g><rect x="${x - 22}" y="${y - 11}" width="44" height="28" rx="10" fill="#000" opacity=".35"/><g transform="translate(${x - 25} ${y - 18.5})">${faderCap(view.turnOf('M005S'))}</g>${words}`;
   }).join(''));
 }

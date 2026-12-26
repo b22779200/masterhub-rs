@@ -8,6 +8,65 @@ const from = file => import(pathToFileURL(`${process.argv[2]}/${file}`).href);
 const { MODULES, KNOB_PLACES, controlName } = await from('model.js');
 const { placesOf, turnsOf, sizeOf, stepFrom, upOf } = await from('mount.js');
 const deck = await from('deck.js');
+const geometry = await from('device-svg.js');
+const { SPEC, contactFor, compareContacts, contactOverlay, moduleBody, basePorts } = geometry;
+assert.equal(SPEC.contacts.length, 27);
+assert.equal(new Set(SPEC.contacts.map(p => p.id)).size, 27);
+assert.equal(new Set(SPEC.contacts.map(p => p.sdk_mount_path.join('.'))).size, 27);
+assert.ok(SPEC.contacts.every(p => p.logical_confirmed && !p.physical_coordinates_confirmed));
+assert.ok(SPEC.usb_ports.every(p => !p.confirmed));
+assert.ok(!SPEC.base.standing_rotation_confirmed && !SPEC.base.usb_host_port_confirmed);
+for (const model of Object.keys(MODULES)) {
+  for (const p of placesOf(model, false)) {
+    const layout = { ...deck.defaultLayout(), shown: [model], at: { [model]: [p.x,p.y,p.turn] } };
+    const actual = structuredClone(layout.at), pad = contactFor(model, actual[model]);
+    assert.ok(pad, `${model} ${actual[model]} resolves to a contact`);
+    // Rotate the physical back contact around the centre of its module, independently of SDK cells.
+    const { dimensions_mm: [width, height], back_contact: { center_mm: [bx, by], pins } } = SPEC.modules[model];
+    assert.equal(pins, 4);
+    const { grid_origin_mm: [ox, oy], cell_pitch_mm: pitch } = SPEC.coordinate_system;
+    let dx = bx - width / 2, dy = by - height / 2;
+    for (let angle = 0; angle < p.turn; angle += 90) [dx, dy] = [-dy, dx];
+    const x = ox + (p.x + p.w / 2) * pitch + dx, y = oy + (p.y + p.h / 2) * pitch + dy;
+    const error = Math.hypot(x - pad.center_mm[0], y - pad.center_mm[1]);
+    assert.ok(error <= 3, model + ' ' + actual[model] + ' ' + pad.id + ' error in mm: ' + error);
+    assert.equal(compareContacts(layout, actual)[0].status, 'match');
+    deck.turnBase(layout);
+    assert.equal(contactFor(model, layout.at[model], true).id, pad.id, 'standing preserves physical pad identity');
+    assert.equal(compareContacts(layout, actual)[0].status, 'match', 'engine cells remain in canonical frame');
+    assert.equal((contactOverlay(layout).match(/data-pad=/g) || []).length, 27);
+    assert.ok(contactOverlay(layout).includes(`data-pad="${pad.id}" data-occupant="${model}"`));
+    assert.equal(compareContacts(layout, {})[0].status, 'unavailable');
+    assert.equal(compareContacts(layout, { [model]: [99,99,0] })[0].status, 'invalid');
+    const another = placesOf(model, false).find(q => contactFor(model, [q.x,q.y,q.turn]).id !== pad.id);
+    assert.equal(compareContacts(layout, { [model]: [another.x,another.y,another.turn] })[0].status, 'mismatch');
+  }
+  assert.equal(SPEC.modules[model].corner.position, 'top-left');
+  for (const turn of [0, 90, 180, 270]) {
+    const thumb = deck.moduleThumb(model, turn);
+    assert.equal((thumb.match(/class="corner-insert"/g) || []).length, 1);
+    assert.ok(thumb.includes('url(#hw-purple)'));
+  }
+  assert.ok(!/<image|\.webp|device\//.test(moduleBody(model)), 'module enclosure is vector-only');
+}
+assert.deepEqual(SPEC.usb_ports.map(p => [p.center_mm, p.estimated_label]),
+  [[[24, 0], 'DP'], [[38, 0], null], [[0, 102.5], 'DP'], [[0, 88.5], null]]);
+assert.equal((basePorts(false).match(/>DP<\/text>/g) || []).length, 2);
+assert.equal(SPEC.base.auxiliary_contact.pins, 12);
+assert.equal(SPEC.base.alignment_posts_mm.length, 12);
+for (const standing of [false, true]) {
+  const layout = deck.defaultLayout(standing);
+  assert.ok(!geometry.contactsPanel(layout, {}, false).includes('data-pad='));
+  const html = geometry.contactsPanel(layout, {}, true);
+  const boxes = [...html.matchAll(/data-pad="(P\d+)"[^>]+translate\((\d+) (\d+)\)/g)];
+  assert.equal(boxes.length, 27);
+  for (const [, id, x, y] of boxes) {
+    for (const [, other, u, v] of boxes) {
+      if (id !== other) assert.ok(Math.abs(x-u) > 40 || Math.abs(y-v) > 30, id + ' overlaps ' + other);
+    }
+  }
+}
+assert.ok(basePorts(true).includes('rotate(-90)'), 'ports rotate with the physical base');
 const MODELS = Object.keys(MODULES), TURNS = [0, 90, 180, 270], nobody = new Set();
 
 /* The places that were given as the expected answer, base lying down, "column row" from 1. */

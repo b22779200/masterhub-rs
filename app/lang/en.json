@@ -104,7 +104,7 @@
   "十五屏拼圖牆連續播很多小時": "A 15-screen video wall playing for many hours",
   "關於": "About",
   "MasterHub 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。": "MasterHub is open source software made by the community and has nothing to do with Cooler Master. The program is licensed under MIT or Apache-2.0.",
-  "裝置外觀圖取自 HubDeck（MIT），圖示取自 Lucide（ISC，部分來自 Feather，MIT），接口位置取自 cmh-sdk（MIT）。": "Device pictures from HubDeck (MIT), icons from Lucide (ISC, partly from Feather, MIT), contact positions from cmh-sdk (MIT).",
+  "裝置外觀圖以 SVG 繪製，圖示取自 Lucide（ISC，部分來自 Feather，MIT），邏輯接點位置取自 cmh-sdk（MIT）。": "The device is drawn in SVG. Icons come from Lucide (ISC, partly from Feather, MIT) and logical contact positions from cmh-sdk (MIT).",
   "完整授權聲明": "Full licence notices",
   "正在讀取…": "Loading…",
   "關閉": "Close",
@@ -1613,7 +1613,16 @@
   "引擎沒有啟動成功（代碼 {0}）。請在終端機執行 hub-daemon.exe --serve --console 查看原因。": "The engine did not start (code {0}). Run hub-daemon.exe --serve --console in a terminal to see why.",
   "引擎在 30 秒內沒有準備好。": "The engine was not ready within 30 seconds.",
   "MasterHub 已準備好：{0}（{1}，PID {2}）": "MasterHub is ready: {0} ({1}, PID {2})",
-  "設定資料夾：{0}": "Settings folder: {0}"
+  "設定資料夾：{0}": "Settings folder: {0}",
+  "顯示 27 個接點": "Show 27 contacts",
+  "接點核對": "Contact check",
+  "尚無實機位置": "No hardware position",
+  "接點無法對應": "Contact not mapped",
+  "接點相符": "Contacts match",
+  "接點不同": "Contacts differ",
+  "金色代表已占用的接點。另有一組用途未知的 12 針接點。USB 位置依照片估計，尚未用實機確認。": "Gold marks occupied contacts. The separate 12-pin connector has an unknown function. USB positions are estimates from photos and have not been verified on hardware.",
+  "畫面／引擎": "View / engine",
+  "核對結果": "Check result"
  },
  "keys": {
   "連續動作": "Sequence",

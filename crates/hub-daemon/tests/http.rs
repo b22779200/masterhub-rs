@@ -1337,10 +1337,7 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
     let mut f = Fixture::new(false);
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../app");
     let mut paths = vec!["notice.txt".to_owned()];
-    for entry in std::fs::read_dir(&app)
-        .unwrap()
-        .chain(std::fs::read_dir(app.join("device")).unwrap())
-    {
+    for entry in std::fs::read_dir(&app).unwrap() {
         let path = entry.unwrap().path();
         if path.is_file() {
             let relative = path.strip_prefix(&app).unwrap().to_str().unwrap();
@@ -1349,7 +1346,6 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
     }
     assert!(paths.len() > 12, "{paths:?}");
     for path in paths {
-        // Pictures are not text, so this reads bytes.
         let response = f.raw_bytes(format!(
             "GET /{path} HTTP/1.1\r\nHost: {}\r\n\r\n",
             f.server.local_addr().unwrap()
@@ -1360,18 +1356,27 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
             "html" => "text/html",
             "css" => "text/css",
             "js" => "text/javascript",
-            "webp" => "image/webp",
+            "json" => "application/json",
             _ => "text/plain",
         };
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
         assert!(head.contains(&format!("Content-Type: {kind}")), "{path}");
         assert!(head.contains("default-src 'self'"), "{path}");
-        if kind == "image/webp" {
-            assert_eq!(&response[end + 12..end + 16], b"WEBP", "{path}");
+        if path == "device-spec.json" {
+            assert_eq!(
+                &response[end + 4..],
+                hub_modules::device_spec::JSON.as_bytes()
+            );
         }
     }
     let notice = include_str!("../../../THIRD_PARTY_NOTICES.md");
-    for part in ["HubDeck", "cmh-sdk", "Lucide", "MIT License", "ISC License"] {
+    for part in [
+        "Historical documentation screenshots",
+        "cmh-sdk",
+        "Lucide",
+        "MIT License",
+        "ISC License",
+    ] {
         assert!(notice.contains(part), "{part}");
     }
 }

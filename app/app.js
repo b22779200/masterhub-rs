@@ -1,3 +1,4 @@
+import { contactsPanel } from './device-svg.js';
 import { T, Tk, chooseLanguage, language } from './lang.js';
 import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, PANELS, panelKeys, faceAction, faceName, MOST_PANELS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, FACE_GROUPS, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, hasStyle, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
 import { esc, icon, face, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
@@ -29,6 +30,7 @@ let config = null, confirmed = null, native = false, connected = false, busy = f
 let devices = [], devicesKnown = false, detected = null, trayPaused = false, protectedMode = false, recording = false;
 // `places`: where the engine says the modules sit, by model; empty while it does not know.
 let places = {}, standing;
+let showContacts = false;
 let { layout, repaired } = loadLayout(), layoutBefore = null, layoutStored = true;
 const ui = { adv: false, mode: 'edit', view: 'home', sel: null, way: null, moment: false, picking: false, pending: null, step: null, swap: null, query: '', module: null, placing: null, ask: null, tryPage: null, part: null, after: null, clearing: null, trial: null, naming: null, side: 'do' };
 let audioDevices = { outputs: [], inputs: [], all: [], failed: false }, integrations = null;
@@ -447,6 +449,7 @@ function renderArrange(box) {
   const off = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), on = Object.keys(MODULES).filter(m => layout.shown.includes(m)), row = (m, buttons) => `<li class="${layout.shown.includes(m) ? 'tall' : ''}"><span><b>${MODULES[m].name}</b><small>${layout.shown.includes(m) ? `${STATES[stateOf(m)][1]}${T('，')}${turnName(layout.at[m][2])}` : stateText(m)}</small></span><span class="gap"></span>${buttons}</li>`;
   box.innerHTML = head(T('排模組位置'), knowsPlaces() ? T('接上的模組會自動照實際的位置和方向擺好，移動後幾秒內就會更新，不用自己排。沒接上的也可以放上來預覽。') : T('讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。')) +
     `<h3>${T('底座怎麼放？')}</h3><div class="seg" role="group"><button data-do="base:lying" aria-pressed="${!layout.standing}">${T('橫放')}</button><button data-do="base:standing" aria-pressed="${layout.standing}">${T('直放')}</button></div>
+    <div class="row-buttons"><button data-do="contacts" aria-pressed="${showContacts}">${T('顯示 27 個接點')}</button></div>${contactsPanel(layout, places, showContacts)}
     <div class="block"><h3>${T('在底座上')}</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">${T('換位置')}</button>${turnButton(m, 'line')}<button class="line" data-do="off:${m}">${T('拿下來')}</button>`)).join('') || `<li>${T('底座是空的。')}</li>`}</ul></div>
     ${off.length ? `<div class="block"><h3>${T('不在底座上')}</h3><ul class="plain">${off.map(m => row(m, `<button class="line" data-do="put:${m}">${T('放上去')}</button>`)).join('')}</ul></div>` : ''}
     <div class="row-buttons"><button class="main" data-do="view:home">${T('完成')}</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>${T('取消這次調整')}</button><button data-do="layout:default">${knowsPlaces() ? T('照實際位置重排') : T('回到預設')}</button></div>
@@ -2044,6 +2047,7 @@ const DO = {
   setdrop: () => { ui.clearing = { page: pageId(), set: true }; refresh(); $('leaves').querySelector('[data-do="clearno"]')?.focus(); }, setyes: () => { if (ui.clearing?.set) dropSet(); },
   clearno: () => { ui.clearing = null; refresh(); }, clearyes: clearKeys, leafkeys: () => { change(next => { const p = pageOf(next); wayTo(p, 10, 'previous'); wayTo(p, 14, 'next'); }); renderPanel(); toast(T('換頁用的鍵放回左下角和右下角了')); },
   put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
+  contacts: () => { showContacts = !showContacts; refresh(); renderPanel(); },
   base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(T('模組跟著底座一起轉了。{0}', knowsPlaces() ? '' : T('想全部擺正，按「回到預設」'))); } },
   layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? T('已回到調整前的樣子') : knowsPlaces() ? T('已照實際的位置和方向擺好') : T('已回到預設的位置')); }
 };

@@ -207,20 +207,25 @@ The console also contains the works below.
 
 | 素材 / Work | 位置 / Where | 來源 / Source | 授權 / Licence |
 | --- | --- | --- | --- |
-| 模組外殼圖（8 張）/ Module pictures | `app/device/` | HubDeck, https://github.com/Przemotar/hubdeck (`7a93edd`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
-| 底座接口位置與模組形狀 / Contact pads and module shapes | `app/mount.js` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
+| 底座接口位置與模組形狀 / Contact pads and module shapes | `app/device-spec.json`, `app/mount.js`, `crates/hub-modules/src/device_spec.rs` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
 | Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0 與 1.96.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
 
-圖檔與圖示內容沒有修改；圖示由獨立 SVG 檔整理成一個 JavaScript 檔。沒有使用 HubDeck 的程式碼、通訊協定或驅動程式。
-The pictures and icon shapes are unchanged. No HubDeck code, protocol or driver is used.
+裝置向量圖為原創程式化幾何圖形，沒有使用、描摹或嵌入 HubDeck 或原廠圖片。舊的八張圖已移除。Lucide 圖示形狀未修改。
+Device artwork consists of original procedural geometry, without tracing or embedding HubDeck or manufacturer images. The eight old images were removed. Lucide icon shapes are unchanged.
 
-cmh-sdk 的接口位置表改寫成 JavaScript，並只列出完全在底座內的位置。
-The pad table of cmh-sdk is rewritten in JavaScript and limited to places fully on the base.
+外殼尺寸資料來自 APH Networks 2024 年試產機評測：https://aphnetworks.com/reviews/cooler-master-masterhub 。只採用尺寸及連接埠描述等事實資料，沒有複製評測圖片。控制元件位置及 USB-C 座標是未量測的示意幾何，已在共用規格明確標記為未確認。
+Enclosure dimensions are factual data from the APH Networks 2024 pre-production review at the link above. No review images were copied. Authored control geometry and USB-C coordinates are unmeasured and explicitly unconfirmed in the shared specification.
+
+cmh-sdk 的 27 個邏輯接口位置、方向及 hub mount path 改寫至共用 JSON，Rust 引擎與前端共同讀取。P01–P27 是本專案的穩定圖示識別碼，不是硬體位址。前端只提供完全在底座內的位置。
+The 27 logical pads, sides and hub mount paths of cmh-sdk are stored in shared JSON read by Rust and the console. P01–P27 are local diagram IDs, not hardware addresses. The console offers only placements fully on the base.
 
 HubDeck、cmh-sdk、Lucide 與 Cooler Master 都沒有參與或背書本專案。
 This project is not affiliated with or endorsed by HubDeck, cmh-sdk, Lucide or Cooler Master.
 
 ### HubDeck
+
+歷史文件截圖仍包含舊版外殼圖（https://github.com/Przemotar/hubdeck ，版本 `7a93edd`，採 MIT 授權）。現行控制台未載入這些圖。
+Historical documentation screenshots retain earlier module artwork from the revision above under MIT. The current console does not load these images.
 
 ```text
 MIT License
