@@ -89,20 +89,32 @@ for (const [style,{keyFrames,keyDelay,dialFrames,dialDelay}] of Object.entries(M
       if(!frame)assert.deepEqual(part,dialArt(opts));
       assert.deepEqual(part,dialMotion({...opts,frame:frame+dialFrames}));
     }
-    const opts={style,kind:'volume',frame,uid};
+    for(const kind of ['volume','brightness','temperature','usage','quota','reset']){
+    const opts={style,kind,frame,uid};
     check(sceneBack(opts),uid);
     assert.deepEqual(sceneBack(opts),sceneBack({...opts,frame:frame+dialFrames}));
+    }
   }
-  for(let value=0;value<=100;value++){
-    const opts={style,kind:'volume',value,uid};
+  const gestures=new Set();
+  for(const move of ['right','left','press','long','double','hold_right','hold_left']){
+    for(let frame=0;frame<8;frame++){
+      const opts={style,move,frame,uid},part=sceneMove(opts);
+      check(part,uid);
+      assert.deepEqual(sceneMove({...opts,value:85}),part);
+      if(frame===4)gestures.add(part.back);
+    }
+  }
+  assert.equal(gestures.size,7);
+  for(const kind of ['volume','brightness','temperature','usage','quota','reset'])for(let value=0;value<=100;value++){
+    const opts={style,kind,value,uid};
     check(sceneLevel(opts),uid);
     if(value===45)tracks.add(sceneLevel(opts).back);
     for(const run of Object.values(sceneText(opts))){
       assert.ok(run.x>0&&run.x<240&&run.y>0&&run.y<240&&run.maxWidth>0&&run.size>0);
       assert.match(run.fill,/^#[a-f0-9]{6}$/i);
     }
-    if(value%5===0)for(const move of ['right','left','press'])for(let frame=0;frame<8;frame++)check(sceneMove({...opts,move,frame}),uid);
+
   }
 }
-assert.equal(tracks.size,10);
+assert.equal(tracks.size,60);
 console.log('30 dial skins, 186 AI overlays and 10 motion styles checked');
