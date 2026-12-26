@@ -1,7 +1,7 @@
 // node scripts/check-icons.mjs <Chromium executable> [PNG directory]
 // Runs against local modules only. No server, device or running app required.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -116,11 +116,21 @@ function screens() {
       const base = style==='plain'?{defs:'',back:'<rect width="100%" height="100%" fill="#111015"/>'}
         : size===72?valueBack({style,uid}):dialArt({style,kind,uid});
       for (const service of ['', ...Object.keys(AI_MARKS)]) {
-        const mark = service?aiMark({service,style,size,uid}):{defs:'',back:''};
-        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><defs>${base.defs}${mark.defs}</defs>${base.back}${mark.back}</svg>`;
+        const mark = service?aiMark({service,style,size,uid}):null;
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><defs>${base.defs}</defs>${base.back}</svg>`;
         assert.doesNotMatch(svg,/<(?:text|filter|image|foreignObject|script|use|animate)|href=|NaN|undefined/i);
         for (const [,id] of svg.matchAll(/\bid="([^"]+)"/g)) assert.ok(id.startsWith(uid));
-        samples.push({name:[style,kind,service].join('/'),size,ink,soft,svg});
+        samples.push({name:[style,kind,service].join('/'),size,ink,soft,svg,mark});
+      }
+      if(MOTION[style] && size===240) {
+        for(let frame=1;frame<MOTION[style].dialFrames;frame++) {
+          const part=dialMotion({style,kind,frame,uid});
+          const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><defs>${part.defs}</defs>${part.back}</svg>`;
+          for(const service of Object.keys(AI_MARKS)) {
+            const mark=aiMark({service,style,size,uid});
+            samples.push({name:[style,kind,service,frame].join('/'),size,ink,soft,svg,mark});
+          }
+        }
       }
     }
   }
@@ -163,21 +173,40 @@ function frames(style) {
 }
 
 // Test rasterized output including compositing, gradients and antialiasing.
-async function contrast(samples) {
+async function contrast(samples,portraits={}) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d',{willReadFrequently:true});
+  const decoded={};
+  for(const [src,data] of Object.entries(portraits)){
+    const img=new Image();
+    img.src='data:image/webp;base64,'+data;
+    await img.decode();
+    const side=src.endsWith('-144.webp')?144:240;
+    if(img.width!==side||img.height!==side)throw Error(src+' dimensions');
+    canvas.width=canvas.height=side;
+    ctx.drawImage(img,0,0);
+    const bytes=ctx.getImageData(0,0,side,side).data;
+    const alpha=bytes.filter((_,i)=>i%4===3);
+    if(!alpha.includes(0)||!alpha.some(v=>v>=250))throw Error(src+' transparency');
+    decoded[src]=img;
+  }
   const linear = Array.from({length:256},(_,i)=>i<=10?i/3294.6:((i/255+.055)/1.055)**2.4);
   const luminance = (r,g,b)=>.2126*linear[r]+.7152*linear[g]+.0722*linear[b];
   const color = hex=>luminance(...hex.slice(1).match(/../g).map(s=>parseInt(s,16)));
   const ratio = (a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
   let main=Infinity, secondary=Infinity;
   const loops=new Map();
-  for (const {name,size,ink,soft,svg,cycle,runs} of samples) {
+  for (const {name,size,ink,soft,svg,cycle,runs,mark} of samples) {
     canvas.width=canvas.height=size;
     const image = new Image();
     image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
     await image.decode();
     ctx.drawImage(image,0,0);
+    if(mark){
+      ctx.globalAlpha=mark.opacity;
+      ctx.drawImage(decoded[mark.src],0,0,size,size);
+      ctx.globalAlpha=1;
+    }
     const bytes=ctx.getImageData(0,0,size,size).data, a=color(ink), b=color(soft);
     if(cycle) {
       if(!loops.has(cycle))loops.set(cycle,[]);
@@ -257,7 +286,13 @@ try {
     if (reply.error || reply.result.exceptionDetails) throw Error(JSON.stringify(reply));
     return reply.result.result.value;
   }
-  console.log(await evaluate(`(${contrast})(${JSON.stringify(screens())})`));
+  const portraits={};
+  for(const files of Object.values(AI_MARKS))for(const src of Object.values(files)){
+    const bytes=readFileSync(new URL('../app/'+src,import.meta.url));
+    assert.ok(bytes.length<=30000);
+    portraits[src]=bytes.toString('base64');
+  }
+  console.log(await evaluate(`(${contrast})(${JSON.stringify(screens())},${JSON.stringify(portraits)})`));
   for(const style of Object.keys(MOTION)) {
     console.log(style,await evaluate(`(${contrast})(${JSON.stringify(frames(style))})`));
   }

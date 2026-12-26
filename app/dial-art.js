@@ -123,16 +123,15 @@ export const dialArt=({style,kind,uid})=>Object.hasOwn(MOTION,style)
 export const valueBack=({style,uid})=>Object.hasOwn(MOTION,style)
   ?dialMotion({style,kind:'key',uid,frame:0}):surface(style,uid,true,false);
 
-// A writing bubble, a command window and a block lifting off its shadow.
-const mark=d=>`<path fill="currentColor" fill-rule="evenodd" d="${d}"/>`;
+// The renderer loads only bundled portraits, compositing them below text.
+// Keys have dedicated 2x face crops rather than miniature full-body artwork.
+const portrait=service=>({dial:'ai-art/'+service+'-240.webp',key:'ai-art/'+service+'-144.webp'});
 export const AI_MARKS={
-  claude:mark('M1 9Q1 2 9 2H14Q17 2 18 3L15 6H9Q5 6 5 10V12Q5 15 9 15H15Q19 15 19 12V11L23 7V12Q23 19 15 19H12L5 23V18Q1 16 1 12ZM9 13L10 10L19 1Q20 0 22 2L23 3L13 13L9 14Z'),
-  codex:mark('M1 3H23V21H1ZM4 8V18H20V8ZM5 10L7 9L11 13L7 17L5 15L8 13ZM12 15H18V17H12Z'),
-  antigravity:mark('M12 0L22 5L12 10L2 5ZM2 7L11 12V18L2 13ZM13 12L22 7V13L13 18ZM1 15H4V20H1ZM20 15H23V20H20ZM6 22Q12 19 18 22Q12 25 6 22Z')
+  claude:portrait('claude'),codex:portrait('codex'),antigravity:portrait('antigravity')
 };
 export function aiMark({service,style,size}) {
-  if(!Object.hasOwn(AI_MARKS,service)) return {defs:'',back:''};
-  const ink=DIAL_SKINS[style]?.ink??'#f4f1ec';
-  const transform=size===72?'translate(6 6) scale(2.5)':'translate(36 36) scale(7)';
-  return {defs:'',back:group(`color="${ink}" opacity="${size===72 ? .16 : .13}" transform="${transform}"`,AI_MARKS[service])};
+  if(!Object.hasOwn(AI_MARKS,service))return {src:'',opacity:0};
+  const files=AI_MARKS[service],light=DIAL_SKINS[style]?.ink==='#171a28';
+  const opacity=light ? .22 : ['seal','sashiko'].includes(style) ? .14 : .16;
+  return {src:size===72?files.key:files.dial,opacity};
 }

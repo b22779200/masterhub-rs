@@ -28,9 +28,14 @@ console.log(`${count} keys drawn`);
 const { DIAL_SKINS, dialArt, valueBack, AI_MARKS, aiMark } = await import(pathToFileURL(`${process.argv[2]}/dial-art.js`).href);
 assert.deepEqual(Object.keys(DIAL_SKINS).sort(), [...styles].sort());
 assert.deepEqual(Object.keys(AI_MARKS).sort(), ['antigravity','claude','codex']);
-for (const mark of Object.values(AI_MARKS)) {
-  assert.match(mark, /^(?:<path [^>]+\/>)+$/);
-  assert.match(mark, /currentColor/);
+for (const [service,files] of Object.entries(AI_MARKS)) {
+  for(const [role,side] of [['key',144],['dial',240]]){
+    assert.equal(files[role],`ai-art/${service}-${side}.webp`);
+    const data=readFileSync(`${process.argv[2]}/${files[role]}`);
+    assert.ok(data.length<=30000);
+    assert.equal(data.toString('ascii',0,4),'RIFF');
+    assert.equal(data.toString('ascii',8,12),'WEBP');
+  }
 }
 function check(part, uid) {
   assert.ok(part.back && typeof part.defs === 'string');
@@ -55,7 +60,11 @@ for (const style of ARTS) {
     for (const kind of ['gauge','open']) check(dialArt({style,kind,uid}),uid);
     check(valueBack({style,uid}),uid);
   }
-  for (const service of Object.keys(AI_MARKS)) for (const size of [72,240]) check(aiMark({service,style,size,uid}),uid);
+  for (const service of Object.keys(AI_MARKS)) for (const size of [72,240]) {
+    const {src,opacity}=aiMark({service,style,size,uid});
+    assert.equal(src,AI_MARKS[service][size===72?'key':'dial']);
+    assert.ok(opacity>0 && opacity<1);
+  }
 }
 const { MOTION, keyMotion, dialMotion, sceneBack, sceneLevel, sceneText, sceneMove } = await import(pathToFileURL(`${process.argv[2]}/motion-art.js`).href);
 assert.equal(Object.keys(MOTION).length,10);
