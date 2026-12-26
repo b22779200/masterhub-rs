@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.2] - 2026-12-26
+
+The languages have not been looked at on real modules yet, and no native speaker has checked the translations.
+
 ### Added
 - **English, Simplified Chinese, Japanese and German**, besides Traditional Chinese. The program starts in the language of Windows, and a list next to the globe changes it at once: the console, the pictures on keys and dial, the tray menu, messages, the review of an import and the start scripts. Names that the program gave to keys follow; names of the user stay. The choice is kept in `language.json` beside the profiles, not in them.
 - The texts are in `app/lang`, one file for each language ([how to add one](docs/languages.md)). `scripts/check-languages.py` stops a build when a text is missing, unused, or has lost a value.

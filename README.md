@@ -24,7 +24,7 @@ Single windowless background engine decoupled from a zero-install browser UI —
 ## Contents
 
 - [Why It Exists](#why-it-exists)
-- [Feature Showcase (`v0.1.0-preview.1`)](#feature-showcase-v010-preview1)
+- [Feature Showcase (`v0.1.0-preview.2`)](#feature-showcase-v010-preview2)
   - [Visual Magnetic Base & Profiles](#visual-magnetic-base--profiles)
   - [Smart Live Keys & IPS Display Dial](#smart-live-keys--ips-display-dial)
   - [15-Screen Puzzle Wall & Reactive RGB Lights](#15-screen-puzzle-wall--reactive-rgb-lights)
@@ -52,9 +52,9 @@ Hardware desk controllers run in the background all day — they shouldn't eat h
 
 ---
 
-## Feature Showcase (`v0.1.0-preview.1`)
+## Feature Showcase (`v0.1.0-preview.2`)
 
-> Note: All features below reflect the live `v0.1.0-preview.1` implementation, which is in Traditional Chinese only. Versions after it also speak English, Simplified Chinese, Japanese and German: MasterHub follows the language of Windows, and you can choose another one at the top right. See [docs/languages.md](docs/languages.md) to add yours.
+> Note: All features below reflect the live `v0.1.0-preview.2` implementation. The console speaks English, Traditional Chinese, Simplified Chinese, Japanese and German (the pictures show Traditional Chinese): MasterHub follows the language of Windows, and you can choose another one at the top right. See [docs/languages.md](docs/languages.md) to add yours.
 
 ### Visual Magnetic Base & Profiles
 
