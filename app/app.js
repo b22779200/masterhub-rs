@@ -293,8 +293,8 @@ function fillPictures(root) {
 }
 
 /* ---------- frame ---------- */
-const TOOLS = [['page', 'app-window', T('這組按鍵')], ['arrange', 'layout-grid', T('排模組位置')], ['sets', 'layers', T('快速面板')], ['wall', 'video', T('十五屏拼圖牆')], ['rest', 'timer', T('待機畫面')], ['base-light', 'sun', T('底座燈光')], ['bright', 'sun', T('螢幕亮度和方向')], ['links', 'cable', T('連線服務')], ['share', 'download', T('分享與備份')], ['computer', 'settings', T('電腦與引擎')], ['plugin', 'shield', T('檢查外掛清單')], ['later', 'timer', T('還不能用的功能')], ['about', 'check', T('關於')]];
-const HOMES = [['which', 'hand', T('按鍵和旋鈕'), T('點圖上的任何一顆，選它要做的事')], ['select:M131E:0', 'timer', T('螢幕旋鈕顯示什麼'), T('時鐘、音量、正在播的歌、溫度，或你的圖片')], ['base-light', 'sun', T('底座燈光'), T('設定底座燈光顏色，或跟著溫度、音量自動變色')], ['page', 'app-window', T('這組按鍵'), T('改名字、分頁、刪除，或打開某個程式就自動換過來')], ['sets', 'layers', T('快速面板'), T('開發、AI、監控、上班、遊戲，15 顆一次排好；也能存自己的')], ['wall', 'video', T('十五屏拼圖牆'), T('圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流')], ['rest', 'timer', T('待機畫面'), T('停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間')], ['bright', 'sun', T('螢幕亮度和方向'), T('按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗')], ['arrange', 'layout-grid', T('排模組位置'), T('讓圖上的位置和你桌上的一樣')]];
+const TOOLS = [['page', 'app-window', T('這組按鍵')], ['arrange', 'layout-grid', T('排模組位置')], ['sets', 'layers', T('快速面板')], ['wall', 'video', T('十五屏拼圖牆')], ['rest', 'timer', T('待機畫面')], ['base-light', 'sun', T('底座燈光')], ['bright', 'sun', T('螢幕亮度和方向')], ['ai', 'bot', T('AI 額度')], ['links', 'cable', T('連線服務')], ['share', 'download', T('分享與備份')], ['computer', 'settings', T('電腦與引擎')], ['plugin', 'shield', T('檢查外掛清單')], ['later', 'timer', T('還不能用的功能')], ['about', 'check', T('關於')]];
+const HOMES = [['which', 'hand', T('按鍵和旋鈕'), T('點圖上的任何一顆，選它要做的事')], ['select:M131E:0', 'timer', T('螢幕旋鈕顯示什麼'), T('時鐘、音量、正在播的歌、溫度，或你的圖片')], ['base-light', 'sun', T('底座燈光'), T('設定底座燈光顏色，或跟著溫度、音量自動變色')], ['page', 'app-window', T('這組按鍵'), T('改名字、分頁、刪除，或打開某個程式就自動換過來')], ['sets', 'layers', T('快速面板'), T('開發、AI、監控、上班、遊戲，15 顆一次排好；也能存自己的')], ['wall', 'video', T('十五屏拼圖牆'), T('圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流')], ['rest', 'timer', T('待機畫面'), T('停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間')], ['bright', 'sun', T('螢幕亮度和方向'), T('按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗')], ['ai', 'bot', T('AI 額度'), T('登入帳號、選要顯示哪一個、多久更新一次')], ['arrange', 'layout-grid', T('排模組位置'), T('讓圖上的位置和你桌上的一樣')]];
 function refresh() {
   $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
@@ -350,7 +350,7 @@ function renderPanel(top = false) {
   else {
     const active = document.activeElement, focus = active?.closest('#dynamic') && (active.dataset.do ? `[data-do="${CSS.escape(active.dataset.do)}"]` : active.dataset.field ? `[data-field="${active.dataset.field}"]` : '');
     const scroll = $('panel').scrollTop, box = $('dynamic');
-    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, empty: renderEmpty, arrange: renderArrange, module: renderModule, wall: renderWall, rest: renderRest, bright: renderBright, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
+    if (trying()) renderTry(box); else ({ control: renderControl, which: renderWhich, sets: renderSets, empty: renderEmpty, arrange: renderArrange, module: renderModule, wall: renderWall, rest: renderRest, bright: renderBright, ai: renderAi, 'base-light': renderBaseLight }[ui.view] || renderHome)(box);
     fillPictures(box); $('panel').scrollTop = scroll;
     if (focus) box.querySelector(focus)?.focus({ preventScroll: true });
   }
@@ -365,8 +365,6 @@ const ownPicture = b => images.get(b?.picture) ? b.picture : '';
 const shownIn = faces => slot => { const one = faces?.find(f => f.slot === slot); return one ? values.get(valueName(one.face)) || 'dark' : undefined; };
 /** The values that can be chosen in the panel now, or that the quick panels there show. */
 const choiceFaces = () => trying() ? [] : ui.view === 'control' && (ui.side === 'face' && ui.sel?.startsWith('M4315') || ui.sel === 'M131E:0') ? KEY_FACES.map(([face]) => ({ face })) : ui.view !== 'sets' ? [] : ui.trial ? ui.trial.key_faces : [...PANELS.flatMap(p => panelKeys(p).key_faces), ...(config.panels || []).flatMap(p => p.key_faces || [])];
-/** What starts Orca on this computer, or undefined. */
-const orcaProgram = async () => { await quietly(loadApps()); return apps?.find(app => app.name.trim().toLowerCase() === 'orca')?.program; };
 function renderSets(box) {
   if (ui.trial) return renderTrial(box);
   const row = (go, name, hint, bindings, faces) => `<button class="set" data-do="${go}">${miniDeck(bindings, shownIn(faces), ownPicture)}<span><b>${esc(name)}</b><small>${esc(hint)}</small></span></button>`, mine = config.panels || [];
@@ -401,8 +399,8 @@ function wayTo(p, slot, go) {
   const taken = mine.length || p.key_faces?.some(f => f.slot === slot); if (mine.some(b => b.gesture === 'long_press')) return;
   p.bindings.push({ model: 'M4315', control_index: slot, ...taken ? { gesture: 'long_press' } : {}, label: short, action: action(), awaiting_import_consent: false });
 }
-async function putPanel(adds) {
-  const { trial } = ui, at = config.active_profile_id; await trial.ready; if (ui.trial !== trial || at !== config.active_profile_id) return;
+function putPanel(adds) {
+  const { trial } = ui;
   const { name, bindings, key_faces } = trial, pages = pagesOf(config, config.active_profile_id), set = setOf(config, config.active_profile_id); if (adds && pages.length >= MAX_PAGES) return;
   const fill = p => { p.bindings = [...p.bindings.filter(b => b.model !== 'M4315'), ...structuredClone(bindings)]; if (key_faces.length) p.key_faces = structuredClone(key_faces); else delete p.key_faces; };
   let number = pages.length + 1; while (config.profiles.some(p => p.id === `${set}-${number}`)) number++;
@@ -504,6 +502,46 @@ function keyChoice(id) {
   const now = valueOf(id), b = find(id);
   return `<div class="block"><h3>${T('平常顯示什麼？')}</h3><button class="now" data-do="face:" aria-pressed="${!now}">${b ? chip(b, 42, null, pictureOf(id)) : `<span class="blank">${icon('image', 20)}</span>`}<span>${T('<b>動作的圖示或自己的圖片</b>')}<small>${now ? T('不顯示數值，換回圖示') : b ? T('現在用的是這個，圖片在下面改') : T('先選「按一下做什麼」，就會有圖示')}</small></span></button>${faceTiles('face', now, KEY_FACES)}<p class="soft">${T('數值會一直顯示在這顆鍵上，按下去還是做原本設定的事。讀不到的會顯示「--」；AI 額度大約五分鐘更新一次。')}</p>${now === 'weather' ? weatherBox() : ''}</div>`;
 }
+/* ---------- AI accounts ---------- */
+/** What the engine knows of the accounts; `aiAdding`: the service for which an account is being added. `aiDropping`: the account that may be removed. */
+let ai, aiAdding = null, aiDropping = null;
+const AI = [['claude', 'Claude', 'Claude Code', 'https://code.claude.com/docs/en/setup'], ['codex', 'Codex', 'Codex CLI', 'https://github.com/openai/codex'], ['antigravity', T('反重力'), 'Antigravity CLI', 'https://antigravity.google/docs/cli']];
+async function loadAi() { showAi(await api('ai')); }
+function showAi(next) { const changed = JSON.stringify(next) !== JSON.stringify(ai); ai = next; if (changed && ui.view === 'ai' && !trying() && !document.activeElement?.closest('#ai-new')) renderPanel(); }
+/** Changes something and shows what became of it. */
+async function askAi(path, method, body) { try { showAi(await api(path, method, body)); return true; } catch (error) { toast(error.detail || error.message); return false; } }
+setInterval(() => { if (ui.view === 'ai' && connected && !document.hidden && !trying()) quietly(loadAi()); }, 3000);
+function renderAi(box) {
+  if (!ai) { box.innerHTML = head(T('AI 額度'), T('正在讀…')); return; }
+  const wait = n => n ? T('每 {0} 分鐘', n) : T('只在我按「現在更新」時'), busy = ai.accounts.some(a => a.signing_in);
+  const limit = (word, one) => `<div><span>${word}</span><b>${one ? `${one.left}%` : '--'}</b><progress max="100" value="${one?.left ?? 0}" aria-label="${word}"></progress><small>${one?.resets ? T('{0} 重置', one.resets) : ''}</small></div>`;
+  const account = (service, program, a) => {
+    const usual = a.id === 0, on = ai.shown[service] === a.id, many = ai.accounts.filter(b => b.service === service).length > 1, go = `${service}:${a.id}`;
+    const wrong = { missing: T('這台電腦還沒安裝 {0}。', program), signed_out: T('還沒登入。'), too_old: T('這個版本的 {0} 不能查額度，請先更新它。', program), failed: T('剛才查不到，等一下會再試。'), unknown: T('還沒查過。') }[a.state] || '';
+    return `<div class="account"><h4>${esc(usual ? T('電腦上原本的帳號') : a.name)}${on && many ? `<em>${T('顯示這個')}</em>` : ''}</h4>
+      ${a.usage ? `<div class="limits">${limit(T('5 小時剩餘'), a.usage.session)}${limit(T('本週剩餘'), a.usage.week)}</div>` : ''}
+      <p class="soft">${a.signing_in ? T('請在打開的視窗和瀏覽器完成登入，完成後會自動更新。') : wrong}${a.at ? T('{0} 更新', a.at) : ''}</p>
+      ${aiDropping === go ? `<div class="tip" role="alert"><p>${a.own ? T('移除「{0}」？會從這裡登出，要用時再登入一次。', esc(a.name)) : T('移除「{0}」？只是不再顯示，那個資料夾和登入都不會動。', esc(a.name))}</p><div class="row-buttons"><button class="danger" data-do="aidropnow:${go}">${T('移除')}</button><button data-do="aikeep">${T('留著')}</button></div></div>` : `<div class="row-buttons">${many && !on ? `<button data-do="aishow:${go}">${T('改成顯示這個')}</button>` : ''}${a.state === 'signed_out' && !a.signing_in ? `<button data-do="aisignin:${go}" ${busy ? 'disabled' : ''}>${T('登入')}</button>` : ''}${usual ? '' : `<button class="danger" data-do="aidrop:${go}">${T('移除')}</button>`}</div>`}</div>`;
+  };
+  const adding = service => `<form id="ai-new" data-service="${service}"><label class="field">${T('這個帳號叫什麼？')}<input id="ai-name" maxlength="40" autocomplete="off" placeholder="${T('例如：公司')}"></label><details><summary>${T('已經有登入好的資料夾')}</summary><label class="field">${T('資料夾的完整位置')}<input id="ai-folder" autocomplete="off" spellcheck="false"></label><p class="soft">${T('給同時用好幾個帳號的人。填了就直接用那個資料夾，不必再登入；移除時也不會動到它。')}</p></details><div class="row-buttons"><button class="main">${T('加入')}</button><button type="button" data-do="aicancel">${T('取消')}</button></div></form>`;
+  box.innerHTML = head(T('AI 額度'), T('直接問每一家的官方程式，還剩多少額度。')) + `<div class="card"><h3>${T('多久更新一次？')}</h3><label class="field">${T('更新頻率')}<select id="ai-minutes">${ai.paces.map(n => `<option value="${n}" ${n === ai.minutes ? 'selected' : ''}>${wait(n)}</option>`).join('')}</select></label><p class="soft">${T('只有按鍵、旋鈕或這一頁正在顯示時才會查。反重力最快 2 分鐘一次；查不到時會越隔越久再試。')}</p><div class="row-buttons"><button data-do="airefresh">${icon('refresh-cw', 17)}${T('現在更新')}</button></div></div>` +
+    AI.map(([service, name, program, site]) => { const mine = ai.accounts.filter(a => a.service === service), on = ai.on[service]; return `<div class="card"><h3>${name}</h3><label class="check"><input type="checkbox" role="switch" data-ai="${service}" ${on ? 'checked' : ''}>${T('查這一家的額度')}</label>
+      ${on ? mine.map(a => account(service, program, a)).join('') : ''}${on && mine.some(a => a.state === 'missing') ? `<p class="tip"><a href="${site}" target="_blank" rel="noopener noreferrer">${T('看怎麼安裝 {0}', program)}</a></p>` : ''}
+      ${!on ? '' : service === 'antigravity' ? `<p class="soft">${T('反重力目前只能用一個帳號。')}</p>` : aiAdding === service ? adding(service) : `<div class="row-buttons"><button data-do="aiadd:${service}">${icon('plus', 16)}${T('加入另一個帳號')}</button></div>`}</div>`; }).join('') +
+    `<p class="tip">${T('登入都在官方程式裡完成，MasterHub 看不到也不會保存你的密碼和登入憑證。')}</p>`;
+}
+document.addEventListener('change', event => {
+  const { target } = event, { ai: service } = target.dataset;
+  if (service) askAi('ai', 'PUT', { on: { [service]: target.checked } }).then(done => { if (!done) target.checked = !target.checked; });
+  if (target.id === 'ai-minutes') askAi('ai', 'PUT', { minutes: Number(target.value) });
+});
+document.addEventListener('submit', async event => {
+  if (event.target.id !== 'ai-new') return;
+  event.preventDefault(); const { service } = event.target.dataset, folder = $('ai-folder').value.trim();
+  if (!await askAi('ai/accounts', 'POST', { service, name: $('ai-name').value.trim(), ...folder ? { folder } : {} })) return;
+  const id = ai.added; aiAdding = null; if (!folder) await askAi('ai/accounts/sign-in', 'POST', { service, id }); renderPanel();
+});
+
 /** Which place the weather is for. Nothing is asked from the internet before there is one. */
 function weatherBox() {
   if (weather === undefined) { quietly(loadWeather()); return `<div class="card"><h3>${T('哪裡的天氣？')}</h3><p>${T('正在讀…')}</p></div>`; }
@@ -1953,7 +1991,7 @@ function goTo(view) {
   if (trying()) setMode('edit');
   closeCut();
   Object.assign(ui, { view, picking: false, placing: null, ask: null, pending: null, step: null, swap: null, query: '', clearing: null, trial: null, naming: null });
-  refresh(); renderPanel(true); if (view === 'control') quietly(freshChoices()); if (view === 'sets') loadValues(true).then(() => { if (ui.view === 'sets' && !ui.trial && document.activeElement?.id !== 'panel-name') renderPanel(); }).catch(() => {}); if (view === 'about') loadNotice(); if (view === 'share') loadStates(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
+  refresh(); renderPanel(true); if (view === 'control') quietly(freshChoices()); if (view === 'sets') loadValues(true).then(() => { if (ui.view === 'sets' && !ui.trial && document.activeElement?.id !== 'panel-name') renderPanel(); }).catch(() => {}); if (view === 'about') loadNotice(); if (view === 'ai') quietly(loadAi()); if (view === 'share') loadStates(); if (view === 'wall') quietly(loadWall()); if (view === 'bright') quietly(loadBright());
 }
 const DO = {
   view: view => { goTo(view); ($('tools').hidden ? $('dynamic') : $('tools')).querySelector('section:not([hidden]) h2, header h2')?.focus({ preventScroll: true }); },
@@ -1985,13 +2023,19 @@ const DO = {
   marquee: speed => { change(next => { const p = pageOf(next); if (speed === 'normal') delete p.marquee_speed; else p.marquee_speed = speed; }); renderPanel(); },
   leaf: id => { if (trying()) { ui.tryPage = id; refresh(); } else if (id !== config.active_profile_id) { closeCut(); ui.pending = null; ui.step = null; ui.picking = false; config.active_profile_id = id; manualPage = true; typingKey = null; queueSave(); refresh(); renderPanel(); refreshValues(); } }, leafadd: addLeaf, leafdrop: dropLeaf,
   picturn: (model, turns) => { change(next => { const others = (next.picture_turns || []).filter(t => t.model !== model); next.picture_turns = turns === 'auto' ? others : [...others, { model, turns: Number(turns) }]; if (!next.picture_turns.length) delete next.picture_turns; }); renderPanel(); toast(turns === 'auto' ? T('圖片的方向改回自動了') : T('裝置上的圖改成轉 {0} 度了', turns * 90)); },
+  airefresh: async () => { if (await askAi('ai/refresh', 'POST')) toast(T('正在更新，幾秒後就會顯示')); },
+  aiadd: service => { aiAdding = service; renderPanel(); $('ai-name')?.focus(); }, aicancel: () => { aiAdding = null; renderPanel(); },
+  aishow: (service, id) => askAi('ai', 'PUT', { shown: { [service]: Number(id) } }),
+  aisignin: (service, id) => askAi('ai/accounts/sign-in', 'POST', { service, id: Number(id) }),
+  aidrop: (service, id) => { aiDropping = `${service}:${id}`; renderPanel(); $('dynamic').querySelector('[data-do^="aidropnow"]')?.focus(); }, aikeep: () => { aiDropping = null; renderPanel(); },
+  aidropnow: async (service, id) => { aiDropping = null; if (await askAi('ai/accounts/remove', 'POST', { service, id: Number(id) })) toast(T('移除了')); renderPanel(); },
   weatherfind: async () => { const name = $('weather-name').value.trim(); if (!name) return; try { found = (await api('weather/search', 'POST', { name })).places; } catch (error) { toast(error.detail || error.message); } renderPanel(); if ($('weather-name')) $('weather-name').value = name; },
   weatherpick: i => { const { name, latitude, longitude } = found[i]; setWeather({ name, latitude, longitude }); },
   style: (key, value) => setStyle(key, value), unstyle: () => { change(next => editBinding(next, ui.sel, b => { delete b.style; })); renderPanel(); },
   styleall: () => { const { back, size, place } = find(ui.sel)?.style || {}; change(next => { for (const b of pageOf(next).bindings) if (b.model === 'M4315') { const style = { ...b.style?.icon ? { icon: b.style.icon } : {}, ...back ? { back } : {}, ...size ? { size } : {}, ...place ? { place } : {} }; if (hasStyle(style)) b.style = style; else delete b.style; } }); renderPanel(); toast(T('這一頁每顆都一樣了，按「復原」可以改回來')); },
   side: side => { closeCut(); Object.assign(ui, { side, picking: false, pending: null, step: null, swap: null, query: '' }); renderPanel(); quietly(freshChoices()); },
   face: async face => {
-    const id = ui.sel, { index } = parseCid(id), at = pageId(), use = face && !page().bindings.some(b => b.model === 'M4315' && b.control_index === index) && faceAction(face, await orcaProgram()); if (at !== pageId() || id !== ui.sel) return;
+    const id = ui.sel, { index } = parseCid(id), use = face && !page().bindings.some(b => b.model === 'M4315' && b.control_index === index) && faceAction(face);
     closeCut(); change(next => { const p = pageOf(next), faces = withFace(p.key_faces, index, face); if (faces.length) p.key_faces = faces; else delete p.key_faces; if (use) p.bindings.push({ model: 'M4315', control_index: index, ...use, awaiting_import_consent: false }); });
     renderPanel(); refreshValues(); if (use) toast(T('按下去會做「{0}」，不喜歡可以在「按一下做什麼」換掉', use.label));
   },
@@ -2037,8 +2081,7 @@ const DO = {
   halt: async () => { try { await api('play/stop', 'POST', {}); } catch { /* engineDown has said so */ } pollActivity(); },
   single: () => { const first = find(acting()).action.steps.find(s => s.action)?.action; ui.step = null; if (!first) return DO.repick(); const keep = awaiting(find(acting())); bind(acting(), first); if (keep) editBinding(config, acting(), b => { b.awaiting_import_consent = true; }); renderPanel(); },
   set: i => tryOn({ ...SETS[i], bindings: setBindings(SETS[i]), key_faces: SETS[i].faces || [] }),
-  // Shown at once; which program Orca is follows, and nothing is put on the keys before that.
-  panel: i => { const trial = { ...PANELS[i], ...panelKeys(PANELS[i]) }; trial.ready = orcaProgram().then(orca => { Object.assign(trial, panelKeys(PANELS[i], orca)); if (orca && ui.trial === trial) renderPanel(); }); tryOn(trial); },
+  panel: i => tryOn({ ...PANELS[i], ...panelKeys(PANELS[i]) }),
   mine: id => { const own = config.panels.find(p => p.id === id); tryOn({ ...structuredClone(own), hint: T('你自己存的面板'), key_faces: own.key_faces || [] }); },
   trialback: () => { ui.trial = null; ui.naming = null; renderPanel(true); }, trialover: () => putPanel(false), trialadd: () => putPanel(true), panelsave: savePanel,
   panelname: id => { const own = config.panels.find(p => p.id === id), name = $('panel-name').value.trim(); if (!name) return; change(next => { next.panels.find(p => p.id === id).name = name; }); ui.trial.name = name; ui.naming = null; renderPanel(); toast(T('改名成「{0}」了', own.name)); },

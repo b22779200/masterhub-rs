@@ -410,28 +410,29 @@ export const SETS = [
   { name: Tk('簡報'), hint: T('PowerPoint 快速鍵：換頁、黑畫面、雷射筆和碼表'), keys: [H(Tk('上一張'), 'arrow-left', 'PageUp'), H(Tk('下一張'), 'arrow-right', 'PageDown'), H(Tk('從頭播'), 'presentation', 'F5'), H(Tk('從這張播'), 'circle-play', 'Shift', 'F5'), H(Tk('結束'), 'x', 'Esc'), H(Tk('黑畫面'), 'moon', 'B'), H(Tk('白畫面'), 'sun', 'W'), H(Tk('雷射筆'), 'pointer', 'Ctrl', 'L'), H(Tk('畫筆'), 'pen-line', 'Ctrl', 'P'), H(Tk('清掉筆跡'), 'eraser', 'E'), K('stopwatch'), K('mic'), K('mute'), K('quieter'), K('louder')] },
   { name: Tk('看影片'), hint: T('播放、快轉、全螢幕、字幕和常用影音網站'), keys: [H(Tk('倒退'), 'rewind', 'Left'), K('play'), H(Tk('快轉'), 'fast-forward', 'Right'), H(Tk('全螢幕'), 'maximize', 'F'), H(Tk('離開全螢幕'), 'minimize', 'Esc'), K('prev'), K('next'), H(Tk('字幕'), 'captions', 'C'), K('dimmer'), K('brighter'), K('mute'), K('quieter'), K('louder'), web('YouTube', 'https://www.youtube.com', 'tv'), web('Netflix', 'https://www.netflix.com', 'film')] }
 ];
-/** What a key that shows this value does when it is pressed, unless the user has chosen something: it opens where there is more about it. `orca`: what starts Orca, if it is installed. */
-export function faceAction(face, orca) {
+/** What a key that shows this value does when it is pressed, unless the user has chosen something: it opens where there is more about it. */
+export function faceAction(face) {
   if (/^(cpu|gpu)_|^(memory|download|upload)$/.test(face)) return { label: Tk('工作管理員'), action: hotkey('Ctrl', 'Shift', 'Esc') };
-  if (/^(claude|codex|antigravity)/.test(face)) return orca ? { label: Tk('打開 Orca'), action: { type: 'launch_app', program: orca, args: [] } } : null;
+  if (face.startsWith('claude')) return web(Tk('Claude 用量'), 'https://claude.ai/settings/usage');
+  if (face.startsWith('codex')) return web(Tk('Codex 用量'), 'https://chatgpt.com/settings/usage?tab=overview');
   return { disk_free: { label: Tk('檔案總管'), action: hotkey('Win', 'E') }, volume: K('mute'), date: web(Tk('行事曆'), 'https://calendar.google.com'), weather: web(Tk('氣象署'), 'https://www.cwa.gov.tw/') }[face] || null;
 }
 /* ---------- quick panels: all 15 keys at once, some of which show a value ---------- */
-const say = (label, text) => ({ label, action: { type: 'type_text', text } }), ORCA = 'orca';
+const say = (label, text) => ({ label, action: { type: 'type_text', text } });
 const SOUND = [K('mute'), K('quieter'), K('louder')];
-/** A cell is a value, a key, or the program Orca. */
+/** A cell is a value or a key. */
 export const PANELS = [
   { name: Tk('開發'), hint: T('AI 額度、AI 狀態、電腦使用率，和 VS Code 常用鍵'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'clock', 'claude', 'codex', 'cpu_load', 'gpu_load', 'memory', H(Tk('終端機'), 'square-terminal', 'Ctrl', '`'), H(Tk('全部搜尋'), 'search', 'Ctrl', 'Shift', 'F'), H(Tk('執行'), 'bug', 'F5'), H(Tk('存檔'), 'save', 'Ctrl', 'S'), K('undo')] },
-  { name: Tk('AI 工作台'), hint: T('三家 AI 的額度和狀態、打開 Orca、常用提示詞'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage', 'claude', 'codex', ORCA, K('mic'), K('shot'), say(Tk('先講計畫'), T('請先說明你打算怎麼做，等我同意再動手。')), say(Tk('檢查一遍'), T('請把剛才的修改從頭檢查一遍，列出問題和風險。')), say(Tk('講重點'), T('請用白話、簡短的繁體中文告訴我目前進度和下一步。')), K('copy'), K('paste')] },
+  { name: Tk('AI 工作台'), hint: T('三家 AI 的額度和狀態、常用提示詞'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage', 'claude', 'codex', web('Claude', 'https://claude.ai', 'bot'), K('mic'), K('shot'), say(Tk('先講計畫'), T('請先說明你打算怎麼做，等我同意再動手。')), say(Tk('檢查一遍'), T('請把剛才的修改從頭檢查一遍，列出問題和風險。')), say(Tk('講重點'), T('請用白話、簡短的繁體中文告訴我目前進度和下一步。')), K('copy'), K('paste')] },
   { name: Tk('電腦監控'), hint: T('溫度、使用率、網速、硬碟和天氣'), cells: ['cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'download', 'upload', 'disk_free', 'clock', 'weather', H(Tk('工作管理員'), 'monitor', 'Ctrl', 'Shift', 'Esc'), K('shot'), ...SOUND] },
   { name: Tk('上班'), hint: T('日期、天氣、行事曆、信箱、番茄鐘和開會用的鍵'), cells: ['date', 'clock', 'weather', web(Tk('行事曆'), 'https://calendar.google.com', 'calendar'), web(Tk('信箱'), 'https://mail.google.com', 'mail'), K('copy'), K('paste'), K('shot'), H(Tk('換視窗'), 'app-window', 'Alt', 'Tab'), H(Tk('顯示桌面'), 'monitor', 'Win', 'D'), K('timer', Tk('番茄鐘')), K('mic'), ...SOUND] },
   { name: Tk('遊戲'), hint: T('溫度、使用率、聲音、截圖、音樂和碼表'), cells: ['cpu_temperature', 'gpu_temperature', 'cpu_load', 'gpu_load', 'clock', K('mic'), ...SOUND, K('swap-output'), K('shot'), K('prev'), K('play'), K('next'), K('stopwatch')] },
   { name: Tk('資訊看板'), hint: T('15 顆全部拿來看：時間、天氣、電腦和 AI 額度'), cells: ['clock', 'date', 'weather', 'volume', 'disk_free', 'cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage'] }
 ];
 /** The keys and the values of a quick panel, as a page has them. */
-export function panelKeys({ cells }, orca) {
-  const key = cell => cell === ORCA ? { label: Tk('打開 Orca'), style: { icon: 'bot' }, action: { type: 'launch_app', program: orca || '', args: [] } } : typeof cell === 'string' ? faceAction(cell, orca) : cell;
-  return { bindings: cells.flatMap((cell, control_index) => { const own = key(cell); return own ? [{ model: 'M4315', control_index, ...structuredClone(own), awaiting_import_consent: false }] : []; }), key_faces: cells.flatMap((cell, slot) => typeof cell === 'string' && cell !== ORCA ? [{ slot, face: cell }] : []) };
+export function panelKeys({ cells }) {
+  const key = cell => typeof cell === 'string' ? faceAction(cell) : cell;
+  return { bindings: cells.flatMap((cell, control_index) => { const own = key(cell); return own ? [{ model: 'M4315', control_index, ...structuredClone(own), awaiting_import_consent: false }] : []; }), key_faces: cells.flatMap((cell, slot) => typeof cell === 'string' ? [{ slot, face: cell }] : []) };
 }
 export const faceName = face => FACES.find(([kind]) => kind === face)?.[1] || '';
 export const MOST_PANELS = 30;

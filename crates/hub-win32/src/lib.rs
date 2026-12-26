@@ -13,6 +13,7 @@ pub mod brightness;
 pub mod coexistence;
 pub mod console;
 pub mod foreground;
+pub mod helper;
 pub mod hid;
 pub mod input;
 pub mod keys;

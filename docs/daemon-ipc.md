@@ -67,6 +67,11 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `PUT /api/brightness/modules` | 欄位同上；亮度 1 到 100，`dim_after_seconds` 為 `null` 或 10 到 86,400。存在設定檔旁的 `backlight.json` |
 | `POST /api/brightness/computer` | `{"level":60}`，所有螢幕一起調，最低 5；沒有螢幕可調回傳 422 |
 | `PUT /api/brightness/away` | `{"on":true}`，電腦鎖定、關螢幕或睡眠時，裝置的螢幕和燈是否一起關 |
+| `GET /api/ai` | AI 額度：`minutes`、`paces`、`on`、`shown`（每家顯示哪個帳號的 `id`）與 `accounts`（`service`、`id`、`name`、`own`、`state`、`usage`、`at`、`signing_in`）。`id` 為 0 是官方程式原本的帳號。`state` 是 `unknown`、`fine`、`missing`、`signed_out`、`too_old`、`failed`。不回傳資料夾位置 |
+| `PUT /api/ai` | 只改有寫的：`{"minutes":5,"on":{"codex":true},"shown":{"claude":1}}`；`minutes` 要在 `paces` 裡，0 是只在要求時更新。存在設定檔旁的 `ai-accounts.json` |
+| `POST /api/ai/refresh` | 馬上再問一次；15 秒內問過的不重複，反重力是 2 分鐘 |
+| `POST /api/ai/accounts` | `{"service","name","folder"}`，加入帳號，回傳另有 `added`；`folder` 可不填，填了就用那個已經登入的資料夾 |
+| `POST /api/ai/accounts/sign-in`、`remove` | `{"service","id"}`。登入會打開官方程式的視窗，15 分鐘沒完成或引擎關閉就收掉；移除自己建立的帳號會先登出再刪掉它的資料夾（在 `ai-accounts/`，裡面有 `masterhub-account.txt` 標記、而且不是連結才刪），使用者指定的資料夾不動 |
 | `GET /api/weather`、`PUT /api/weather` | 天氣的地點；`{"place":{"name","latitude","longitude"}}` 或 `{"place":null}`。沒有地點就不連網；存在設定檔旁的 `weather.json` |
 | `POST /api/weather/search` | `{"name":"…"}`，向 Open-Meteo 查地點 |
 | `GET /api/live-state` | 音量、最高溫度、計時器與正在播放的歌，供頁面預覽 |
@@ -84,7 +89,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `POST /api/simulate/event` | 虛擬事件，單動作或多動作；回傳逐步 `steps`；原生模式回傳 `409` |
 | `POST /api/simulate/foreground` | `{ "process_name": "obs64.exe" }`、`{ "process_name": null }` 或 JSON `null`；回傳 `active_profile_id` 與 `switched`；原生模式回傳 `409` |
 | `POST /api/config/import` | 舊版相容 API，載入完整設定並重新計算匯入同意旗標，會替換整份設定；控制台社群匯入改用上面的兩階段流程 |
-| `OPTIONS /api/*` | localhost / 127.0.0.1 的 CORS 預檢 |
+| `OPTIONS /api/*` | 引擎自己頁面的 CORS 預檢 |
 
 `PUT` 需送回最近讀取的 `revision`；伺服器成功存檔後遞增，舊 revision 回傳 `409`，避免多視窗互相覆寫。無效 schema、重複設定頁、重複控制鈕或超出模組範圍的索引回傳 `400`。存檔失敗時回傳 `500` 並保留原本執行中的設定。原子替換與上一版備份沿用 `AtomicProfileStore`。
 
@@ -233,7 +238,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB、待轉換影片每段 2 MiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，連線會保持開啟，供瀏覽器重複使用；60 秒沒有新請求，或請求帶有 `Connection: close` 就關閉，同時最多 64 條。還沒送出請求的連線不會擋住別人，送到一半的慢速請求仍可能短暫延遲其他連線。
 
-只接受實際 loopback Host，CORS 只回覆明確的 `http(s)://localhost[:port]` 或 `http(s)://127.0.0.1[:port]` 來源；拒絕 `null`、任意網域及 localhost 偽裝後綴。寫入需要 `application/json`。不帶 Origin 的本機 CLI 可呼叫，沒有遠端驗證或權限管理；本機可信程式可管理設定。頁面附 CSP，禁止外部腳本及被第三方頁面嵌入。
+只接受實際 loopback Host，來源只接受引擎自己的頁面，也就是 `http://localhost` 或 `http://127.0.0.1` 加上引擎目前的埠；同一台電腦上其他埠的網頁、`null`、任意網域及 localhost 偽裝後綴都拒絕。寫入需要 `application/json`。不帶 Origin 的本機 CLI 可呼叫，沒有遠端驗證或權限管理；本機可信程式可管理設定。頁面附 CSP，禁止外部腳本及被第三方頁面嵌入。
 
 匯出現在會巡覽全部字串與物件鍵，包含設定頁名稱、控制鈕標籤、序列名稱、每個動作的字串與巢狀擴充資料，沿用 `hub_macros::scrub_user_paths` 去除 Windows、macOS、Linux 使用者家目錄中的名稱。一般 http(s) 網址保留原樣；自由文字若含非路徑的個資仍需分享前檢視。高風險動作會重設匯入同意狀態，匯出不修改執行中的設定。
 
