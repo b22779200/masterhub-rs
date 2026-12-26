@@ -180,7 +180,7 @@ export function dialMotion({style,kind='gauge',frame=0,uid}) {
   // The ornament itself loses intensity towards the reading area. No panel.
   const rim=id+'-rim';
   const mask='<mask id="'+rim+'-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="240" height="240">'+
-    fade(.055,cover(snow))+path('M0 0H240V240H0ZM26 28V212H214V28Z',snow)+'</mask>';
+    fade(.055,cover(snow))+path('M0 0H240V240H0ZM14 55Q37 120 14 185L55 224Q120 201 185 224L226 185Q203 120 226 55L185 16Q120 39 55 16Z',snow)+'</mask>';
   return {defs:defs+mask,back:group('clip-path="url(#'+id+')"',cover(base)+group('mask="url(#'+rim+'-mask)"',fade(dial ? .79 : 1,h)))};
 
 }
@@ -292,8 +292,11 @@ export function sceneText({style,kind='volume',value}){
   const run=(x,y,maxWidth,size,fill,anchor='middle')=>({x,y:num(y),maxWidth,size,fill,anchor});
   if(kind!=='volume'){
     const day=light(style);
-    return {number:run(120,182,134,kind==='reset'?34:42,day?deep:snow),
-      label:run(120,205,86,18,day?'#293049':'#ffedd9')};
+    const ink=day?deep:snow, soft=day?'#293049':'#ffedd9';
+    const compact=['equalizer','starpath','surge'].includes(style);
+    const x={escapement:131,flight:107,bloom:118,reel:124}[style]??120;
+    if(compact)return {number:run(101,184,108,kind==='reset'?29:40,ink),label:run(177,183,40,16,soft)};
+    return {number:run(x,182,132,kind==='reset'?34:42,ink),label:run(x,205,86,18,soft)};
   }
   const layout={
     latchlive:[run(120,184,132,47,cream),run(120,207,69,18,gold)],
@@ -356,7 +359,9 @@ function reading(style,kind,p,grad){
   const lamp=grad([snow,'#ffe362','#ff754d'],true);
   const disc=(x,y,r)=>move(x,y,rays(12,r+4,3+11*p,3,cream,29*p)+dot(0,0,r,lamp));
   const fire=(x,y,z)=>move(x,y,scale(z,z,path('M0 0Q-28 -9 -13 -42L-8 -27Q7 -41 1 -65Q36 -17 12 -4Z',hot)+path('M0 0Q-11 -11 4 -31Q18 -9 0 0',cream)));
-  const stress=()=>p>.65?times(7,i=>fire(39+i*27,142,(p-.65)*(2+i%3))):'';
+  const strain=Math.max(0,(p-.65)/.35);
+  const steam=(x,y)=>times(3,i=>fade(strain,line('M'+xy(x+16*i,y)+'q-17 -15 0 -25t0 -22',4,cream)));
+  const sparks=(x,y)=>move(x,y,rotate(23*p,rays(11,28,27*strain,3,gold)));
   const bank=(n,fn)=>times(n,i=>fn(i,Math.min(1,Math.max(0,n*p-i))));
   const minute=(x,y,r,a)=>move(x,y,ring(0,0,r,4,metal)+rays(12,r-6,5,2,gold)+rotate(a,line('M0 0V-'+num(r*.74),4,day?deep:cream))+dot(0,0,5,'#f15b4d'));
   const film=(y)=>rect(0,y,240,30,'#301e32')+times(17,i=>rect(15*i,y+3,9,4,cream)+rect(15*i,y+23,9,4,cream));
@@ -366,8 +371,8 @@ function reading(style,kind,p,grad){
   const stage={
     latchlive:{
       brightness:()=>move(120,84,rotate(p*45,rays(8,17+34*p,14+19*p,7,metal)+glint(0,0,27+56*p,gold)+glint(0,0,14+44*p,cream))),
-      temperature:()=>stress()+move(120,93,lock(1-p,4))+fire(120,122,1.66*p),
-      usage:()=>bank(7,(i,q)=>move(28+31*i,121-67*q,rotate((i%2?1:-1)*25*q,lock(1-q,1.44))))+stress(),
+      temperature:()=>sparks(120,88)+move(120,93,lock(1-p,4))+fire(120,122,1.66*p),
+      usage:()=>bank(7,(i,q)=>move(28+31*i,121-67*q,rotate((i%2?1:-1)*25*q,lock(1-q,1.44))))+glint(120,99,40*strain,cream),
       quota:()=>bank(8,(i,q)=>move(split(i),52+25*(i%4),rotate(45,rect(-10,-10,20,20,'#544160')+fade(q,rect(-10,-10,20,20,metal))))+glint(split(i),52+25*(i%4),4+9*q,reserve)),
       reset:()=>atEdge(i=>move(0,23-56*p,lock(i?p:1-p,2.3)))+move(120,24,glint(0,0,8+18*p,gold))
     },
@@ -380,36 +385,38 @@ function reading(style,kind,p,grad){
     },
     equalizer:{
       brightness:()=>times(5,i=>move(40+i*40,34,rotate((i-2)*26*p,fade(.36+.52*p,path('M-5 0L-31 115H31L5 0Z',i%2?mint:pink))+rect(-11,-8,22,16,cream,3)))),
-      temperature:()=>times(5,i=>rect(46+i*32,39,19,100,deep,9)+rect(48+i*32,128-84*p,15,84*p+8,energy,7)+dot(55+i*32,128,12,energy))+stress(),
-      usage:()=>bank(36,(i,q)=>rect(44+i%9*17,123-20*Math.floor(i/9),14,16,q?energy:'#44335f',3))+stress(),
+      temperature:()=>times(5,i=>rect(46+i*32,39,19,100,deep,9)+rect(48+i*32,128-84*p,15,84*p+8,energy,7)+dot(55+i*32,128,12,energy))+steam(100,56),
+      usage:()=>bank(36,(i,q)=>rect(44+i%9*17,123-20*Math.floor(i/9),14,16,q?energy:'#44335f',3))+times(9,i=>rect(44+i*17,51-23*strain,14,23*strain,hot,2)),
       quota:()=>atEdge(()=>bank(8,(i,q)=>rect(-18,34-i*11,36,8,q?reserve:'#374269',2))),
       reset:()=>atEdge(i=>rect(-4,-49,8,89,'#48517a')+times(8,j=>rect(9,33-j*11,6,2,gold))+rect(-18,23-70*(i?p:1-p),36,18,glass,4))
     },
     escapement:{
       brightness:()=>wheel(120,94,48+25*p,100*p,metal)+disc(120,94,10+24*p),
-      temperature:()=>spring(9,10-6*p)+wheel(120,117-41*p,33,170*p,energy)+stress(),
-      usage:()=>bank(6,(i,q)=>wheel(51+i%3*69,60+60*Math.floor(i/3),16+24*q,p*177*(i%2?-1:1),q?metal:'#765045'))+stress(),
+      temperature:()=>spring(9,10-6*p)+wheel(120,117-41*p,33,170*p,energy)+steam(55,96)+steam(162,96),
+      usage:()=>bank(6,(i,q)=>wheel(51+i%3*69,60+60*Math.floor(i/3),16+24*q,p*177*(i%2?-1:1),q?metal:'#765045'))+sparks(84,86)+sparks(154,86),
       quota:()=>atEdge(()=>move(0,34,times(8,i=>oval(0,-i*(3+9*p),21,5,i%2?metal:reserve)))),
       reset:()=>atEdge(i=>minute(0,0,32,p*360*(i?1:5)))
     },
     bloom:{
       brightness:()=>disc(120,71,17+p*34)+times(5,i=>move(120,146,rotate((i-2)*(15+17*p),petal(72,17,'#2c8258','#a1e58c')))),
-      temperature:()=>move(120,124,rotate(p*69,line('M0 0Q-14 -43 0 -60',7,'#215c42')+move(0,-60,scale(.7,.7,blossom(1-p*.9,grad)))))+stress(),
-      usage:()=>bank(7,(i,q)=>move(33+i*29,142,rotate((i-3)*7,petal(22+79*q,17,q?'#198564':'#526949',cream)+move(0,-22-79*q,flower(26*i,'#bb2450',gold)))))+stress(),
+      temperature:()=>move(120,124,rotate(p*69,line('M0 0Q-14 -43 0 -60',7,'#215c42')+move(0,-60,scale(.7,.7,blossom(1-p*.9,grad)))))+times(4,i=>move(45+21*i,94+i*14,rotate(-51+i*25,petal(36*strain,12,'#c24140',gold)))),
+      usage:()=>bank(7,(i,q)=>move(33+i*29,142,rotate((i-3)*7,petal(22+79*q,17,q?'#198564':'#526949',cream)+move(0,-22-79*q,flower(26*i,'#bb2450',gold)))))+times(5,i=>move(53+33*i,32+14*sin(i),scale(strain,strain,oval(0,0,9,5,'#722544')+oval(-4,-6,5,7,cream)+oval(4,-6,5,7,cream)))),
       quota:()=>atEdge(i=>rotate(i?17:-17,oval(0,0,21,52,'#226547')+bank(4,(j,q)=>dot(0,32-j*21,5+4*q,q?lamp:'#113a30')))),
       reset:()=>atEdge(i=>move(0,38-53*p,rotate((i?1:-1)*75*p,petal(51,22,'#bb154a',cream))))+times(4,i=>glint(61+i*38,31,8*p,'#a82d53'))
     },
     starpath:{
       brightness:()=>dot(120,87,56,lamp)+dot(121+112*p,86,54,'#211648')+glint(66,65,12+19*p,snow),
-      temperature:()=>dot(120,82,19+40*p,energy)+move(120,82,rays(19,22+40*p,28*p,4,gold,36*p))+stress(),
+      temperature:()=>dot(120,82,19+40*p,energy)+move(120,82,rays(19,22+40*p,28*p,4,gold,36*p))+times(4,i=>rotate(90*i,move(120,79-38*p,ring(0,0,24*strain,4,pink)),120,82)),
       usage:()=>times(6,i=>move(120,83,rotate(i*30,scale(1,.46,ring(0,0,62,2,sky))+move(62*cos(p*11+i),29*sin(p*11+i),dot(0,0,4+10*p,energy)))))+glint(120,83,11+30*p,cream),
       quota:()=>bank(8,(i,q)=>glint(split(i)+sin(i*4)*9,54+i%4*24,4+14*q,q?cream:'#675989')),
       reset:()=>atEdge(i=>scale(i?-1:1,1,moon(0,0,32,cream,'#251649')+dot(29*cos(p*tau),37*sin(p*tau),7,gold)))
     },
     reel:{
       brightness:()=>cassette(68,88,35,90*p,gold)+rect(51,109,67,30,deep,5)+fade(.28+.71*p,path('M111 117L237 33V150L111 134Z',lamp)),
-      temperature:()=>film(73)+times(6,i=>dot(33+i*35,88,3+p*(9+i),hot))+stress(),
-      usage:()=>times(3,i=>move(120,90,rotate(-19+19*i,move(-120,-90,film(76)))))+cassette(120,87,22+37*p,360*p,gold)+stress(),
+      temperature:()=>rotate(-21,film(71)+film(101)+times(5,i=>rect(26+i*39,79,34,13,glass,2)),120,86)
+        +dot(120,88,8+41*p,hot)+dot(120,88,36*p*p,'#2f1127')
+        +times(9,i=>rotate(40*i,move(120,88-25*p,fire(0,0,p*p*(.36+.36*sin(i)))),120,88)),
+      usage:()=>times(3,i=>move(120,90,rotate(-19+19*i,move(-120,-90,film(76)))))+cassette(120,87,22+37*p,360*p,gold)+sparks(120,87),
       quota:()=>atEdge(()=>cassette(0,0,16+22*p,210*p,reserve)),
       reset:()=>atEdge(i=>move(0,0,rotate(i?12:-12,move(-16,-57,rect(0,0,32,109,deep)+times(5,j=>rect(4,3+j*21,24,17,j<5*p?gold:'#5f3850',2))))))
     },
@@ -422,22 +429,38 @@ function reading(style,kind,p,grad){
     },
     iris:{
       brightness:()=>disc(120,89,22+23*p)+shutter(27+74*p,42*p,grad),
-      temperature:()=>mountains(87,'#8a2353')+fire(121,91,1.35*p)+stress()+shutter(82,-23*p,grad),
-      usage:()=>times(4,i=>move(70+i%2*97,50+62*Math.floor(i/2),scale(.36,.26,move(-120,-120,shutter(90-71*p,95*p,grad)))))+stress(),
+      temperature:()=>dot(120,86,88,grad(['#451140','#ffba61']))
+        +path('M19 141L101 75H139L217 141Z','#4e2248')
+        +move(120,75,scale(p,p,path('M-18 0L-47 -41L-20 -24L0 -68L14 -20L41 -46L20 0L44 51L13 27L8 69L-12 18L-42 46Z',hot)))
+        +times(14,i=>dot(120+sin(i*8)*64*p,76-(17+i*13%51)*p,1+3*p,cream))+shutter(95,-23*p,grad),
+      usage:()=>times(4,i=>move(70+i%2*97,50+62*Math.floor(i/2),scale(.36,.26,move(-120,-120,shutter(90-71*p,95*p,grad))))),
       quota:()=>atEdge(()=>move(0,0,scale(.29,.29,move(-120,-120,dot(120,120,105,lamp)+shutter(9+93*p,75*p,grad))))),
       reset:()=>atEdge(()=>move(0,-37+65*p,ring(0,0,29,6,glass)+dot(0,0,23,deep)+glint(0,0,5+21*p,cream)))
     },
     flight:{
       brightness:()=>disc(121,108-53*p,14+31*p)+cloud(58,104,1.2,snow)+cloud(174,115,1.3,ice)+plane(145,119-67*p,.56,-15),
       temperature:()=>cloud(113,71,1.75,'#493c65')+times(5,i=>bolt(54+31*i,83+34*p,p+.24,'#ef4027'))+plane(104,114,.84,42*p),
-      usage:()=>bank(8,(i,q)=>move(50+i%4*46,65+48*Math.floor(i/4),rotate(i%2?29*p:-29*p,plane(0,0,.25+.52*q,-23))))+stress(),
+      usage:()=>cloud(50,117,.93,snow)+cloud(170,60,1.25,snow)
+        +bank(7,(i,q)=>move(123+(i%2?1:-1)*Math.ceil(i/2)*26,44+Math.ceil(i/2)*26,
+          scale(q,q,line('M0 0L-21 49',4,'#5ab9e5')+plane(0,0,i?.62:1.1,-48)))),
       quota:()=>bank(6,(i,q)=>move(i<3?46:194,57+i%3*35,scale(.7,.7,rect(-24,-18,48,36,q?'#d3452c':'#9ea3c1',4)+line('M-23 -15L0 3L23 -15',4,cream)))),
       reset:()=>atEdge(i=>line('M0 -48V36',2,deep)+plane(0,31-65*(i?p:1-p),.87,i?70:-70))
     }
   };
-  const foot=day?base:({bloom:base,tide:'#032339',reel:'#321828',escapement:'#231421',starpath:'#110f38'}[style]||deep);
+  const foot=day?base:({tide:'#032339',reel:'#321828',escapement:'#231421',starpath:'#110f38'}[style]||deep);
   return stage[style][kind]()+path('M0 134Q40 147 72 143T158 143Q207 149 240 128V240H0Z',foot)
-    +line('M71 217Q120 232 169 217',2,f);
+    +({
+      latchlive:()=>move(120,219,glint(0,0,11,gold)),
+      tide:()=>wave(218,6*p,240,mint,4),
+      equalizer:()=>times(13,i=>rect(60+10*i,205,6,5+9*Math.abs(sin(i*2+p)),f,2)),
+      escapement:()=>wheel(43,177,19,122*p,metal),
+      bloom:()=>move(120,221,flower(31*p,f,g)),
+      starpath:()=>times(6,i=>glint(65+i*22,209+10*sin(i),3+i,cream)),
+      reel:()=>times(13,i=>rect(56+i*10,214,6,6,g,1)),
+      surge:()=>line('M60 211H99L113 201L119 217L125 211H180',3,mint),
+      iris:()=>line('M71 217Q120 232 169 217',2,f),
+      flight:()=>plane(177,203,.48,-38)
+    })[style]();
 }
 function sideTowers(p){
   return [44,196].map(x=>rect(x-13,62,26,85,deep)+dot(x,65,11+13*p,mint)+times(5,i=>rect(x-18,79+i*12,36,5,pink))).join('');
@@ -583,7 +606,9 @@ export function sceneMove({style,move:action,frame=0,uid}){
       h=[
         ()=>crest(240,136-48*k,-1)+foam(216,115,10),
         ()=>crest(0,99+56*t,.92)+times(5,i=>ring(26,116+14*i-64*t,5+k*i,2,sky)),
-        ()=>times(3,i=>oval(120,205+i*8,23+68*t-i*4,3,ice)),
+        ()=>side(()=>move(91,104,rotate(-18,scale(1,k,
+          path('M-16 34Q-23 -15 3 -47Q-4 -11 16 -25Q17 9 -16 34',mint)+foam(0,-23,7)))))
+          +times(3,i=>oval(120,212+i*7,23+58*t-i*4,2,ice)),
         ()=>side(()=>crest(120,143-87*k,-1.12))+cloud(120,39,1.2,'#51608c'),
         ()=>side(()=>move(86,124-48*pulse,rotate(-32,path('M-19 0Q2 -32 21 0Q6 -3 -11 10L-23 18Z','#182850')+dot(11,-5,2,snow))))+foam(35,126,7),
         ()=>times(3,i=>move(195-64*t+i*28,39-16*k+i*5,line('M-17 0Q-7 -12 0 1Q5 -9 15 -4',4,cream))),
@@ -649,10 +674,11 @@ export function sceneMove({style,move:action,frame=0,uid}){
     case 'surge':
       h=[
         ()=>arc('M114 211L136 179L111 170L165 128L153 112L'+xy(157+48*t,110-65*t),mint)+arc('M165 128L193 130L225 98',pink),
-        ()=>move(108,160,times(5,i=>rotate(60*i,bolt(0,11+23*t,.8,gold)))),
-        ()=>move(122,165,rotate(30*t,rays(12,9,54*k,4,snow))+dot(0,0,11,cream)),
-        ()=>oval(114,200,63,18,deep)+dot(114,190-36*k,42*k,silver)+times(4,i=>oval(114,200-15*i*k,50-i*7,3,mint)),
-        ()=>side(()=>arc('M0 209L'+xy(54*pulse,176)+'L33 158L93 127',gold)),
+        ()=>arc('M158 133L94 128L75 139L35 119',gold)+bolt(28,116,1.1,gold),
+        ()=>move(167,105,rotate(30*t,rays(12,9,29*k,4,snow))+dot(0,0,11,cream)),
+        ()=>move(181,86,scale(k,k,dot(0,0,34,grad([snow,mint,'#7956ee'],true))
+          +rotate(153*t,rays(9,36,14,3,pink))))+arc('M151 141L181 119L166 111L181 86',mint),
+        ()=>side(()=>arc('M0 135L'+xy(54*pulse,117)+'L80 139L97 89',gold)),
         ()=>times(4,i=>arc('M114 210L'+xy(113+sin(i+t*6)*41,170)+'L'+xy(162+15*i,148-27*i)+'L'+xy(157+19*i,78-57*t),sky)),
         ()=>times(9,i=>rect(14+25*i,209-69*k*Math.abs(sin(i)),16,98,deep)+rect(14+25*i,208-69*k*Math.abs(sin(i)),16,5,pink))
       ][index]();break;
@@ -680,9 +706,9 @@ export function sceneMove({style,move:action,frame=0,uid}){
   // Static safe areas also cover the full travel of the floating cabin.
   const id=idOf(uid)+'-action';
   const bounds={
-    tide:'M0 0H240V240H0ZM64 44V151H43V208H197V151H176V44Z',
+    tide:'M0 0H240V240H0ZM64 44V145H43V210H197V145H176V44Z',
     reel:'M0 69H240V189H197V145H43V189H0Z',
-    surge:'M0 0H240V240H0ZM43 145V212H197V145ZM37 45V114H140V45Z',
+    surge:'M0 0H240V240H0ZM43 145V212H198V145ZM37 45V114H140V45Z',
     escapement:'M0 0H240V144H0Z'
   };
   const clip='<clipPath id="'+id+'"><path clip-rule="evenodd" d="'+(bounds[style]||'M0 0H240V143H0Z')+'"/></clipPath>';
