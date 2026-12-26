@@ -142,9 +142,15 @@ mod windows {
                 folder.join("hub-daemon.exe"),
             )
             .unwrap();
-            let script = Path::new(env!("CARGO_MANIFEST_DIR"));
-            let script = script.join("../../scripts/start-masterhub.ps1");
-            std::fs::copy(script, folder.join("scripts/start-masterhub.ps1")).unwrap();
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            std::fs::create_dir_all(folder.join("app/lang")).unwrap();
+            for file in [
+                "scripts/start-masterhub.ps1",
+                "scripts/language.ps1",
+                "app/lang/en.json",
+            ] {
+                std::fs::copy(from.join(file), folder.join(file)).unwrap();
+            }
             Self(folder)
         }
 

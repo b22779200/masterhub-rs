@@ -2548,6 +2548,9 @@ struct Daemon {
 impl Daemon {
     fn start(change: impl FnOnce(&mut Command)) -> Self {
         let path = new_config_path();
+        // A language of its own, so that the answer is the same on every computer.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path.with_file_name("language.json"), r#"{"language":"de"}"#).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_hub-daemon"));
         command
             .args(["--serve", "--port", "0", "--config"])
@@ -2574,7 +2577,7 @@ impl Daemon {
         let mut message = String::new();
         let mut stderr = self.process.stderr.take().unwrap();
         stderr.read_to_string(&mut message).unwrap();
-        assert!(message.contains("MasterHub 已經在執行"), "{message}");
+        assert!(message.contains("MasterHub läuft bereits"), "{message}");
         assert!(!message.contains("panicked") && !message.contains("profiles.json"));
         assert!(!self.path.exists());
     }
