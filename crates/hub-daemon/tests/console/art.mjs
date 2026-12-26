@@ -29,8 +29,8 @@ const { DIAL_SKINS, dialArt, valueBack, AI_MARKS, aiMark } = await import(pathTo
 assert.deepEqual(Object.keys(DIAL_SKINS).sort(), [...styles].sort());
 assert.deepEqual(Object.keys(AI_MARKS).sort(), ['antigravity','claude','codex']);
 for (const [service,files] of Object.entries(AI_MARKS)) {
-  for(const [role,side] of [['key',144],['dial',240]]){
-    assert.equal(files[role],`ai-art/${service}-${side}.webp`);
+  for(const [role,side] of [['key',144],['night',144],['dial',240]]){
+    assert.equal(files[role],`ai-art/${service}-${role==='night'?'night-':''}${side}.webp`);
     const data=readFileSync(`${process.argv[2]}/${files[role]}`);
     assert.ok(data.length<=30000);
     assert.equal(data.toString('ascii',0,4),'RIFF');
@@ -62,7 +62,8 @@ for (const style of ARTS) {
   }
   for (const service of Object.keys(AI_MARKS)) for (const size of [72,240]) {
     const {src,opacity}=aiMark({service,style,size,uid});
-    assert.equal(src,AI_MARKS[service][size===72?'key':'dial']);
+    const light=DIAL_SKINS[style]?.ink==='#171a28';
+    assert.equal(src,AI_MARKS[service][size===72?(light?'key':'night'):'dial']);
     assert.ok(opacity>0 && opacity<1);
   }
 }

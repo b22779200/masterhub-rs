@@ -125,13 +125,14 @@ export const valueBack=({style,uid})=>Object.hasOwn(MOTION,style)
 
 // The renderer loads only bundled portraits, compositing them below text.
 // Keys have dedicated 2x face crops rather than miniature full-body artwork.
-const portrait=service=>({dial:'ai-art/'+service+'-240.webp',key:'ai-art/'+service+'-144.webp'});
+const portrait=service=>({dial:'ai-art/'+service+'-240.webp',key:'ai-art/'+service+'-144.webp',night:'ai-art/'+service+'-night-144.webp'});
 export const AI_MARKS={
   claude:portrait('claude'),codex:portrait('codex'),antigravity:portrait('antigravity')
 };
 export function aiMark({service,style,size}) {
   if(!Object.hasOwn(AI_MARKS,service))return {src:'',opacity:0};
   const files=AI_MARKS[service],light=DIAL_SKINS[style]?.ink==='#171a28';
-  const opacity=light ? .22 : ['seal','sashiko'].includes(style) ? .14 : .16;
+  if(size===72&&!light)return {src:files.night,opacity:['plain','sashiko','seal','starlatch'].includes(style) ? .33 : .38};
+  const opacity=light ? .22 : ['seal','sashiko','starlatch','marquee'].includes(style) ? .16 : .18;
   return {src:size===72?files.key:files.dial,opacity};
 }
