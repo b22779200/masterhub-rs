@@ -168,7 +168,7 @@ all.push([
   g('rotate(10 15 17)',r(10,2,11,25,6)+c(15,24,10)+eyes(15,24)+s('M15 8V15',3,A))+ring(29,7,3.5,2.7),
   toy('M10 19Q1 5 17 4Q34 4 25 19L22 24L14 25Z',eyes(18,14)+cheek(21,18))+s('M14 30L22 29M17 33H20',3)+s('M3 7L5 9M30 9L33 6M30 20L33 22',2.7,A)
 ]);
-const speed=(h,tail='M2 12H9M-1 18H6M1 24H7')=>g('translate(5 1) skewX(-15) scale(.96 .94)',s(tail,2.6,W,'butt')+h),blast=p('M9 13H14L22 5V31L14 23H9Z');
+const speed=(h,tail='M2 12H9M-1 18H6M1 24H7')=>g('translate(6.8 1.5) skewX(-15) scale(.91 .91)',s(tail,2.6,W,'butt')+h),blast=p('M9 13H14L22 5V31L14 23H9Z');
 all.push([
   speed(p('M14 3H26V16L22 20H14ZM16 7V10H24V7Z')+s('M10 16V24H25L30 19V14M20 24V31H27M14 31H21',3.4,W,'butt'),'M3 8H11M1 13H8'),
   speed(blast+s('M25 13L34 23M34 13L25 23',3.6,W,'butt')),
@@ -176,10 +176,10 @@ all.push([
   speed(p('M10 4L34 18L10 32V21H19L23 18L19 15H10Z')),
   speed(r(10,5,8,26)+r(23,5,8,26)),
   speed(p('M8 5L25 18L8 31V23L15 18L8 13ZM27 5H33V31H27Z')),
-  speed(s('M9 14V7H18M24 7H32V14M9 22V29H18M24 29H32V22',3.5,W,'butt')+ring(21,18,5,3.5),'M2 11H5M-1 18H12M2 25H5'),
+  speed(s('M9 14V7H18M24 7H31V14M9 22V29H18M24 29H31V22',3.5,W,'butt')+ring(21,18,5,3.5),'M2 11H5M-1 18H12M2 25H5'),
   speed(p('M7 4H25V8H12V23H7ZM15 11H32V32H15ZM19 15V18H29V15ZM19 22V25H26V22Z'),'M0 11H5M1 17H5M2 28H12'),
   speed(p('M8 7H13V12H26V7H31V32H8ZM15 3H24V9H15ZM18 15V21H13L20 28L27 21H22V15Z')),
-  speed(p('M2 16L18 4V11H32V29H19V24H25V19H18V26Z'),'M4 29H15M1 33H10'),
+  speed(p('M2 16L18 4V11H32V29H19V24H25V19H18V26Z'),'M4 29H15M2 33H10'),
   speed(p('M7 6H17L21 10H30V14H7ZM7 17H35L30 30H7Z'),'M1 11H5M0 19H5M1 25H5'),
   speed(ring(20,18,13,4)+p('M12 22L27 10L22 25L19 20Z'),'M1 10H8M-1 18H14M2 26H8'),
   speed(star(21,14,1.16)+r(7,27,7,5)+r(16,27,7,5)+r(25,27,6,5)),
@@ -343,6 +343,604 @@ function foldedControls() {
   ];
 }
 
+
+// Each trace starts at its solder pad. Use open contours at the pad where
+// possible so the break stays visible even on the smaller labelled faces.
+function traces(t) {
+  const wire=(d,detail='')=>{
+    const [,x,y]=d.match(/^M(\d+) (\d+)/);
+    return s(d,2.8)+c(x,y,2.35)+detail;
+  };
+  const wheel=ring(18,18,14,2.8);
+  const screen='M4 25V7H32V29H9';
+  const headset='M4 20V17A14 14 0 0 1 32 17V24';
+  const beam='M9 5Q-2 18 9 31M27 5Q38 18 27 31';
+  const cam='M5 26V8H24V28H10M24 15L33 10V26L24 21';
+  const solar='M11 6V3M11 30V33M3 10L5 12M3 26L5 24M18 11L20 9M18 25L20 27';
+  const macro='M5 14V5H14V14H10M20 9H27V13M9 19V27H14';
+  const dial='M6 26A14 14 0 1 1 30 26M12 31H24M18 4V7';
+  const sheet='M4 27V10H32V31H10M9 5H27';
+  const doc='M6 29V3H21L30 12M20 4V13H29';
+  const forward='M4 8L17 18L4 29V14M19 7L33 18L19 29V13';
+  const slots='M4 4H13V13H4V9M23 4H32V13H23V4M4 23H13V32H4V23';
+  const L1='M15 11L24 18L15 25';
+  return {
+    sun:repeat(8,k=>turn(45*k,s('M18 3V7',2.8)))+ring(18,18,7.5,2.8)+c(18,7,2.1),
+    'rotate-cw':wire('M29 26A14 14 0 1 1 31 13M31 4V13H22'),
+    search:wire('M8 14Q8 8 14 8M22 22L32 32',ring(14,14,11,2.9)),
+    settings:wire('M4 10H12M20 10H32M4 26H19M27 26H32',ring(16,10,4)+ring(23,26,4)),
+    cable:wire('M5 5V10M11 5V10M3 10H13V17H3V10M8 17V24Q8 31 18 31T28 24V21M23 21V14H33V21H23M25 14V9M31 14V9'),
+    check:wire('M4 17L14 27L32 8'),
+    x:wire('M6 6L30 30M6 30L30 6'),
+    plus:wire('M18 4V32M4 18H32'),
+    calendar:wire('M4 26V8H32V32H9M4 15H32M11 4V10M25 4V10M12 23L16 27L24 19'),
+    mail:wire(screen+'M4 9L18 20L32 9M23 20L30 27'),
+    download:wire('M18 4V23L10 15M18 23L26 15M4 22V31H32V22'),
+    shield:wire('M18 32Q4 25 5 9L18 3L31 9Q31 22 23 28M12 17L17 22L24 13'),
+    hand:wire('M11 17V8Q11 4 16 6V16M16 6Q16 1 21 4V16M21 7Q26 4 26 9V17M26 12Q31 10 31 15V24L27 32H14L4 19Q3 15 7 16'),
+    'pen-line':wire('M6 30L8 21L25 4L32 11L15 28L6 30M20 9L27 16M20 32H32'),
+    'trash-2':wire('M8 9L10 32H26L28 9M4 9H32M12 8V4H24V8M15 15V25M21 15V25'),
+    'arrow-left':wire('M32 18H4L16 6M4 18L16 30'),
+    'arrow-right':wire('M4 18H32L20 6M32 18L20 30'),
+    image:wire(screen+'M4 26L14 16L19 21L26 14L32 20',c(11,12,2)),
+    'refresh-cw':wire('M4 14Q7 4 18 4Q27 4 31 14M31 5V14H22M32 22Q29 32 18 32Q9 32 5 22M5 31V22H14'),
+    'move-horizontal':wire('M18 18H3L11 10M3 18L11 26M18 18H33L25 10M33 18L25 26'),
+    'layout-grid':wire(slots+'M23 23H32V32H23V23'),
+    monitor:wire('M4 20V5H32V25H4M18 25V31M10 31H26'),
+    'align-left':wire('M4 6H32M4 14H21M4 22H28M4 30H17'),
+    bell:wire('M18 4Q7 4 7 16V20L3 26H33L29 20V16Q29 6 24 6M14 30Q18 35 22 30'),
+    'book-open':wire('M18 30Q11 26 3 27V6Q12 5 18 10Q24 5 33 6V27Q28 26 24 28M18 10V30'),
+    bookmark:wire('M8 27V4H28V32L18 24L8 32M13 11H23'),
+    bot:wire('M7 25V11H29V30H7M18 11V4M3 17V23M33 17V23M13 18V22M23 18V22'),
+    bug:wire('M18 12V24M8 12H28V22A10 10 0 0 1 8 22V12M12 9Q18 -2 24 9M3 8L8 13M28 13L33 8M3 20H8M28 20H33M4 31L9 26M27 26L32 31'),
+    calculator:wire('M6 26V3H30V33H6M12 10H24M12 18H13M12 25H13M21 18H24M21 25H24'),
+    captions:wire(screen+'M15 14Q9 11 9 18Q9 25 15 22M27 14Q21 11 21 18Q21 25 27 22'),
+    'circle-play':wire(L1+'V16',wheel),
+    'cloud-sun':wire('M9 30Q-2 26 7 18Q12 17 14 15Q23 8 27 19Q38 23 29 30H15M6 14Q6 5 17 8M11 3V4M3 6L4 7'),
+    code:wire('M10 10L3 18L10 26M26 10L33 18L26 26M21 4L15 32'),
+    coffee:wire('M4 15V24Q4 31 12 31H18Q25 31 25 24V15H4M25 16Q34 14 33 20Q33 25 25 25M10 10L13 4M17 10L20 4'),
+    command:wire('M12 12H8A4.5 4.5 0 1 1 12 8V28A4.5 4.5 0 1 1 8 24H28A4.5 4.5 0 1 1 24 28V8A4.5 4.5 0 1 1 28 12H18'),
+    eraser:wire('M4 21L21 4L32 15L17 30H13L4 21M11 14L22 25M24 30H32'),
+    'fast-forward':wire(forward),
+    'file-search':wire(doc+'M6 33H15M28 28L33 33',ring(23,23,7)),
+    'file-text':wire(doc+'M30 18V33H6M12 19H22M12 25H19'),
+    film:wire(screen+'M10 7V29M26 7V29M4 14H10M26 14H32M4 22H10M26 22H32'),
+    flag:wire('M5 32V5H17L21 9H32L27 16L32 23H19L16 19H10'),
+    'gamepad-2':wire('M13 9H23Q30 6 33 24Q34 33 23 24H13Q1 33 3 23Q5 9 9 10M8 17H16M12 13V21M24 19H25M27 15H28'),
+    hash:wire('M14 4L9 32M27 4L22 32M5 13H32M4 23H31'),
+    heart:wire('M18 31C-13 10 12 -2 18 11C26 -3 45 12 23 27'),
+    house:wire('M4 16L18 4L32 16M8 17V31H28V17M15 31V22H21V31'),
+    lightbulb:wire('M14 25Q14 22 9 16A10 9 0 1 1 27 16Q22 22 22 25M13 31H23M18 24V16L14 12M18 16L22 12'),
+    lock:wire('M6 26V14H30V32H6M10 14V10A8 7 0 0 1 26 10V14M18 21V25'),
+    'log-in':wire('M4 18H22L15 11M22 18L15 25M14 5H31V31H14'),
+    'log-out':wire('M14 18H32L25 11M32 18L25 25M19 5H5V31H19'),
+    'map-pin':wire('M18 32Q6 20 6 14A12 11 0 0 1 30 14Q30 20 22 28',ring(18,14,4.5)),
+    maximize:wire('M4 4H14M4 4V14M22 4H32V14M4 22V32H14M32 22V32H22M4 4L13 13M32 32L23 23'),
+    minimize:wire('M14 14H4M14 14V4M22 4V14H32M4 22H14V32M32 22H22V32M4 4L14 14M32 32L22 22'),
+    music:wire('M12 26V9L30 4V22M12 15L30 10',ring(8,26,4.5)+ring(26,22,4.5)),
+    phone:wire('M5 7L13 4L17 13L12 17Q14 22 20 24L24 19L33 23L30 31Q12 35 5 13'),
+    pointer:wire('M5 5L32 16L21 20L29 28L24 33L16 24L12 32L7 11'),
+    power:wire('M18 4V17M11 7A13.5 13.5 0 1 0 25 7'),
+    presentation:wire('M4 5H32M7 5V24H29V5M18 24V28L11 32M18 28L25 32M12 18V15M18 18V10M24 18V13'),
+    printer:wire('M7 25H3V11H33V25H29M9 11V4H27V11M10 31V20H26V31H10M25 15H28'),
+    'redo-2':flip(t['undo-2']), rewind:flip(wire(forward)),
+    save:wire('M4 26V4H24L32 12V32H4M11 4V14H23V4M11 32V21H25V32'),
+    scissors:wire('M18 18L32 5M18 18L13 23M13 13L32 31',ring(9,9,5.5)+ring(9,27,5.5)),
+    'shopping-cart':wire('M4 5H8L12 24H28L33 10H10M15 16H25',c(14,30,2.6)+c(26,30,2.6)),
+    skull:wire('M10 28V24Q4 23 4 15A14 12 0 0 1 32 15Q32 23 26 24V32H10M18 28V32',c(12,17,3)+c(24,17,3)),
+    smile:wire('M10 21Q18 32 26 20M12 12V14M23 12V14',wheel),
+    sparkles:wire('M14 8Q16 19 26 20Q16 22 14 33Q12 22 3 20Q12 18 14 8M27 3V13M22 8H32'),
+    'square-terminal':wire(screen+'M10 13L16 18L10 23M20 23H26'),
+    square:wire('M4 26V4H32V32H4'),
+    star:wire('M18 4L23 13L33 15L26 22L27 32L18 27L9 32L10 22L3 15L13 13L15 9'),
+    'step-forward':wire('M7 6L20 18L7 30M28 5V31'),
+    'thumbs-up':wire('M4 15H11L18 4Q24 1 21 13H32L29 27L25 31H4V20M11 15V31'),
+    tv:wire('M4 24V9H32V28H4M12 4L18 9L24 4M23 9V28M27 15V17M9 28V32M27 28V32'),
+    upload:wire('M18 23V4L10 12M18 4L26 12M4 22V31H32V22'),
+    users:wire('M4 30Q4 20 14 20T24 30H10M24 5Q33 10 24 15M26 20Q33 22 33 30',ring(14,10,6)),
+    wifi:wire('M4 12Q18 0 32 12M8 18Q18 9 28 18M12 24Q18 18 24 24',c(18,29,2.6)),
+    'grip-vertical':repeat(3,j=>ring(11,6+j*12,3,2.4)+c(25,6+j*12,3.8)),
+    mouse:wire('M8 17V13A10 10 0 0 1 28 13V23A10 10 0 0 1 8 23M18 4V12M9 17H27'),
+    puzzle:wire('M4 32V23Q13 25 11 19Q10 16 4 17V9H13Q11 1 17 3Q21 3 20 9H28V16Q35 14 33 20Q33 23 28 22V32H21Q23 25 17 25Q12 25 14 32H9'),
+    'media-stop':wire('M7 23V7H29V29H7',r(12,12,12,12,1)),
+    'volume-set':wire(loop+'M28 4V32',c(28,20,4.6)),
+    'output-switch':wire('M4 11H8L16 5V28L8 22H4V16M21 17H33L27 11M33 17L27 23'),
+    'speaker-headphones':wire('M4 26V6H15V30H4M20 20V15Q20 7 26 7T32 15V20M20 20H23V27H20V20M32 20H29V27H32V20',ring(9.5,21,2.6,2.4)),
+    'source-mute':wire('M4 13V23M10 6V29M16 3V20M22 7V14M28 9V13M21 20L32 31M21 31L32 20'),
+    'headphones-off':wire('M4 4L32 32M4 22V15L5 12M12 5Q31 -1 32 18V23M4 19H11V30H4V21'),
+    'push-to-talk':wire('M11 17V9Q11 3 16 3T21 9V13M5 12Q5 21 12 23M16 32V18Q19 14 21 18V22L29 24V32M26 6Q32 10 26 15'),
+    'stream-start':wire(beam,p('M12 8L26 18L12 28Z')),
+    'stream-stop':wire(beam,r(11,11,14,14)),
+    'record-start':wire(cam,c(14,18,5.7)),
+    'record-stop':wire(cam,r(8,12,12,12,0,D)+s('M8 12H20V24H8Z',2.8)),
+    'replay-save':wire('M4 15A14 14 0 0 1 31 12M4 6V15H13M5 23Q8 30 15 31M25 17V32L18 25M25 32L32 25'),
+    'scene-switch':wire('M16 19H4V5H20V11M20 17H32V31H16V25M25 4L31 9L25 13M10 23L4 27L10 32'),
+    'brightness-set':wire(solar+'M29 5V31',ring(11,18,6.5)+c(29,14,4.5)),
+    'brightness-up':wire(solar+'M22 18H33M28 12V24',ring(11,18,6.5)),
+    'brightness-down':wire(solar+'M22 18H33',ring(11,18,6.5)),
+    'type-text':wire('M4 12V7H21V12M12 7V29M7 29H17M25 4H33M29 4V32M25 32H33'),
+    'macro-record':wire(macro,ring(25,25,7)+c(25,25,3)),
+    'macro-play':wire(macro,p('M20 17L33 25L20 33Z')),
+    pomodoro:wire('M18 10C-6 0 3 36 18 31C33 36 42 0 18 10M12 4L18 10L24 4M18 15V21L24 24'),
+    alternate:wire('M4 9H9L26 27H32L26 33M32 27L26 21M4 27H9L14 22M22 13L26 9H32L26 3M32 9L26 15'),
+    'device-screens-off':wire('M4 4L32 32M4 12V25H18M12 6H32V24M11 31H25'),
+    'dial-next':wire(dial+L1), 'dial-prev':flip(wire(dial+L1)),
+    'dial-views':wire(dial,repeat(4,j=>c(14+j%2*8,14+8*(j>>1),2.5))),
+    'page-next':wire(sheet+'M15 15L23 21L15 27'), 'page-prev':flip(wire(sheet+'M15 15L23 21L15 27')),
+    'page-first':wire(sheet+'M24 15L17 21L24 27M12 15V27'),
+    'key-set':wire(slots+'M19 27H33L27 21M33 27L27 33'),
+    'board-builder':wire('M4 26V5H16V31H4M22 5H32V15H22V5M21 26H33M27 20V32M9 12H11M9 18H11'),
+    'usb-port':wire(screen+'M10 13H26V23H10V13M15 14V18M21 14V18'),
+    'light-ring':wire('M4 21Q18 8 32 21Q18 33 4 21V26Q18 38 32 26V21M18 4V9M6 7L10 11M30 7L26 11'),
+    'video-wall':wire(screen+'M4 18H10M26 18H32M10 7V29M26 7V29',p('M15 12L23 18L15 24Z')),
+    processor:wire('M8 23V8H28V28H8M13 3V8M23 3V8M13 28V33M23 28V33M3 13H8M3 23H8M28 13H33M28 23H33M14 14H22V22H14V14'),
+    memory:wire('M4 19V9H32V24H4M9 14V19M15 14V19M21 14V19M27 14V19M9 25V29M15 25V29M24 25V29M30 25V29'),
+    disk:wire('M4 19L10 6H26L32 19V29H4V19H27M9 24H14M14 12H22'),
+    'ai-limits':wire('M4 25H32V32H4V25M17 25V32',star(15,12,.98)+star(27,7,.39)),
+    'limit-reset':wire('M4 16A14 14 0 1 1 6 25M4 7V16H12M15 11H24L15 25H24L15 11'),
+    'accounts-compare':wire('M4 21Q10 13 16 21M20 21Q26 13 32 21M4 27H15M21 27H32M21 32H28',ring(10,9,4.5)+ring(26,9,4.5)),
+    language:wire('M4 9H20M12 4V9M17 9Q16 20 4 26M7 14Q10 20 16 22M18 32L25 13L33 32M21 26H30'),
+    'icon-style':wire('M4 25V4H25M10 11H32V32H10V11',star(21,21,.74))
+  };
+}
+
+// Independent 11 by 11 bitmaps. Read from the high bit on the left.
+function sprites(t) {
+  const rows = {
+    globe:'0f8 154 28a 7ff 489 489 489 7ff 28a 154 0f8',
+    sun:'020 222 020 0f8 0f8 6fb 0f8 0f8 020 222 020',
+    'rotate-cw':'0f8 1fc 306 601 401 00f 407 602 306 1fc 0f8',
+    'search':'0f0 198 30c 204 204 30c 19c 0fe 007 003 001',
+    'settings':'000 0e0 7ff 0e0 000 000 01c 7ff 01c 000 000',
+    'cable':'280 280 7c0 7ca 38a 11f 11f 10e 104 18c 0f8',
+    'check':'000 001 003 007 00e 41c 638 370 1e0 0c0 000',
+    'x':'000 303 387 1ce 0fc 078 0fc 1ce 387 303 000',
+    'plus':'000 070 070 070 3fe 3fe 3fe 070 070 070 000',
+    'calendar':'104 7ff 505 7ff 401 4e1 4e1 401 401 7ff 000',
+    'mail':'000 000 7ff 603 707 58d 4f9 471 401 7ff 000',
+    'download':'070 070 070 070 1fc 0f8 070 421 401 7ff 7ff',
+    'shield':'020 0f8 3fe 3de 3de 3de 3fe 1fc 0f8 070 020',
+    'hand':'040 150 154 154 1fc 5fc 7fc 3fc 1fc 0f8 0f8',
+    'pen-line':'006 00f 01f 03e 07c 0f8 1f0 3e0 3c0 300 07f',
+    'trash-2':'0f8 7ff 000 3fe 356 356 356 356 356 3fe 1fc',
+    'arrow-left':'020 060 0e0 1c0 3ff 7ff 3ff 1c0 0e0 060 020',
+    'image':'000 7ff 401 581 583 40f 51f 7bf 7ff 7ff 000',
+    'refresh-cw':'0f9 18f 307 60f 400 000 001 783 706 78c 4f8',
+    'move-horizontal':'000 000 088 18c 306 7ff 306 18c 088 000 000',
+    'layout-grid':'7df 7df 7df 7df 7df 000 7df 7df 7df 7df 7df',
+    'monitor':'7ff 401 401 401 401 401 7ff 7ff 070 1fc 000',
+    'align-left':'000 7ff 7ff 000 7e0 7e0 000 7fc 7fc 000 000',
+    'bell':'020 070 0f8 1fc 1fc 1fc 3fe 7ff 000 070 020',
+    'book-open':'000 606 7df 7df 7df 7df 7df 7df 7df 1dc 070',
+    'bookmark':'1fc 1fc 1fc 1fc 1fc 1fc 1fc 1dc 18c 104 000',
+    'bot':'070 020 3fe 7ff 673 673 7ff 71f 3fe 000 000',
+    'bug':'104 0f8 000 5f5 3fe 1dc 7df 1dc 3fe 4f9 070',
+    'calculator':'3fe 202 202 3fe 2aa 3fe 2aa 3fe 2aa 3fe 000',
+    'captions':'000 7ff 401 401 5dd 511 5dd 401 401 7ff 000',
+    'circle-play':'0f8 104 282 4c1 4e1 4f1 4e1 4c1 282 104 0f8',
+    'cloud-sun':'080 2a0 1c0 5c8 0bc 0fe 3ff 7ff 7ff 3fe 000',
+    'code':'010 010 114 222 421 421 421 242 144 040 040',
+    'coffee':'140 280 140 000 7fc 7e2 7e2 7fc 3c0 000 7fe',
+    'command':'71c 514 514 7fc 110 110 110 7fc 514 514 71c',
+    'eraser':'000 01c 03e 07f 0fe 1dc 388 310 1e0 0ff 000',
+    'fast-forward':'000 420 630 738 7bc 7fe 7bc 738 630 420 000',
+    'file-search':'3f0 318 31c 3fe 200 23c 242 242 23c 3c6 003',
+    'file-text':'3f0 318 31c 3fe 202 2fa 202 2e2 202 3fe 000',
+    'film':'000 7ff 603 7ff 611 631 611 7ff 603 7ff 000',
+    'flag':'7c0 7ff 7fe 7fc 7fe 7ff 43f 400 400 400 400',
+    'gamepad-2':'000 000 38e 6ff 45b 6ef 7ff 71f 603 000 000',
+    'hash':'088 088 3fe 3fe 110 110 110 7fc 7fc 220 220',
+    'heart':'000 18c 3de 7ff 7ff 7ff 3fe 1fc 0f8 070 020',
+    'house':'020 070 0f8 1fc 3fe 7ff 1fc 1dc 1dc 1dc 1dc',
+    'lightbulb':'0f8 1fc 3fe 376 3ae 1dc 0d8 0f8 000 0f8 070',
+    'lock':'070 0f8 18c 18c 3fe 3fe 38e 3de 3de 3fe 3fe',
+    'log-in':'03f 003 043 063 7f3 7fb 7f3 063 043 003 03f',
+    'log-out':'7c0 600 608 60c 6fe 6ff 6fe 60c 608 600 7c0',
+    'map-pin':'0f8 1fc 38e 38e 38e 1fc 1fc 0f8 070 070 020',
+    'maximize':'78f 707 78f 4d9 0d8 000 0d8 4d9 78f 707 78f',
+    'minimize':'451 252 154 0d8 7df 000 7df 0d8 154 252 451',
+    'music':'00f 07f 1f3 183 183 183 18f 19f 79e 780 700',
+    'phone':'300 780 7c0 7c0 380 18c 0de 07f 03f 01e 000',
+    'pointer':'400 600 780 7c0 7f0 7fc 7c0 6e0 470 038 010',
+    'power':'020 124 326 621 621 621 603 703 387 1fe 0f8',
+    'presentation':'7ff 202 222 22a 2aa 2aa 202 7ff 020 050 088',
+    'printer':'1fc 104 1fc 7ff 7f3 7ff 601 7ff 104 104 1fc',
+    'save':'7fc 506 506 5fe 7fe 7fe 406 406 406 7fe 000',
+    'scissors':'380 581 58e 39c 0f0 060 0f0 39c 58e 581 380',
+    'shopping-cart':'600 300 3ff 1fe 1fe 0fc 080 0fe 000 0cc 0cc',
+    'skull':'0f8 3fe 7ff 7ff 673 673 7df 3fe 0f8 0a8 0a8',
+    'smile':'0f8 104 202 489 489 401 505 489 272 104 0f8',
+    'sparkles':'008 088 0be 1c8 3e8 7f0 3e0 1c4 08e 084 000',
+    'square-terminal':'000 7ff 401 501 481 441 481 53d 401 7ff 000',
+    'square':'7ff 7ff 603 603 603 603 603 603 603 7ff 7ff',
+    'star':'020 070 070 7ff 3fe 1fc 0f8 1fc 1dc 30e 202',
+    'step-forward':'002 302 182 0c2 062 032 062 0c2 182 302 002',
+    'thumbs-up':'020 030 030 070 0ff 6ff 6ff 6fe 6fe 6fc 000',
+    'tv':'104 088 7ff 40f 40b 40f 40b 40f 7ff 104 000',
+    'upload':'020 070 0f8 1fc 070 070 070 471 401 7ff 7ff',
+    'users':'000 1ce 1ce 1ce 000 1cf 3e7 7f3 7f3 000 000',
+    'wifi':'000 0f8 3fe 707 1fc 38e 070 0d8 020 070 020',
+    'grip-vertical':'1dc 1dc 1dc 000 1dc 1dc 1dc 000 1dc 1dc 1dc',
+    'mouse':'0f8 1dc 3de 3de 3fe 202 3fe 3fe 3fe 1fc 0f8',
+    'puzzle':'070 070 7fc 7fc 3ff 1ff 3ff 7fc 78c 78c 000',
+    'media-stop':'000 3fe 3fe 3fe 3fe 3fe 3fe 3fe 3fe 3fe 000',
+    'volume-set':'020 064 0e4 1e4 7e4 7e4 7ee 1ee 0e4 064 020',
+    'output-switch':'000 040 0c4 1c6 7df 7df 7df 1c6 0c4 040 000',
+    'speaker-headphones':'000 78e 491 791 791 791 49b 49b 79b 000 000',
+    'source-mute':'080 0a0 2a8 2aa 6a0 685 68a 694 2aa 085 080',
+    'headphones-off':'4f8 306 383 4c1 461 731 719 70d 707 003 001',
+    'push-to-talk':'1c0 1c4 1c2 1c2 5c4 410 390 01e 03f 03f 01f',
+    'stream-start':'000 104 242 461 471 479 471 461 242 104 000',
+    'stream-stop':'000 104 202 4f9 4f9 4f9 4f9 4f9 202 104 000',
+    'record-start':'000 7f0 411 413 497 5d7 497 413 411 7f0 000',
+    'record-stop':'000 7f0 411 5d3 557 557 557 5d3 411 7f0 000',
+    'replay-save':'0f8 18c 302 600 7c0 780 408 21c 13e 088 008',
+    'scene-switch':'000 7c4 446 44f 7c4 000 11f 391 791 11f 000',
+    'brightness-set':'000 082 222 082 1c2 5d2 1c2 087 227 082 000',
+    'brightness-up':'000 080 220 082 1c2 5cf 1c2 082 220 080 000',
+    'brightness-down':'000 080 220 080 1c0 5cf 1c0 080 220 080 000',
+    'type-text':'007 7f2 492 082 082 082 082 082 1c2 002 007',
+    'macro-record':'700 51e 702 002 000 43c 47e 67e 07e 03c 000',
+    'macro-play':'700 51e 702 002 040 460 478 67e 078 060 040',
+    'pomodoro':'088 070 1fc 3fe 7df 7df 7cf 7ff 3fe 1dc 000',
+    'alternate':'004 706 18f 0c6 064 030 06c 0c6 18f 706 004',
+    'device-screens-off':'400 3ff 181 4c1 461 431 419 7fd 026 1fb 001',
+    'dial-next':'0f8 104 202 441 461 471 461 442 204 000 0f8',
+    'dial-views':'0f8 104 202 4d9 4d9 401 4d9 4d9 202 000 0f8',
+    'page-next':'1fc 000 7ff 401 441 461 471 461 441 401 7ff',
+    'page-first':'1fc 000 7ff 401 489 499 4b9 499 489 401 7ff',
+    'key-set':'78f 78f 78f 78f 000 004 786 79f 786 784 000',
+    'board-builder':'79f 79f 79f 79f 780 784 784 79f 784 784 000',
+    'usb-port':'000 000 7ff 401 5fd 555 501 5fd 401 7ff 000',
+    'light-ring':'020 222 104 000 0f8 306 603 5fd 401 306 0f8',
+    'video-wall':'000 7ff 511 551 571 77f 571 551 511 7ff 000',
+    'processor':'154 3fe 603 2fa 6fb 2fa 6fb 2fa 603 3fe 154',
+    'memory':'000 000 7ff 401 555 555 555 7ff 36d 000 000',
+    'disk':'000 1fc 104 272 202 401 7ff 581 7ff 000 000',
+    'ai-limits':'080 1c4 3ee 7f4 3e0 1c0 080 000 7ff 7c1 7ff',
+    'limit-reset':'0f8 104 602 779 721 021 051 079 202 104 0f8',
+    'accounts-compare':'000 1ce 1ce 000 3df 3df 000 3df 000 01c 000',
+    'language':'080 7f0 040 240 184 184 24a 40a 01f 011 011',
+    'icon-style':'3fc 200 2ff 281 291 2b9 2fd 0b9 091 081 0ff'
+  };
+  const art=Object.fromEntries(Object.entries(rows).map(([key,bits])=>[key,pixelIcon(bits)]));
+  art['arrow-right']=flip(art['arrow-left']);
+  art['redo-2']=flip(t['undo-2']);
+  art.rewind=flip(art['fast-forward']);
+  art['dial-prev']=flip(art['dial-next']);
+  art['page-prev']=flip(art['page-next']);
+  return art;
+}
+
+// Parts are drawn in local coordinates. Each material cuts its own profiles.
+// Paper facets meet at a ridge inside the part, never at the edge of the key.
+function sculpt(i,t) {
+  const die=i===1, pair=i===2, chrome=i===3, compass=i===5, pet=i===6,
+    wind=i===7, dial=i===8, paper=i===9, bevel=die||wind;
+  const accent=pair||pet||dial||paper?A:W;
+  const edge=bevel||compass||paper?'butt':'round';
+  const line=(d,w=4,f=W)=>s(d,w,f,edge,bevel||compass||paper?'bevel':'round');
+  const stroke=(d,w=4,f=W)=>line(d,w+(die?1:pet?.6:0),f);
+  const ink=(d,w=3)=>line(d,w,D);
+  const cut=(x,y,w,h)=>r(x,y,w,h,bevel||compass||paper?0:Math.min(1.5,h/2),D);
+  const light=(d)=>chrome?s(d,1.6,'#ffffffc0'):'';
+  const face=(x,y,z=1)=>pet?eyes(x,y,z)+cheek(x-6*z,y+4*z):'';
+  const plane=(coords,f=W)=>p('M'+coords+'Z',f);
+  const plate=(x,y,w,h,f=W)=>{
+    const k=Math.min(w*.32,h*.32,die?5:3.6);
+    if(paper)return g('translate('+x+' '+y+') scale('+w/20+' '+h/20+')',
+      fold('M0 3L17 0L20 17L2 20Z','M0 3L20 17L2 20Z','M2 20L9 11L20 17Z','M0 3L17 0L9 11Z'));
+    if(bevel)return shift(x,y,plane('0 '+k+'L'+k+' 0H'+w+'V'+(h-k)+'L'+(w-k)+' '+h+'H0',f));
+    const radius=compass?0:dial?2:pet?8:chrome?5:4;
+    return r(x,y,w,h,radius,f)+light('M'+(x+3)+' '+(y+6)+'v-2q0-1 2-1h'+w*.34);
+  };
+  const bar=(x,y,w,h,f=W)=>{
+    if(paper)return shift(x,y,g('scale('+w/10+' '+h/10+')',fold('M0 0L10 1V10L0 9Z','M0 0L10 10L0 9Z')));
+    if(die&&Math.max(w,h)>9)return plate(x,y,w,h,f);
+    if(compass&&h>w*2)return r(x,y,w,h,w/2,f);
+    return r(x,y,w,h,bevel||compass?0:Math.min(w,h,dial?3:9)/2,f);
+  };
+  const bead=(x,y,q,f=W)=>{
+    if(paper)return g('translate('+x+' '+y+') scale('+q/10+')',
+      fold('M-10 0L-6 -8L3 -10L10 -3L8 6L0 10L-9 6Z','M-10 0L1 -1L0 10L-9 6Z','M1 -1L10 -3L8 6L0 10Z','M-10 0L-6 -8L3 -10L1 -1Z'));
+    if(die)return shift(x,y,plane(-q+' 0L0 '+(-q)+'L'+q+' 0L0 '+q,f));
+    return c(x,y,q,f)+light('M'+(x-q*.6)+' '+y+'q0 '+(-q*.57)+' '+q*.6+' '+(-q*.57));
+  };
+  const tri=(x,y,w,h,f=accent)=>{
+    const body=paper?fold('M0 0L12 8L0 16L3 8Z','M3 8H12L0 16Z','M3 8L0 16L6 12Z'):
+      bevel?plane('0 0H2L12 7V9L2 16H0'+(wind?'L4 8':''),f):
+      pet||pair||chrome?p('M0 2Q0 -1 3 1L11 6Q14 8 11 10L3 15Q0 17 0 14Z',f):plane('0 0L12 8L0 16',f);
+    return g('translate('+x+' '+y+') scale('+w/12+' '+h/16+')',body);
+  };
+  const rim=(x,y,q,w=4,f=W)=>paper?g('translate('+x+' '+y+') scale('+q/14+')',
+    fold('M-14 0L-10 -10L0 -14L10 -10L14 0L10 10L0 14L-10 10ZM-10 0L0 10L10 0L0 -10Z','M-14 0L0 14L-10 10ZM0 14L14 0L10 10Z','M10 -10L14 0L10 0L0 -10Z')):
+    ring(x,y,q,w,f);
+  const bolt=(x,y,q=2)=>bevel?cut(x-q,y-q,q*2,q*2):c(x,y,q,D);
+  const arrow=paper?fold('M2 14L17 14L17 4L34 18L17 32V22L2 23Z','M2 14L34 18L17 32V22L2 23Z','M2 23L17 18V22Z'):
+    bar(3,14,19,8)+tri(16,4,17,28)+face(11,18,.67);
+  const pane=plate(2,6,32,24);
+  const lens=bead(15,15,12)+c(15,15,7.5,D)+(pet?c(13,13,3,A):c(13,13,2.5,W));
+  const document=plate(5,2,26,32)+plane('20 2L31 13H20',D);
+  const shaft=bar(15,3,6,14)+turn(90,tri(15,7,11,22));
+  const tray=stroke('M4 23V31H32V23',4.5);
+  const stem=bar(15,21,6,9,accent)+bar(8,29,20,4);
+  const braces=repeat(4,j=>turn(j*90,stroke('M4 14V4H14',5,j%2?accent:W)));
+  const glasses=pet?face(18,17,1.3):bolt(12,17,2.8)+bolt(24,17,2.8);
+  const frame=plate(3,3,30,30);
+  const forward=tri(2,5,15,26,W)+tri(18,5,16,26)+face(8,18,.55);
+  const tack=(x,y)=>bar(x,y,6,6,accent);
+  const box=plate(3,4,30,28);
+  const lights=bar(4,5,28,6)+bar(4,15,17,6,accent)+bar(4,25,24,6);
+  const chevron=paper?fold('M6 4L23 18L6 32L14 18Z','M14 18H23L6 32Z'):
+    stroke('M8 7L20 18L8 29',6);
+  const block=plate(4,10,28,22);
+  const leaf=paper?fold('M2 5L17 9V33L2 27Z','M2 5L17 22V33L2 27Z','M2 27L17 22V33Z'):
+    compass?plane('2 4Q17 4 17 19V32Q11 27 2 27'):
+    bevel?plane('2 5H11L16.5 9V32L10 28H2'):p('M2 9Q2 2 16.5 9V32Q12 28 2 28Z');
+  const arc=bevel?'M5 17V11L12 4H24L31 11V16':'M5 17A13 13 0 0 1 31 17';
+  const pod=plate(2,17,10,14,accent);
+  const can=stroke(arc,4)+pod+flip(pod);
+  const waves=stroke(bevel||paper?'M9 4L3 12V24L9 32M27 4L33 12V24L27 32':
+    'M9 4Q-2 18 9 32M27 4Q38 18 27 32',4);
+  const camera=plate(2,6,22,24)+plane('26 14L34 9V27L26 22',accent);
+  const dialFace=rim(18,17,13,3.6)+bar(13,31,10,3,accent);
+  const book=bar(7,3,22,3,accent)+plate(2,9,32,23);
+  const darkPlay=plane('14 13L25 20L14 27',D);
+  const toggle=bar(26,3,4,30)+bar(22,10,12,8,accent)+(accent===W?cut(25,13,6,2):'');
+  const arrays=plate(3,3,13,13)+plate(20,3,13,13,accent)+plate(3,20,13,13,accent);
+  const chain=plate(3,4,12,12)+cut(7,8,4,4)+stroke('M20 10H27V14M9 21V27H13',4);
+  const drop=c(10,18,5.6)+shift(10,18,repeat(6,k=>rot(k*60,bar(-1.5,-12,3,3.5),0,0)));
+  const plus=bar(3,14,30,8)+bar(14,3,8,30,accent)+face(18,18,.8);
+  const mute=stroke('M4 4L32 32',7,'@K')+stroke('M4 4L32 32',3.6,accent);
+  const bust=(x,y,z)=>g('translate('+x+' '+y+') scale('+z+')',bead(10,7,6)+
+    (bevel?plane('0 26V20L5 15H15L20 20V26'):p('M0 26Q0 15 10 15Q20 15 20 26Z',accent))+face(10,7,.64));
+  const heart=paper?fold('M2 9L10 3L18 9L26 3L34 9L31 20L18 33L4 20Z','M2 9L18 15V33L4 20Z','M18 15L34 9L31 20L18 33Z','M10 3L18 9V15L2 9Z'):
+    bevel?plane('2 9L7 4H13L18 9L23 4H29L34 9V17L18 33L2 17'):
+    p('M18 32C-16 9 13 -4 18 11C25 -4 51 10 18 32Z');
+  const starBody=paper?fold('M18 2L23 12L34 14L26 22L28 33L18 28L8 33L10 22L2 14L13 12Z','M2 14L18 18L8 33L10 22Z','M18 18L34 14L26 22L28 33Z','M18 2V18L13 12Z'):
+    plane('18 2L23 12L34 14L26 22L28 33L18 28L8 33L10 22L2 14L13 12');
+  const shield=paper?fold('M18 2L32 8V21L18 34L4 21V8Z','M4 8L18 14V34L4 21Z','M18 14L32 8V21L18 34Z'):
+    bevel?plane('4 7L18 2L32 7V21L18 34L4 21'):
+    p('M4 8L18 2L32 8Q33 26 18 34Q3 26 4 8Z');
+  const boltMark=paper?fold('M2 14L13 25L30 5L34 10L13 33Z','M2 14L13 25V33Z','M13 25L34 10L13 33Z'):
+    stroke('M5 17L14 27L31 7',6.5);
+  const ringArrow=stroke(bevel?'M5 17V12L12 5H23L29 11':'M5 17Q7 2 22 6L28 10',4.2)+
+    plane('19 15L33 4V15',accent);
+  const sparkle=(x,y,k)=>paper?g('translate('+x+' '+y+') scale('+k+')',fold('M0 -11L4 -4L11 0L4 4L0 11L-4 4L-11 0L-4 -4Z','M-11 0H0V11L-4 4Z','M0 0H11L4 4L0 11Z')):
+    bevel?g('translate('+x+' '+y+') scale('+k+')',plane('0 -11L4 -4L11 0L4 4L0 11L-4 4L-11 0L-4 -4')):star(x,y,k);
+  const phone=bevel?plane('3 5L11 2L17 11L12 17L19 24L25 19L34 25L31 33H21L3 15'):
+    p('M3 7Q4 3 12 3L17 12L12 17Q14 22 20 24L25 19L34 25Q34 33 27 33Q6 31 3 7Z');
+  const motif={
+    'rotate-cw':stroke('M29 26A13 13 0 1 1 29 11',5)+plane('19 14L33 3V15',accent)+face(17,18,.75),
+    search:stroke('M22 22L31 31',6,accent)+lens,
+    settings:bar(3,7,30,5)+bar(3,24,30,5)+bead(12,9.5,6,accent)+bead(24,26.5,6,accent)+bolt(12,9.5)+bolt(24,26.5),
+    cable:stroke('M8 14V24Q8 31 18 31T28 24V19',4)+plate(2,9,12,10,accent)+plate(22,14,12,10,accent)+
+      stroke('M5 4V9M11 4V9M25 9V14M31 9V14',3)+face(8,14,.64),
+    check:boltMark+(pet?star(8,8,.42,A):''),
+    x:turn(45,plus),
+    plus,
+    calendar:block+bar(4,6,28,6,accent)+cut(4,12,28,2.6)+bar(9,2,4,8)+bar(23,2,4,8)+(pet?face(18,22):ink('M12 23L16 27L24 19',3.6)),
+    mail:pane+ink('M4 10L18 21L32 10',3.6)+(pet?face(18,25,.65):bead(18,20,3,accent)),
+    download:tray+shaft,
+    shield:shield+(pet?face(18,16):ink('M11 16L16 21L25 12',3.8)),
+    hand:plate(9,14,22,19)+stroke('M11 20V8M17 20V4M23 20V6M29 21V10M13 29L4 19',4.5)+
+      (pet?face(20,23):ink('M13 18Q21 19 19 26',2.6)),
+    'pen-line':turn(45,plate(13,1,10,25)+cut(13,7,10,3)+plane('13 27H23L18 34',accent),18,18)+bar(18,29,15,4,accent),
+    'trash-2':plate(7,12,22,21)+bar(3,6,30,4.5,accent)+bar(12,2,12,5,accent)+(pet?face(18,21):ink('M14 17V27M22 17V27')),
+    'arrow-left':flip(arrow),'arrow-right':arrow,
+    image:pane+bolt(11,13,3)+plane('4 26L13 18L18 22L25 13L32 26',D)+face(23,10,.61),
+    'refresh-cw':ringArrow+turn(180,ringArrow)+face(18,18,.78),
+    'move-horizontal':flip(tri(23,7,11,22,W))+tri(23,7,11,22)+bar(10,15,16,6),
+    'layout-grid':arrays+plate(20,20,13,13)+face(10,9,.65),
+    monitor:stem+plate(2,4,32,21)+(pet?face(18,14):cut(6,8,24,12))+bar(14,21,8,2,accent),
+    'align-left':lights,
+    bell:bead(18,28,6,accent)+bar(15,2,6,7,accent)+(bevel?plane('2 26L7 20V11L12 6H24L29 11V20L34 26'):
+      p('M3 26Q7 20 7 16A11 11 0 0 1 29 16Q29 21 33 26Z'))+(pet?face(18,17):ink('M11 18Q11 11 16 10',2.5)),
+    'book-open':leaf+flip(leaf)+(pet?face(10,18,.8)+face(26,18,.8):ink('M6 13L12 15M6 19L12 21')),
+    bookmark:(paper?fold('M6 3H30V33L18 24L6 33Z','M6 3L18 24L6 33Z','M18 24L30 3V33Z'):
+      plane('6 4H30V33L18 24L6 33'))+(pet?face(18,15):cut(11,10,14,4)),
+    bot:bar(16,4,4,9)+bead(18,5,3,accent)+bar(1,15,34,10,accent)+plate(5,10,26,21)+cut(9,14,18,12)+
+      bar(12,17,4,6,accent)+bar(20,17,4,6,accent),
+    bug:stroke('M4 9L11 15M4 20H32M4 31L11 24M32 9L25 15M32 31L25 24',3.6,accent)+bead(18,10,7)+
+      plate(8,12,20,21)+cut(8,11,20,2.5)+(pet?face(18,21):cut(16.5,13,3,16)),
+    calculator:plate(5,2,26,32)+cut(9,6,18,7)+repeat(6,j=>bolt(12+6*(j%3),19+7*(j>=3?1:0),2.1)),
+    captions:pane+ink('M15 14Q8 11 8 18Q8 25 15 22M28 14Q21 11 21 18Q21 25 28 22',3.7),
+    'circle-play':rim(18,18,13.6,3.8)+tri(14,10,12,16),
+    'cloud-sun':bead(12,12,8,accent)+stroke('M3 4L6 7M14 2V4M22 6L24 4',3,accent)+
+      bar(2,17,32,14)+bead(21,19,10)+(pet?face(19,22):cut(7,25,12,2.7)),
+    code:stroke('M10 10L3 18L10 26M26 10L33 18L26 26',4.3)+stroke('M21 5L15 31',4,accent),
+    coffee:rim(26,19,6,4,accent)+plate(4,12,22,17)+bar(5,30,23,3,accent)+stroke('M11 7L14 3M19 7L22 3',3,accent)+face(15,20),
+    command:repeat(4,j=>turn(j*90,rim(8,8,4.8,3.6,j%2?accent:W)+bar(12,6,3.5,17))),
+    eraser:turn(43,plate(10,3,16,27)+cut(10,17,16,3.5)+face(18,11,.89))+bar(17,29,16,4,accent),
+    'fast-forward':forward,
+    'file-search':document+c(22,23,10,D)+rim(22,23,6.2,3,accent)+stroke('M26 27L32 33',4,accent),
+    'file-text':document+ink('M11 17H24M11 23H21M11 28H17',2.8),
+    film:pane+cut(10,9,16,18)+repeat(3,j=>cut(4,10+j*6,4,4)+cut(28,10+j*6,4,4)),
+    flag:bar(3,3,4,31,accent)+(paper?fold('M7 4H18L22 8H34L29 16L34 24H20L16 20H7Z','M7 4L16 20H7Z','M18 4L22 8L20 24L16 20Z'):
+      plane('7 4H18L22 8H34L29 16L34 24H20L16 20H7'))+face(14,12,.75),
+    'gamepad-2':(bevel?plane('2 27L6 10L11 7H25L30 10L34 27L29 30L23 24H13L7 30'):
+      p('M2 24Q3 5 12 7H24Q32 5 34 24Q34 34 23 24H13Q2 34 2 24Z'))+
+      ink('M8 16H16M12 12V20')+bolt(23,18)+bolt(27,14),
+    hash:stroke('M14 4L9 32M27 4L22 32',4.6)+stroke('M6 13H32M4 23H30',4.6,accent),
+    heart:heart+face(18,18)+light('M7 14Q8 7 13 9'),
+    house:plate(7,13,22,19)+turn(-90,tri(18,2,15,32),18,18)+(pet?face(18,21):cut(14,21,8,12)),
+    lightbulb:bead(18,13,11)+bar(12,20,12,6)+bar(12,28,12,5,accent)+(pet?face(18,13):ink('M13 12L18 17L23 12M18 17V23')),
+    lock:rim(18,13,8,4.5,accent)+plate(5,14,26,19)+(pet?face(18,22):bolt(18,22,3.7)+cut(16,22,4,7)),
+    'log-in':stroke('M14 5H30V31H14',4)+bar(2,15,13,6)+tri(12,9,11,18),
+    'log-out':stroke('M20 5H5V31H20',4)+bar(12,15,13,6)+tri(23,9,11,18),
+    'map-pin':bead(18,14,12)+plane('7 19H29L18 34',accent)+(pet?face(18,14):bolt(18,14,5.5)),
+    maximize:braces+stroke('M4 4L12 12M24 24L32 32',4),
+    minimize:repeat(4,j=>turn(j*90,stroke('M4 13H13V4',4.5,j%2?accent:W))),
+    music:stroke('M13 25V9L30 5V22',4)+plane('11 6L32 2V10L11 14')+bead(9,26,7,accent)+bead(26,23,7,accent)+face(9,26,.7),
+    phone:phone+face(10,10,.68)+(pair||dial||paper?plane('20 24L25 19L34 25L30 31',accent):''),
+    pointer:(paper?fold('M3 3L33 16L21 20L30 28L24 34L15 24L11 33Z','M3 3L21 20L15 24L11 33Z','M15 24L21 20L24 34Z'):
+      plane('3 3L33 16L21 20L30 28L24 34L15 24L11 33'))+face(15,15,.83),
+    power:stroke('M10 8A13 13 0 1 0 26 8',5)+bar(15,2,6,18,accent),
+    presentation:stroke('M10 32L18 26L26 32M18 26V20',4,accent)+plate(4,5,28,19)+bar(2,3,32,4,accent)+ink('M11 19V15M18 19V10M25 19V13',3.5),
+    printer:plate(8,3,20,10,accent)+plate(2,10,32,16)+cut(6,17,24,12)+plate(9,20,18,13,accent)+cut(12,24,12,2.6)+bolt(27,14),
+    'redo-2':wind?stroke('M8 30V14H21',6)+tri(18,4,15,21):flip(t['undo-2']), rewind:flip(forward),
+    save:box+cut(9,4,17,10)+bar(19,5,4,7,accent)+cut(10,20,16,12)+bar(13,23,10,2.5,accent),
+    scissors:stroke('M12 12L31 31M12 24L31 5',4)+rim(9,9,5,4,accent)+rim(9,27,5,4,accent),
+    'shopping-cart':stroke('M3 5H8L12 24H28',3.5)+plane('8 10H34L29 22H11')+cut(15,14,12,3)+bead(14,30,3.5,accent)+bead(26,30,3.5,accent),
+    skull:bead(18,16,14)+plate(9,22,18,11)+bolt(12,16,4)+bolt(24,16,4)+cut(16,27,4,6),
+    smile:bead(18,18,15)+glasses+ink('M11 23Q18 30 25 23'),
+    sparkles:sparkle(14,20,1.23)+shift(27,8,star(0,0,.61,accent))+face(14,20,.8),
+    'square-terminal':pane+ink('M8 12L14 18L8 24M19 24H27',3.5),
+    square:frame+cut(9,9,18,18),
+    star:starBody+face(18,18,.9),
+    'step-forward':chevron+bar(26,4,6,28,accent),
+    'thumbs-up':bar(2,14,7,18,accent)+plane('11 14L18 3H23V13H34L31 28L26 32H11')+face(21,21),
+    tv:pane+stroke('M11 3L18 8L25 3M9 29V32M27 29V32',3.5,accent)+cut(5,10,18,16)+bolt(28,14)+bolt(28,21),
+    upload:tray+turn(180,shaft,18,14),
+    users:bust(18,7,.8)+bust(2,5,1),
+    wifi:stroke('M4 11Q18 0 32 11M9 18Q18 10 27 18M13 24Q18 20 23 24',4)+bead(18,30,3.5,accent),
+    'grip-vertical':repeat(3,k=>bead(11,7+11*k,4)+bead(25,7+11*k,4,accent)),
+    mouse:plate(6,2,24,32)+cut(6,15,24,3)+cut(16,5,4,8)+face(18,24),
+    puzzle:plate(3,8,25,24)+bead(15,8,6)+bead(28,19,6)+bolt(5,19,4.5)+bolt(15,30,4.5)+face(17,18),
+    'media-stop':plate(6,6,24,24)+face(18,17),
+    'volume-set':plane('2 13H8L17 5V31L8 23H2')+toggle,
+    'output-switch':plane('2 13H7L15 6V30L7 23H2')+bar(18,16,10,4,accent)+tri(24,10,10,16),
+    'speaker-headphones':plate(2,5,13,26)+bolt(8.5,22,4)+bolt(8.5,11,2)+stroke('M19 20V15Q19 8 26 8T33 15V20',3)+
+      bar(17,17,6,12,accent)+bar(29,17,6,12,accent),
+    'source-mute':stroke('M4 13V23M10 6V30M16 3V20M22 7V14M28 9V13',3.6)+stroke('M22 21L32 31M22 31L32 21',4.2,accent),
+    'headphones-off':can+mute,
+    'push-to-talk':plate(8,3,12,18)+stroke('M4 13Q4 24 14 25M24 6Q30 10 24 15',3)+
+      stroke('M16 30V17',7,D)+bar(14,15,5,17,accent)+plate(15,22,15,11,accent)+cut(10,8,7,2.5),
+    'stream-start':waves+tri(12,8,15,20),
+    'stream-stop':waves+r(11,11,14,14,0,accent),
+    'record-start':camera+c(13,18,8,D)+c(13,18,4.5,accent),
+    'record-stop':camera+r(6,11,14,14,0,D),
+    'replay-save':stroke('M5 15A13 13 0 0 1 30 11M5 22Q7 29 14 30',4.5)+plane('2 5L14 17H2')+
+      bar(21,14,6,12,accent)+plane('14 23H34L24 34',accent),
+    'scene-switch':plate(2,4,19,15)+cut(12,13,12,10)+plate(15,16,19,15,accent)+tri(24,3,9,11)+flip(tri(24,22,9,11,W)),
+    'brightness-set':shift(2,0,drop)+toggle,
+    'brightness-up':shift(2,0,drop)+r(22,16,13,4,1,accent)+r(26.5,11.5,4,13,1,accent),
+    'brightness-down':shift(2,0,drop)+r(22,16,13,4,1,accent),
+    'type-text':bar(2,6,20,6)+bar(9,8,6,22)+bar(5,26,14,5)+stroke('M25 4H33M29 4V32M25 32H33',3.2,accent),
+    'macro-record':chain+bead(25,25,8,accent)+bolt(25,25,3),
+    'macro-play':chain+tri(19,15,15,19),
+    pomodoro:turn(34,bar(14,1,6,12,accent))+turn(-34,bar(16,1,6,12,accent))+
+      bead(14,20,12)+bead(22,20,12)+(pet?face(18,19):ink('M17 13V21L24 24',3.6)),
+    alternate:stroke('M3 9H10L25 27H29M3 27H10L14 22M22 13L25 9H30',4)+tri(24,2,10,14)+tri(24,20,10,14),
+    'device-screens-off':stem+plate(3,5,30,20)+cut(7,9,22,11)+mute,
+    'dial-next':dialFace+tri(14,10,11,14),
+    'dial-prev':dialFace+flip(tri(14,10,11,14)),
+    'dial-views':dialFace+repeat(4,j=>tack(10+j%2*9,9+(j>>1)*9)),
+    'page-next':book+darkPlay,
+    'page-prev':book+flip(darkPlay),
+    'page-first':book+cut(9,14,3.5,13)+plane('25 13L15 20L25 27',D),
+    'key-set':arrays+tri(24,19,10,15)+bar(19,24,9,5),
+    'board-builder':plate(3,3,13,30)+plate(20,3,13,13)+bar(19,24,15,5,accent)+bar(24,19,5,15,accent)+bolt(9,10)+bolt(9,17),
+    'usb-port':pane+cut(6,11,24,14)+bar(9,13,18,5,accent)+cut(12,13,2,3)+cut(21,13,2,3),
+    'light-ring':g('translate(0 13) scale(1 .53)',rim(18,22,13,5))+stroke('M5 21Q18 32 31 21',3.7,accent)+
+      stroke('M18 4V9M6 7L10 11M30 7L26 11',3.7,accent),
+    'video-wall':pane+cut(8,6,2.5,24)+cut(25.5,6,2.5,24)+cut(2,16,8,3)+cut(26,16,8,3)+plane('14 11L24 18L14 25',D),
+    processor:repeat(4,j=>turn(j*90,bar(10,1,4,9,accent)+bar(22,1,4,9,accent)))+plate(6,6,24,24)+
+      (pet?face(18,18):cut(11,11,14,14)+bar(14,14,8,8,accent)),
+    memory:plate(2,7,32,19)+repeat(4,j=>cut(6+j*7,11,3.5,10)+bar(5+j*7,25,4,5,accent)),
+    disk:plane('2 19L8 6H28L34 19')+plate(2,19,32,12,accent)+cut(2,18,32,2.5)+cut(7,24,7,3)+face(18,12,.82),
+    'ai-limits':sparkle(15,12,.99)+star(27,7,.45,accent)+bar(3,25,30,8)+cut(6,27,24,4)+bar(6,27,13,4,accent),
+    'limit-reset':stroke('M5 15A13.5 13.5 0 1 1 7 26',4)+plane('2 6L13 17H2')+
+      plane('13 11H25L19 19L25 26H13L19 19',accent),
+    'accounts-compare':bust(3,2,.63)+bust(21,2,.63)+bar(2,22,14,4)+bar(20,22,14,4,accent)+bar(20,29,10,4,accent),
+    language:stroke('M3 9H20M12 4V9M17 10Q15 20 4 26M7 14Q10 19 16 22',3.6)+
+      stroke('M18 31L25 14L33 31M21 26H30',3.6,accent),
+    'icon-style':stroke('M4 24V4H25',4,accent)+plate(9,9,24,24)+(pet?face(21,21):star(21,21,.86,D))
+  };
+  // Keep the sun distinct from the lightbulb on older faces.
+  if(!compass&&!dial) motif.sun=bead(18,18,8)+
+    repeat(8,k=>turn(k*45,bar(16.5,2,3,5,accent)))+face(18,18,.8);
+  if(die||pair||pet||wind) motif.globe=ring(18,18,14,3.5)+
+    stroke('M5 14H31M5 22H31',2.8,accent)+
+    stroke(die||wind?'M18 4L12 14V22L18 32L24 22V14Z':'M18 4Q6 18 18 32Q30 18 18 4',2.8);
+  // The compass uses circles, chords and negative space in place of panels.
+  if(compass) Object.assign(motif,{
+    check:plane('2 15L13 22L34 4L14 32'),
+    x:turn(45,r(15,2,6,32)+r(2,15,32,6)), plus:r(15,2,6,32)+r(2,15,32,6),
+    search:rim(14,14,10,5)+plane('19 24L24 19L34 34'),
+    shield:plane('3 4H33V12Q33 27 18 34Q3 27 3 12')+plane('18 4H33L18 25',D),
+    bell:plane('3 25A15 21 0 0 1 33 25')+plane('12 28A6 5 0 0 0 24 28'),
+    heart:shift(0,3,turn(45,r(9,9,18,18)+c(18,9,9)+c(9,18,9))),
+    'map-pin':plane('5 14A13 12 0 1 1 31 14L18 34')+bolt(18,14,5),
+    'cloud-sun':c(12,12,9)+c(22,22,13,D)+c(22,22,10)+r(3,21,19,11),
+    'align-left':repeat(3,k=>r(3,5+k*10,29-k*6,6)+c(32-k*6,8+k*10,3)),
+    'book-open':leaf+flip(leaf),
+    mail:r(2,6,32,24)+plane('2 6H34L18 23',D)+plane('7 6H29L18 17'),
+    'log-in':plane('18 3A15 15 0 0 1 18 33')+r(2,15,17,6)+tri(16,9,10,18,D),
+    'log-out':plane('17 3A15 15 0 0 0 17 33')+r(17,15,10,6)+tri(24,9,10,18),
+    'circle-play':c(18,18,15)+tri(13,9,14,18,D),
+    lock:rim(18,13,8,5)+plane('3 14H33V18A15 15 0 0 1 3 18')+bolt(18,22,4),
+    power:rim(18,19,12,5)+plane('5 3H31L18 18',D)+r(15,2,6,16),
+    star:repeat(5,k=>turn(k*72,plane('18 2L24 20H12'))),
+    'media-stop':r(6,6,24,24)+plane('6 6H17L6 17',D),
+    'volume-set':geo+toggle, 'output-switch':geo+tri(20,8,14,20),
+    'macro-record':chain+c(25,25,8), 'dial-views':c(18,18,15)+cut(16,2,4,32)+cut(2,16,32,4),
+    'ai-limits':c(18,14,11)+plane('18 3L29 14L18 14',D)+r(4,28,28,4)
+  });
+
+  // Split the two inks at working joints. The gauge uses short indicator
+  // needles and lit segments, leaving room around the dial markings.
+  if(pair) Object.assign(motif,{
+    check:stroke('M5 17L14 27',7)+stroke('M14 27L31 7',7,A),
+    heart:heart+p('M18 11C25 -4 51 10 18 32Z',A),
+    'pen-line':turn(45,plate(13,2,10,23)+bar(13,2,10,7,A)+plane('13 27H23L18 34',A)),
+    'book-open':leaf+flip(leaf.replaceAll(W,A))+ink('M6 13L12 15M6 19L12 21'),
+    bookmark:plane('6 4H30V33L18 24L6 33')+bar(11,7,14,6,A),
+    'media-stop':r(5,5,26,26,6)+r(10,10,16,16,3,A),
+    'cloud-sun':bead(11,11,9,A)+bead(21,19,10)+bar(2,18,32,13),
+    star:starBody+plane('18 2L23 12L34 14L26 22L28 33L18 28',A)
+  });
+  if(dial) Object.assign(motif,{
+    plus:bar(3,15,30,6)+bar(15,3,6,30)+c(18,18,4,A),
+    x:stroke('M7 7L29 29M7 29L29 7',5)+c(18,18,4,A),
+    check:stroke('M5 18L14 27L31 7',5)+c(31,7,3.5,A),
+    search:ring(14,14,10,4)+stroke('M22 22L31 31',6,A),
+    settings:repeat(3,k=>bar(6+10*k,4,4,28)+c(8+10*k,10+k*7,4.5,A)),
+    monitor:plate(2,5,32,21)+cut(5,8,26,15)+bar(9,29,18,4,A)+c(18,16,3,A),
+    heart:heart+ink('M5 16H12L16 11L20 22L24 16H31',2.5),
+    'layout-grid':plate(4,4,12,12)+plate(20,4,12,12)+plate(4,20,12,12)+c(26,26,6,A),
+    'align-left':repeat(3,k=>bar(4,6+10*k,28,4)+c([27,13,20][k],8+10*k,4,A)),
+    'light-ring':ring(18,18,13,4)+repeat(8,k=>turn(45*k,bar(16,3,4,7,A))),
+    'media-stop':r(7,7,22,22,2)+bar(11,23,14,3,A),
+    'dial-next':ring(18,18,13,4)+stroke('M15 11L22 18L15 25',4,A),
+    'dial-prev':ring(18,18,13,4)+stroke('M21 11L14 18L21 25',4,A),
+    'ai-limits':stroke('M5 25A14 14 0 1 1 31 25',4)+plane('15 24L29 11L21 26',A)+c(18,25,4,A)
+  });
+
+  if(paper) {
+    const fin=fold('M3 13L14 3V10L5 19Z','M3 13L5 19L14 10Z');
+    const crest=fold('M4 24L18 4L32 24Z','M4 24L18 4V24Z','M18 4L32 24L18 18Z');
+    const hook=fold('M5 4L14 3L17 12L11 17L19 24L25 19L34 25L30 33L16 30L3 15Z',
+      'M5 4L11 17L3 15ZM11 17L30 33L16 30Z','M19 24L25 19L30 33Z','M5 4L17 12L11 17Z');
+    Object.assign(motif,{
+      'rotate-cw':fold('M31 14L17 13L22 8L13 7L6 17L11 27L24 30L31 22L26 32L10 32L2 17L10 4L24 3L28 7L33 3Z',
+        'M2 17L13 7L10 4ZM11 27L24 30L10 32ZM17 13L31 14L28 7Z','M2 17L11 27L10 32ZM22 8L10 4L24 3Z'),
+      bell:crest+fold('M4 24L18 19L32 24L18 28Z','M4 24L18 28V19Z')+bead(18,30,4),
+      hand:repeat(4,j=>bar(8+6*j,[8,3,5,10][j],5,18))+plate(8,15,23,18)+shift(0,7,fin),
+      phone:hook,
+      'map-pin':fold('M5 10L18 2L31 10V19L18 34L5 19Z','M5 10L18 18V34L5 19Z','M18 18L31 10V19L18 34Z')+plane('12 13L18 8L24 13L18 18',D),
+      'thumbs-up':bar(3,14,6,18)+fold('M10 14L18 3H23V13H34L27 32H10Z','M10 14L34 13L10 32Z','M10 32L34 13L27 32Z'),
+      'gamepad-2':fold('M2 28L7 8L28 6L34 28L24 23H12Z','M2 28L7 8L12 23ZM7 8L28 6L18 19Z','M28 6L34 28L24 23Z')+ink('M8 16H16M12 12V20')+bolt(23,18)+bolt(26,13),
+      'cloud-sun':bead(11,12,9)+fold('M2 24L10 16L14 18L22 10L34 21L30 30H7Z','M2 24L22 20L7 30Z','M22 20L34 21L30 30L7 30Z'),
+      power:fold('M11 5L7 16L11 26L18 29L27 23L29 15L25 5L34 14L31 27L18 34L5 27L2 14Z','M2 14L11 26L5 27ZM18 29L31 27L18 34Z','M29 15L34 14L31 27L27 23Z')+bar(15,2,6,17),
+      wifi:repeat(3,k=>g('translate(18 '+(4+8*k)+') scale('+(1-k*.24)+' 1)',fold('M-16 8L0 0L16 8L0 5Z','M0 0L16 8L0 5Z')))+bead(18,31,3),
+      'stream-stop':waves+plate(11,11,14,14),
+      'headphones-off':t.headphones+mute,
+      'volume-set':fan+toggle,
+      'output-switch':fan+tri(21,9,13,18)
+    });
+  }
+  for(const [name,h] of Object.entries(motif)) {
+    if(name==='redo-2'&&!wind) continue;
+    if(chrome) motif[name]=g('translate(1.8 1.8) scale(.9)',metal(h));
+    if(wind) motif[name]=speed(g('translate(6 3) scale(.77 .83)',h),'M2 10H9M0 17H7M1 24H10');
+    if(pet) motif[name]=turn(name.length%2?6:-6,g('translate(1.44 1.44) scale(.92)',h))+
+      (h.includes(D)?'':star(29,6,.38,A));
+    if(dial) motif[name]=g('translate(2.16 2.16) scale(.88)',h);
+  }
+  return motif;
+}
+
 const original = ['mic','volume-x','volume-1','volume-2','play','pause','skip-forward','camera','copy','clipboard-paste','undo-2','folder','globe','ai-quota','temperature','sun'];
 const glyphs = all.map((row,i)=>{
   const table=Object.create(null);
@@ -353,6 +951,7 @@ const glyphs = all.map((row,i)=>{
   const slash='M4 4L32 32';
   table['mic-off']=table.mic+s(slash,6.5,'@K')+s(slash,3.6,[2,6,8,9].includes(i)?A:W);
   if(i===4) table['mic-off']=table.mic+repeat(11,k=>r(k*3,k*3,6,6,0,'@K'))+repeat(11,k=>r(k*3+1.5,k*3+1.5,3,3));
+  Object.assign(table,i===0?traces(table):i===4?sprites(table):sculpt(i,table));
   return table;
 });
 
