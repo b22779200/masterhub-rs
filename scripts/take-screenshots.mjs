@@ -58,6 +58,10 @@ async function take(language, port) {
     await press('view:base-light', 'led:ff5a00');
     await press('level:easy', 'view:home');
     await picture('overview');
+    // The window of its own asks this at the first X; a browser has no such X.
+    await run(`document.querySelector('#close-dialog').showModal()`);
+    await picture('closing');
+    await run(`document.querySelector('#close-dialog').close()`);
     await press('level:adv', 'view:ai');
     await picture('ai-limits');
     await press('view:arrange');

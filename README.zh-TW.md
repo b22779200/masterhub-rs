@@ -83,6 +83,8 @@
 
 第一次關掉視窗時，會問你要縮到右下角繼續執行，還是完全結束，之後都照這次的選擇。完全結束後，螢幕會還給裝置的內建模式。
 
+![第一次關掉視窗時的詢問：縮到右下角繼續執行，或完全結束](docs/images/closing.zh-Hant.webp)
+
 ## 其他功能
 
 | 想做的事 | 可以怎麼做 |
@@ -255,6 +257,6 @@ flowchart LR
 
 ## 授權
 
-程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)，介面圖示來自 [Lucide](https://lucide.dev)。完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖、標誌和十種按鍵圖示風格由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)。用到的其他作品與完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本儲存庫以純淨室方式開發，不含原廠的執行檔、DLL、ASAR 或原始碼。Cooler Master 與 MasterHUB 是 Cooler Master Technology Inc. 的商標，Starlatch 的名稱和標誌與該公司無關。

@@ -83,6 +83,8 @@ Virtual mode has all six modules built in. Choose "Try it" to press keys, turn k
 
 The first time you close the window, you choose whether Starlatch keeps running beside the clock or quits completely; after that it does the same every time. When it quits, the screens go back to their built-in mode.
 
+![The question when the window is closed for the first time: keep running beside the clock, or quit completely](docs/images/closing.en.webp)
+
 ## Everything else
 
 | What you want | How |
@@ -255,6 +257,6 @@ flowchart LR
 
 ## Licence
 
-The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk), and the interface icons from [Lucide](https://lucide.dev). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all notices.
+The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device, the logo and the ten key styles are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the other works in it and all notices.
 
 This repository is developed clean-room and holds no vendor binaries, DLLs, ASAR archives or source code. Cooler Master and MasterHUB are trademarks of Cooler Master Technology Inc.; the name and sign of Starlatch have nothing to do with that company.
