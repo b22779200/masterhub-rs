@@ -51,14 +51,25 @@ Ein Satz hat bis zu 10 Seiten. Füge sie unter „Dieser Tastensatz → Seiten�
 
 Symbole und Namen erscheinen von selbst auf dem 15-Tasten-Display, siehe [Symbole auf den Modulen](#symbole-auf-den-modulen). Die Lichtfarben im Bild sind nur ein Hinweis.
 
+### Aufbau: die Basis Schritt für Schritt umbauen
+
+Drücke „Aufbau“ und wähle die Module und wie die Basis liegt. Du siehst jede Anordnung, die passt und Strom bekommt, die beste zuerst: ohne Lücken und mit aufrechter Schrift, danach mit möglichst wenig Umbau.
+
+- **Nachbauen**: Wähle eine Anordnung. Die Seite sagt, welches Modul als Nächstes kommt, auf welches Feld und wohin die violette Ecke zeigt. Am echten Gerät wird es grün und geht von selbst weiter; in der Demo drückst du „Liegt“.
+- **Liegt, aber nichts passiert**: Ein Modul kann passen und trotzdem keinen Strom haben. Der Computer sieht es dann gar nicht, deshalb steht dort, was du prüfen kannst: violette Ecke, ein Feld daneben, nicht ganz heruntergedrückt.
+- **Von Hand**: Beim Ziehen steht oben, ob es passt, ob es Strom bekommt und wohin es muss.
+- **Meine**: Bis zu 20 Anordnungen. Wählst du dazu einen Tastensatz, wird er eingeschaltet, sobald du wirklich so aufbaust; jedes Modul braucht Strom und muss in Platz und Richtung stimmen. Tasteneinstellungen gehören zu den Modulen und gehen nicht verloren. Zwei Module desselben Modells teilen sich ihre Einstellungen.
+
+Kontakte und Stifte sind aus veröffentlichten Maßen und Fotos abgeleitet. Weicht deine Basis ab, gilt die echte.
+
 ### Das Bild an deinen Schreibtisch anpassen
 
-Die Konsole erkennt, welche Module angeschlossen sind, wo sie auf der Basis sitzen und wie sie gedreht sind. Umstecken, Verschieben oder Aufstellen der Basis zeigt sie nach wenigen Sekunden. Stimmt etwas nicht oder willst du ein nicht angeschlossenes Modul ansehen, ordne selbst an; das gilt, bis das Modul wirklich bewegt wird. Zurück zum Erkannten geht es mit „Wie in Wirklichkeit anordnen“ unter „Module anordnen“. Die Demo hat keine echte Basis, neue Module kommen an einen freien Platz.
+Die Konsole erkennt, welche Module angeschlossen sind, wo sie auf der Basis sitzen und wie sie gedreht sind. Umstecken, Verschieben oder Aufstellen der Basis zeigt sie nach wenigen Sekunden. Stimmt etwas nicht oder willst du ein nicht angeschlossenes Modul ansehen, ordne selbst an; das gilt, bis das Modul wirklich bewegt wird. Zurück zum Erkannten geht es mit „Wie in Wirklichkeit anordnen“ unter „Aufbau“ → „Von Hand“. Die Demo hat keine echte Basis, neue Module kommen an einen freien Platz.
 
 - **Ziehen**: Beim Bearbeiten ziehst du ein Modul an einen anderen Platz oder von der Basis herunter. Module daneben ziehst du auf die Basis. Plätze mit passenden Kontakten leuchten: Ein gefüllter Punkt ist frei, ein leerer Kreis ist belegt und lässt sich tauschen.
 - **Klicken**: Klicke auf ein Modul neben der Basis und dann auf einen Punkt.
-- **Drehen**: „Drehen“ unter „Module anordnen“ oder der runde Pfeil unten rechts am Modul. Es dreht nur in passende Richtungen. Passt es dort nicht, rückt es an den nächsten freien Platz und du erfährst es.
-- **Tastatur**: Enter auf einem Modul neben der Basis, Platz mit den Pfeiltasten wählen, wieder Enter; Esc bricht ab. Module auf der Basis wählst du unter „Module anordnen“: Enter verschiebt, R dreht, Entf nimmt herunter. R geht auch bei der Platzwahl.
+- **Drehen**: „Drehen“ unter „Aufbau“ → „Von Hand“ oder der runde Pfeil unten rechts am Modul. Es dreht nur in passende Richtungen. Passt es dort nicht, rückt es an den nächsten freien Platz und du erfährst es.
+- **Tastatur**: Enter auf einem Modul neben der Basis, Platz mit den Pfeiltasten wählen, wieder Enter; Esc bricht ab. Module auf der Basis wählst du unter „Aufbau“ → „Von Hand“: Enter verschiebt, R dreht, Entf nimmt herunter. R geht auch bei der Platzwahl.
 
 Auf eine Basis passen nicht alle Module. Ist etwas im Weg, erklärt die Seite den Grund und bietet einen Tausch an. Die Basis kann liegen oder stehen; die Module drehen sich mit.
 
