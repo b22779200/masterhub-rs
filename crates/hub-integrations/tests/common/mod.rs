@@ -76,6 +76,22 @@ impl MockObs {
                 assert_eq!(args["sceneItemId"], 7);
                 self.item_shown = args["sceneItemEnabled"].as_bool().unwrap();
             }
+            // From the bottom of the list to its top, as OBS does.
+            "GetSceneList" => {
+                reply = json!({ "currentProgramSceneName": "Game", "scenes": [
+                    { "sceneIndex": 0, "sceneName": "Break" },
+                    { "sceneIndex": 1, "sceneName": "Game" },
+                ] })
+            }
+            "GetInputList" => {
+                reply = json!({ "inputs": [
+                    { "inputName": "Mic", "inputKind": "wasapi_input_capture" },
+                    { "inputName": "Logo", "inputKind": "image_source" },
+                    { "inputName": "Music", "inputKind": "ffmpeg_source" },
+                ] })
+            }
+            "GetInputMute" if args["inputName"] == "Logo" => code = 604,
+            "GetInputMute" => reply = json!({ "inputMuted": false }),
             "SetCurrentProgramScene" if args["sceneName"] == "Missing" => code = 600,
             _ => {}
         }

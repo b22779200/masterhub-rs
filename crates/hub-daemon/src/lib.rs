@@ -2,6 +2,7 @@
 mod accounts;
 mod activity;
 mod agents;
+mod alerts;
 pub mod audio_devices;
 pub mod autostart;
 mod backlight;
@@ -22,6 +23,7 @@ mod player;
 mod plugin_inspect;
 mod preview;
 pub mod server;
+mod skins;
 mod timers;
 mod video;
 mod wall;

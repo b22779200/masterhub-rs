@@ -9,20 +9,17 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<div id="app" class="easy edit">
+<div id="app" class="edit">
 <header id="top">
   <a class="brand" href="/"><svg width="30" height="30" viewBox="3 3 26 26" aria-hidden="true"><path fill="#ffb057" d="M4 9.52A5.52 5.52 0 0 1 9.52 4L22.48 4A5.52 5.52 0 0 1 28 9.52L28 10.4A0.6 0.6 0 0 1 27.4 11L22 11L22 15L21.02 15L18.35 13.65L16 7.19L13.65 13.65L10.98 15L8 15L8 18.4A0.6 0.6 0 0 1 7.4 19L4.6 19A0.6 0.6 0 0 1 4 18.4Z"/><path fill="#f4f2f7" d="M28 22.48A5.52 5.52 0 0 1 22.48 28L9.52 28A5.52 5.52 0 0 1 4 22.48L4 21.6A0.6 0.6 0 0 1 4.6 21L10 21L10 17L10.98 17L13.65 18.35L16 24.81L18.35 18.35L21.02 17L24 17L24 13.6A0.6 0.6 0 0 1 24.6 13L27.4 13A0.6 0.6 0 0 1 28 13.6Z"/></svg>Starlatch</a>
   <label class="pagepick">現在這組<select id="profiles" disabled aria-label="現在這組按鍵"></select></label>
   <span class="gap"></span>
   <span id="save-status" role="status"></span>
   <button id="undo" class="quiet" disabled></button>
-  <button id="tray-toggle" class="quiet" disabled aria-pressed="false">暫停控制</button>
   <span class="conn"><i class="dot" id="signal"></i><span id="connection">正在連接…</span></span>
-  <label class="langpick" title="語言"><span id="language-icon" aria-hidden="true"></span><select id="language" aria-label="語言"></select></label>
-  <div class="seg lvl" role="group" aria-label="畫面簡單或完整"><button data-do="level:easy" aria-pressed="true">簡易</button><button data-do="level:adv" aria-pressed="false">進階</button></div>
+  <button id="settings" class="gear" data-do="view:settings" aria-pressed="false"></button>
 </header>
 <p id="alert" role="alert" hidden></p>
-<nav id="side" aria-label="進階"><div id="side-pages"></div><h3>模組</h3><ul id="side-modules"></ul><h3>其他設定</h3><div id="side-tools"></div></nav>
 <main id="stage">
   <div id="modes" role="group" aria-label="點裝置圖時要做什麼"></div>
   <p id="say"></p>
@@ -39,7 +36,7 @@
 <aside id="panel" aria-label="設定">
 <div id="dynamic"></div>
 <div id="tools" hidden>
-<button class="back easy-only" id="tool-back" data-do="view:home">返回</button>
+<button class="back" id="tool-back" data-do="view:home">返回</button>
 
 <section data-view="page" aria-labelledby="page-title">
   <h2 id="page-title" tabindex="-1">這組按鍵</h2>
@@ -50,8 +47,20 @@
     <p class="err" id="rule-error" role="alert"></p>
     <div class="row-buttons"><button id="use-obs">用 OBS 時</button><button id="use-chrome">用 Chrome 時</button><button id="clear-rule">取消綁定</button></div>
     <ul id="rule-list" class="plain"></ul></div>
-  <div class="card adv-only"><h3>模擬切換程式</h3><p id="foreground-note">假裝換到某個程式，看看會換成哪一組。只有虛擬體驗能用。</p><label class="field">程式的檔名<input id="foreground-process" placeholder="例如 obs64.exe" autocomplete="off"></label><div class="row-buttons"><button id="test-foreground">模擬換到這個程式</button><button id="leave-foreground">模擬離開程式</button></div><p id="foreground-result" role="status"></p></div>
+  <div class="card"><h3>模擬切換程式</h3><p id="foreground-note">假裝換到某個程式，看看會換成哪一組。只有虛擬體驗能用。</p><label class="field">程式的檔名<input id="foreground-process" placeholder="例如 obs64.exe" autocomplete="off"></label><div class="row-buttons"><button id="test-foreground">模擬換到這個程式</button><button id="leave-foreground">模擬離開程式</button></div><p id="foreground-result" role="status"></p></div>
   <div class="card"><button id="page-delete" class="danger">刪除這一組</button><p id="page-delete-note"></p></div>
+</section>
+
+<section data-view="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title" tabindex="-1">設定</h2>
+  <div class="card"><label class="field"><span class="with-icon"><span id="language-icon" aria-hidden="true"></span>語言</span><select id="language" aria-label="語言"></select></label></div>
+  <div class="card pause"><p>暫停時，按裝置上的按鍵不會有反應。</p><div class="row-buttons"><button id="tray-toggle" disabled aria-pressed="false">暫停控制</button></div></div>
+  <div class="homes">
+    <button class="big" id="go-links" data-do="view:links"><span><b>連線服務</b><small>OBS、Discord、Streamlabs</small></span></button>
+    <button class="big" id="go-share" data-do="view:share"><span><b>分享與備份</b><small>備份、還原、分享給別人</small></span></button>
+    <button class="big" id="go-computer" data-do="view:computer"><span><b>電腦與引擎</b><small>開機啟動、關閉視窗、連線、診斷</small></span></button>
+    <button class="big" id="go-about" data-do="view:about"><span><b>關於</b><small>版本、授權、還不能用的功能</small></span></button>
+  </div>
 </section>
 
 <section data-view="links" aria-labelledby="links-title">
@@ -96,6 +105,7 @@
   <h2 id="about-title" tabindex="-1">關於</h2><p id="about-version"></p>
   <p>Starlatch 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。</p>
   <p>裝置外觀圖和所有圖示都是本專案自己畫的，邏輯接點位置取自 cmh-sdk（MIT）。</p>
+  <div class="row-buttons"><button data-do="view:later">還不能用的功能</button><button data-do="view:plugin">檢查外掛清單</button></div>
   <details class="card"><summary>完整授權聲明</summary><pre id="notice-text">正在讀取…</pre></details>
 </section>
 </div>
@@ -103,7 +113,7 @@
 </div>
 
 <dialog id="import-dialog" aria-labelledby="import-title"><div class="dialog-head"><h2 id="import-title">安全匯入設定檔</h2><button id="import-close">關閉</button></div><p>先選擇設定檔，再決定哪些按鍵可以使用；原本的每一組都會保留。</p><label class="field">選擇設定檔<input id="import-file" type="file" accept=".json,application/json"></label><p id="import-status" role="status">尚未選擇設定檔。</p><section id="import-review" hidden><h3>請先確認這些按鍵</h3><p id="import-summary"></p><ul id="import-risks"></ul><p id="import-ignored"></p><p>以下兩個選項都會新增按鍵組，不會取代原本的設定。</p><div class="row-buttons"><button id="import-safe" class="main">僅匯入安全按鍵</button><button id="import-all">全部確認匯入</button></div></section></dialog>
-<dialog id="close-dialog" aria-labelledby="close-title"><h2 id="close-title">關掉視窗後要怎麼做？</h2><div class="choices"><button data-do="closing:keep" class="main"><b>縮到右下角繼續執行</b><small>按鍵照樣能用。要再打開，點兩下右下角的圖示。</small></button><button data-do="closing:quit"><b>完全結束</b><small>按鍵會停用，裝置回到自己的內建模式。</small></button></div><p>之後都會照這次的選擇。想改的時候，到「進階 → 電腦與引擎」。</p><div class="row-buttons"><button data-do="closing:">先不要關</button></div></dialog>
+<dialog id="close-dialog" aria-labelledby="close-title"><h2 id="close-title">關掉視窗後要怎麼做？</h2><div class="choices"><button data-do="closing:keep" class="main"><b>縮到右下角繼續執行</b><small>按鍵照樣能用。要再打開，點兩下右下角的圖示。</small></button><button data-do="closing:quit"><b>完全結束</b><small>按鍵會停用，裝置回到自己的內建模式。</small></button></div><p>之後都會照這次的選擇。想改的時候，到「設定 → 電腦與引擎」。</p><div class="row-buttons"><button data-do="closing:">先不要關</button></div></dialog>
 <div id="ghost" aria-hidden="true" hidden></div>
 <div id="toast" role="status"></div>
 </body>

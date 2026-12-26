@@ -2,6 +2,7 @@
 import { T } from './lang.js';
 import { ICONS } from './icons.js';
 import { KEY_STYLES, keyArt } from './key-art.js';
+import { MOTION, keyMotion } from './motion-art.js';
 import { MODULES, KNOB_PLACES, USUAL_ART, cid, blockOf, nameOn } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
 import { SPEC, controlsOf, controlAt, hardwareDefinitions, moduleBody, coverGlass, flutes, faderCap, baseHardware, basePorts } from './device-svg.js';
@@ -76,6 +77,18 @@ export function artOf(binding, name, color, label, on = false, style = art) {
     drawnArt.set(key, { svg: `<defs>${part.defs}</defs><rect width="72" height="72" fill="#111015"/>${part.back}${part.icon}`, text: part.text });
   }
   return drawnArt.get(key);
+}
+/** Every picture of a key in a style that moves, and where the name goes. */
+export function reelOf(binding, name, color, label, style = art) {
+  const { back = null, place } = binding.style || {}, spot = !label ? 'none' : place || 'bottom', own = { style, icon: name, color, back: back && `#${back}`, place: spot, on: false };
+  const part = keyArt({ ...own, round: false, fallback: ICONS[name], uid: 'reel-' });
+  const svgs = range(MOTION[style].keyFrames).map(frame => {
+    const m = keyMotion({ ...own, frame, uid: `reel${frame}-` });
+    // The names of the drawing would be there once for each picture.
+    const mine = text => text.replaceAll('reel-', `reel${frame}k-`);
+    return `<defs>${mine(part.defs)}${m.defs}</defs><rect width="72" height="72" fill="#111015"/>${mine(part.back)}${m.under}<g transform="${m.transform}">${mine(part.icon)}</g>${m.over}`;
+  });
+  return { svgs, text: part.text };
 }
 /** An icon as it looks on a key, without a name. */
 export const iconChip = (name, color, size, style = art) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true">${style === 'plain' ? `<rect width="72" height="72" fill="url(#b-${color})"/><g transform="translate(14 14) scale(1.85)">${glyph(name, color)}</g>` : artOf({}, name, color, '', false, style).svg}</svg>`;
@@ -316,7 +329,7 @@ export function drawBase(layout, stateOf, arranging, placing, usb) {
   const rim = (d, rx, more) => `<rect x="${-d}" y="${-d}" width="${w + 2 * d}" height="${h + 2 * d}" rx="${rx}" ${more}/>`;
   const cells = range(cols * rows).map(i => `<rect class="cell" x="${(i % cols) * 100 + 8}" y="${Math.floor(i / cols) * 100 + 8}" width="84" height="84" rx="12"/>`).join('');
   return `<svg id="deck" class="${arranging ? 'arranging' : ''}" viewBox="-58 -38 ${w + 116} ${h + 78}" role="group" aria-label="${arranging ? T('排模組位置') : T('你的裝置')}">
-${rim(10, 27, 'class="glow" filter="url(#f-glow)"')}${rim(10, 27, 'fill="url(#board)" filter="url(#f-shadow)"')}${rim(8, 25, 'class="rim"')}${rim(5, 23, 'fill="#060608"')}${cells}${baseHardware(layout.standing)}${basePorts(layout.standing, usb)}
+${rim(10, 27, 'class="glow" filter="url(#f-glow)"')}${rim(10, 27, 'fill="url(#board)" filter="url(#f-shadow)"')}${rim(8, 25, 'class="rim"')}${rim(5, 23, 'fill="#060608"')}${cells}${usb?.light ? `<g class="strip" data-do="view:base-light" tabindex="0" role="button" aria-label="${T('底座燈光')}"><title>${T('底座燈光：點一下設定')}</title>${rim(10, 27, 'class="area"')}</g>` : ''}${baseHardware(layout.standing)}${basePorts(layout.standing, usb)}
 ${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y, turn] = layout.at[model], { w: mw, h: mh } = sizeOf(model, turn), state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="body" transform="${facing(model, turn)}"><g class="art">${outside(model, turn)}<g class="under"></g>${coverGlass(model, turn)}<g class="over"></g></g>${arranging ? '' : hits(model)}</g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${mw * 100 - 10}" height="${mh * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model, turn) : ''}${arranging || state === 'preview' || state === 'unknown' ? tag(state) : ''}</g>`; }).join('')}<g id="places"></g><g id="landing"></g>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="${T('幫{0}選位置。用方向鍵移動，按 R 轉方向，按 Enter 放下，按 Esc 取消', MODULES[placing].name)}"/>` : ''}</svg>`;
 }
 /** Lights up every place where the contacts meet, as a dot where the middle of the module goes. */
@@ -364,10 +377,10 @@ export function paint(root, view) {
   const spin = id => (view.turns[id] || 0) * 14;
   // `html` is drawn around 0, 0 and stays upright; x, y are on the upright module.
   const upright = (model, x, y, html) => `<g transform="translate(${x} ${y}) rotate(${-view.turnOf(model)})">${html}</g>`;
-  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72"><g class="key-screen">${face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id), view.shownOf?.(i))}</g></svg>`); }).join(''));
+  put('M4315', 'under', range(15).map(i => { const [x, y] = KEY(i), id = cid('M4315', i); return upright('M4315', x + 26.5, y + 26.5, `<svg x="-26.5" y="-26.5" width="53" height="53" viewBox="0 0 72 72"><g class="key-screen">${view.reelOf?.(id, i) || face(view.find(id), view.pc, view.pictureOf(id), view.timerOf?.(id), view.shownOf?.(i))}</g></svg>`); }).join(''));
   put('M4315', 'over', view.editing ? range(15).filter(i => !view.find(cid('M4315', i)) && !view.shownOf?.(i)).map(i => { const [x, y] = KEY(i); return `<g class="addkey" transform="translate(${x + 17.5} ${y + 17.5}) scale(.75)">${ICONS.plus}</g>`; }).join('') : '');
   const dial = cid('M131E', 0), db = view.find(dial);
-  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${view.reading ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102"><g class="dial-screen">${dialFace(view.reading)}</g></svg>`) : db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72"><g class="dial-screen">${face(db, view.pc, view.pictureOf(dial), view.timerOf?.(dial))}</g></svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
+  put('M131E', 'under', `<circle cx="100" cy="100" r="51" fill="#111015"/>${view.reading ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102"><g class="dial-screen">${view.dialLook ? `<svg width="100%" height="100%" viewBox="0 0 240 240">${view.dialLook}</svg>` : dialFace(view.reading)}</g></svg>`) : db ? upright('M131E', 100, 100, `<svg x="-51" y="-51" width="102" height="102" viewBox="0 0 72 72"><g class="dial-screen">${face(db, view.pc, view.pictureOf(dial), view.timerOf?.(dial))}${view.dialStep ? `<g transform="scale(.3)">${view.dialStep}</g>` : ''}</g></svg>`) : view.editing ? `<g class="addkey" transform="translate(82 82) scale(1.5)">${ICONS.plus}</g>` : ''}`);
   put('M131E', 'over', upright('M131E', 100, 100, `<rect x="-1.5" y="-82" width="3" height="8" rx="1.5" fill="#fff" opacity=".85" transform="rotate(${spin(dial)})"/>`));
   put('M003K', 'over', KNOBS.map(([x, y], i) => {
     const id = cid('M003K', i), b = view.find(id), lit = view.lightOf('M003K', i), turn = view.turnOf('M003K'), low = { 0: y, 90: x, 180: 200 - y, 270: 200 - x }[turn];

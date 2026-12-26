@@ -29,7 +29,7 @@ To use it without installing, or to try it with virtual modules, take the portab
 
 **Language:** the program starts in the language of Windows. Choose another one next to the globe at the top right: English, 繁體中文, 简体中文, 日本語 or Deutsch. The window, the names on the keys, the menu of the tray icon and all messages change at once. Names that you typed yourself stay as they are.
 
-**Closing the window is not the same as quitting.** The first time you click the X, you are asked. “Keep running beside the clock” leaves the keys working; double-click the icon there to open the window again. “Quit completely” stops the keys and gives the device back to its built-in mode. Your choice is kept and can be changed under “Advanced → Computer and engine”. “Quit completely” is also at the bottom of the window, on that settings card and in the menu of the icon.
+**Closing the window is not the same as quitting.** The first time you click the X, you are asked. “Keep running beside the clock” leaves the keys working; double-click the icon there to open the window again. “Quit completely” stops the keys and gives the device back to its built-in mode. Your choice is kept and can be changed under “Settings → Computer and engine”. “Quit completely” is also at the bottom of the window, on that settings card and in the menu of the icon.
 
 When you start it from PowerShell, add `-Tray` to get the icon:
 
@@ -42,12 +42,15 @@ Only one Starlatch runs per sign-in. Starting it again opens the console that is
 ## The window
 
 - **Edit / Try it**: the large switch above the picture. While editing, a click only opens the settings. While trying, you can press, turn and push; the result follows your settings but happens only on the page. No action runs and nothing is written to a device. Esc leaves it.
-- **Simple / Advanced**: at the top right. The simple view has what is used most; connections, sharing, diagnostics and sequences are in the advanced one.
+- **Settings**: at the top right. Language, pausing, connected services, sharing and backup, computer and engine, and about are all here.
+- **The first time**: choose what you will use it for (work, coding and AI, games, streaming, or do it yourself). The picture shows the keys before anything changes; “Use this set” applies them. Nobody who already has keys sees this.
+- **Base lights**: click the light strip around the base in the picture. It has the colour that you chose.
+- **Remind me with the light**: further down on the page of the base lights. The strip can breathe slowly when Claude Code waits for your answer (violet), when Claude Code or Codex has finished (green) and when an AI limit is almost used up (orange). Each can be switched and tried on its own. They are off at first; only when they are on is this read, and only on this computer. The red flashing at the end of a countdown can be switched off here as well.
 - **Undo**: works after a mistake, clearing, deleting a set or an import. After you close or reload the page, earlier steps cannot be undone any more.
-- **Ready-made panels**: all 15 keys at once: developer, AI, monitoring, work, games, info board, and also everyday, streaming, meetings, video editing, coding, slides and videos. Click one to see what each key does, then choose “Replace this page” or “Add as a new page”. On a new page, holding the bottom right key goes to the next page and holding the bottom left key to the previous one.
+- **Change the whole key set**: all 15 keys at once: developer, AI, monitoring, work, games, streaming, info board, and also everyday, meetings, video editing, coding, slides and videos. Click one to see what each key does, then choose “Replace this page” or “Add as a new page”. On a new page, holding the bottom right key goes to the next page and holding the bottom left key to the previous one.
 - **My panels**: save the 15 keys of this page under a name and use them on any page later, up to 30 of them. They stay on this computer and are not part of an exported profile.
-- **Clear this page**: above the picture. Removes actions, pictures, names and values of the 15 keys of this page. Other pages, knobs, rollers, faders and lights stay. It asks first and can be undone.
-- **Deleting a page or a set**: also above the picture. Page 1 cannot be deleted alone, nor can the last set. Both can be undone.
+- **Clear this page**: at the bottom of “Change the whole key set”. Removes actions, pictures, names and values of the 15 keys of this page. Other pages, knobs, rollers, faders and lights stay. It asks first and can be undone.
+- **Deleting a page or a set**: under “Change the whole key set → Name, pages, switch with a program”. Page 1 cannot be deleted alone, nor can the last set. Both can be undone.
 - **Key sets**: you can have several key sets. Enter the file name of a program under “Follow a program”, and the set changes by itself when that program opens.
 - **Swapping and copying keys**: drag a key onto another to swap them; hold Ctrl when you let go to copy. Or choose a key, press “Copy this one” (Ctrl+C), then paste it on another one (Ctrl+V). Action, name, picture and look go along.
 
@@ -95,7 +98,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 The 15-key display and the display dial report keys only after this engine has taken over. When it does, **the screens go black first; that is normal**. The icon of every key appears within seconds. Quitting from the tray gives the modules back to their built-in mode. If the program was forced to stop and the screens stay black, unplug the USB cable of the base and plug it in again. It does not matter if you have only some of the modules; plugging and unplugging is noticed. While the official software runs, this engine does not touch the modules.
 
-Real mode really runs the actions. Test with harmless keys first; while editing you can switch on “Edit guard” under “Advanced → Computer and engine”.
+Real mode really runs the actions. Test with harmless keys first; while editing you can switch on “Edit guard” under “Settings → Computer and engine”.
 
 Tried on real devices: keys and pictures of the 15-key display, turning and pressing of the three knobs and their places, the dual roller, the positions of the five faders, turning, pressing, pictures and brightness of the display dial, and the detected places and directions with the base lying down. Not confirmed yet: a base that stands. Other firmware may behave differently, so do not see this as a full replacement for the official software. Quit this engine before you go back to the official software. Normal use needs no administrator rights, and the program never asks for them by itself.
 
@@ -111,7 +114,7 @@ If a device that you have just connected is missing, refresh the list. Two devic
 
 ### Knobs and rollers: a different action for each direction
 
-Click a knob and the right side offers “Turn right”, “Turn left” and “Press”, each with its own action; rollers have “Roll up” and “Roll down”. If you only want volume, one button sets everything: right is louder, left is quieter, pressing mutes. Dragging “Louder” or “Quieter” onto a knob does the same.
+Click a knob and choose what turning it should do: the volume, the brightness of the screens, or switching the dial view. One click sets everything; for the volume, right is louder, left is quieter and pressing mutes. To give “Turn right”, “Turn left” and “Press” an action each, open “More settings”; rollers have “Roll up” and “Roll down”. Dragging “Louder” or “Quieter” onto a knob does the same.
 
 Knobs that you set up before keep working: those for volume now always get louder to the right and quieter to the left; other actions still do the same in every direction until you set them separately. A knob has one name and one usual picture.
 
@@ -167,7 +170,7 @@ After the first choice, “Add a view” adds another one, up to 10. You can cha
 
 ### Values on keys, and the idle screen
 
-Click a key. The right side has two parts: “What it shows” and “What a press does”. In the first, every choice is drawn as it will look; icon, own picture and name are changed there, too. Pressing the key still runs its action. If the key was empty, it gets one that fits: Task Manager for values of the computer, the usage page for Claude and Codex, the Explorer for the disk, the calendar for the date, a weather page for the weather and mute for the volume; none for the clock.
+Click a key and choose what pressing it should do: the most used actions are there at once, everything else is sorted by kind, or just type. Hold, double press, picture and name are under “More settings”. For a key that always shows the time, a temperature or an AI limit, choose “Show information”; every choice is drawn as it will look. Pressing the key still runs its action. If the key was empty, it gets one that fits: Task Manager for values of the computer, the usage page for Claude and Codex, the Explorer for the disk, the calendar for the date, a weather page for the weather and mute for the volume; none for the clock.
 
 Under “Idle screen” on the first page you choose what each of the 15 keys shows when nobody has used them for a while; the others stay black. While it is shown, **the first press only brings the icons back**; press again to run the action. Knobs, rollers and faders are not affected.
 
@@ -218,9 +221,17 @@ Please note:
 
 ### Icon style
 
-Press “Icon style” and choose one of ten: Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge or Folded light. The keys change in the picture and on the device, with their background, icons and the colour of the text. “As before” brings back the earlier look. Your own pictures, names and chosen colours stay.
+Press “Icon style” and choose one of 30. The keys and the screen of the dial change together, in the picture and on the device, with their background, icons, colour of the text and ring. The first time, a style takes a few seconds to get ready.
 
-Each style has its own icons for 33 actions. Other icons from the list are drawn in the colours and on the background of the style. Screens that show values such as time, temperature or AI quota do not change.
+- **Moving (10)**: Star latch, Tide, Equalizer, Clockwork, Bloom, Star path, Reel, Surge, Iris and Paper plane. The keys move gently. On the dial, volume, brightness, temperatures, AI limits and reset times each have a scene of their own, and turning right, turning left, one press, two presses, holding, and turning while held each have a movement of their own.
+- **Still (20)**: Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge, Folded light, Starlatch, Index, Sashiko, Diner, Neon tube, Pudding, Red seal, Misty peaks, Marquee and Vinyl.
+- **As before**: the earlier look.
+
+If you would rather have no movement, or want to save resources, switch off “Let moving styles move”. Closing the window does not stop it.
+
+Each style draws all 153 icons in its own way. Your own pictures, names and chosen colours stay.
+
+**Figures behind the AI limits**: a faint original figure is behind the numbers, one for each service. At the end of the same page you can choose “My own picture” or “None”. Your own picture stays on this computer and is not part of an export.
 
 ## 15-screen video wall
 
@@ -247,9 +258,11 @@ When a key or knob changes the volume of the computer, the volume bar of Windows
 
 While the page is open, it says below the picture which control was used, what it did and how loud it is now.
 
-## Several things in a row: recording and building
+## Record actions: do it once, then repeat it with one key
 
-Switch to “Advanced”, choose a key and then “Several things in a row”. The action it had becomes the first step. Steps can be recorded or added by hand, also mixed.
+Choose a key and then “Record actions”. The action it had becomes the first step. Steps can be recorded or added by hand, also mixed.
+
+Instead of recording you can open “Use a ready-made one”: copy the whole page, copy to another window, paste and send, save and look at the page, click on and on, scroll down slowly, reload regularly. Every step can be changed afterwards.
 
 ### Recording
 
@@ -284,20 +297,20 @@ A sequence can have 512 steps and five minutes of waiting in total, not counting
 
 ## Backup and earlier settings
 
-Under “Advanced → Sharing and backup”:
+Under “Settings → Sharing and backup”:
 
 - **Full backup**: keys, pictures and video walls in one file, for a new computer. It is for yourself; **do not share it**. Use the clean export for that.
 - **Go back to earlier settings**: before you begin to change something, the state is kept, up to the last 10 times. Choose one to go back; the state before going back is kept, too. This covers keys and pictures, not video walls.
 
 ## Starting with Windows
 
-Switch on “Get the keys ready when I sign in” under “Advanced → Computer and engine”. Starlatch then starts in real mode in the background at the next sign-in, without a black window; use the tray icon to control or quit it. This is off by default and needs no administrator rights.
+Switch on “Get the keys ready when I sign in” under “Settings → Computer and engine”. Starlatch then starts in real mode in the background at the next sign-in, without a black window; use the tray icon to control or quit it. This is off by default and needs no administrator rights.
 
 After an update or after moving the folder, you are asked to switch it on again. If you disable it in the Task Manager, Windows does not tell Starlatch, and the console still shows it as on.
 
 ## Profiles from other people
 
-Get a JSON profile for this program (under 256 KB) from a source that you trust. Go to “Advanced → Sharing and backup”, save your own settings with “Export clean profile file” first, then press “Import a profile file safely” and choose the file.
+Get a JSON profile for this program (under 256 KB) from a source that you trust. Go to “Settings → Sharing and backup”, save your own settings with “Export clean profile file” first, then press “Import a profile file safely” and choose the file.
 
 You see which keys are safe, which need your consent and which cannot be used. For the first time choose “Import safe keys only”. Choose “Approve and import all” only if you understand and trust every program, command and control of other software in the list. If you are not sure, close it; choosing a file changes nothing. The check is valid for ten minutes.
 
@@ -305,7 +318,7 @@ An import adds key sets. Those with the same name are renamed, and all of yours 
 
 ## Checking a plugin
 
-Open the manifest (JSON) of a plugin and paste all of it into “Advanced → Check a plugin manifest”, then press “Check this manifest”.
+Open the manifest (JSON) of a plugin and paste all of it into “Settings → About → Check a plugin manifest”, then press “Check this manifest”.
 
 You see its name, the number of actions, the permissions that it asks for and whether it is high-risk. Plugins that use the network, start programs, or read or write files are. A manifest with a wrong format, one that tries to reach other folders and one that hides its risk are blocked.
 
@@ -315,7 +328,7 @@ Only the text is checked. Nothing is downloaded, installed or run, and Starlatch
 
 In OBS, open “Tools → WebSocket Server Settings”, enable the server and authentication. OBS needs WebSocket v5. Note the port (usually `4455`) and the password. Do not open your router or firewall for it.
 
-Enter the same port and password under “Advanced → Connected services” in “OBS connection on this computer” and press “Save and connect”; a little later press “Check the connection”. When it is connected, give a key an OBS action. Names of scenes and sources have to be exactly as in OBS.
+Enter the same port and password under “Settings → Connected services” in “OBS connection on this computer” and press “Save and connect”; a little later press “Check the connection”. When it is connected, give a key an OBS action. Choose the scene or the source of sound from the list of what OBS has; while OBS is closed you can also type exactly the same name. If OBS is opened later or once more, Starlatch connects again by itself.
 
 The virtual demo only simulates this. To control OBS, use real mode, and test with a harmless scene first. The port of OBS has nothing to do with `17890` of the console.
 
@@ -324,7 +337,7 @@ The password is kept in the Windows Credential Manager of this account, apart fr
 ## Streamlabs Desktop on this computer
 
 1. Open Streamlabs Desktop.
-2. Under “Advanced → Connected services”, press “Save and connect” in “Streamlabs connection on this computer”. Usually no token is needed.
+2. Under “Settings → Connected services”, press “Save and connect” in “Streamlabs connection on this computer”. Usually no token is needed.
 3. When it is connected, give a key a Streamlabs action: scene, streaming, recording or mute. Names have to be exactly as in Streamlabs.
 
 If Streamlabs is opened later or closed in between, Starlatch tries again every 10 seconds. “Disconnect” ends that.
@@ -337,7 +350,7 @@ Discord limits voice control strictly. Please read this first:
 - Only partners approved by Discord can offer this to everybody. Any other application works only for accounts on its list of testers.
 - Tokens expire. The console then says that Discord does not accept it, and you have to save a new one.
 
-Enter both under “Advanced → Connected services” in “Discord voice connection” and press “Save and connect”. Then keys can mute, deafen and change the voice mode.
+Enter both under “Settings → Connected services” in “Discord voice connection” and press “Save and connect”. Then keys can mute, deafen and change the voice mode.
 
 **Without a token:** set a shortcut for mute or deafen in Discord under “User Settings → Keybinds”, and give a key “Own shortcut” with the same shortcut in Starlatch. This needs no connection.
 

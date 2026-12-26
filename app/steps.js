@@ -62,6 +62,20 @@ export function stepText(step, config) {
 }
 export const stepIcon = step => step.delay_ms !== undefined ? 'timer' : step.repeat !== undefined || step.repeat_end ? 'repeat' : step.snippet !== undefined ? 'puzzle' : step.input.key_down || step.input.key_up ? 'keyboard' : 'mouse';
 
+/* ---------- ready-made steps ---------- */
+const press = (...keys) => ({ action: { type: 'hotkey', keys } }), wait = ms => ({ delay_ms: ms }), endless = [{ repeat: 0 }, { repeat_end: {} }];
+const again = (...steps) => [endless[0], ...steps, endless[1]];
+/** `[id, icon, name, what it does, steps]`. All of them work without filling in anything. */
+export const TEMPLATES = [
+  ['copy-all', 'copy', T('整頁複製'), T('全選，再複製'), [press('Ctrl', 'A'), wait(100), press('Ctrl', 'C')]],
+  ['carry', 'clipboard-paste', T('複製到另一個視窗'), T('複製選到的內容，切到上一個視窗貼上'), [press('Ctrl', 'C'), wait(200), press('Alt', 'Tab'), wait(500), press('Ctrl', 'V')]],
+  ['send', 'type-text', T('貼上並送出'), T('貼上，再按 Enter'), [press('Ctrl', 'V'), wait(200), press('Enter')]],
+  ['look', 'globe', T('存檔後看網頁'), T('存檔，切到上一個視窗，重新整理'), [press('Ctrl', 'S'), wait(300), press('Alt', 'Tab'), wait(500), press('F5')]],
+  ['clicks', 'mouse', T('滑鼠連點'), T('在游標的位置每秒點五下，再按一次就停'), again({ input: { click: { button: 'left', count: 1 } } }, wait(200))],
+  ['scroll', 'list-ordered', T('自動往下捲'), T('每兩秒捲一格，再按一次就停'), again({ input: { wheel: -1 } }, wait(2000))],
+  ['refresh', 'repeat', T('定時重新整理'), T('每 30 秒按一次 F5，再按一次就停'), again(press('F5'), wait(30000))]
+];
+
 /* ---------- a recording ---------- */
 const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Win'];
 const near = (a, b) => Math.abs(a.x - b.x) <= 6 && Math.abs(a.y - b.y) <= 6;

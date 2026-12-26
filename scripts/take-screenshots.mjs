@@ -32,7 +32,7 @@ async function take(language, port) {
       for (const button of buttons) {
         // A control is chosen in the picture of the device, everything else with its button.
         const control = button.startsWith('select:') && button.slice(7);
-        const found = await run(control ? `(() => { const c = document.querySelector('.hit[data-c="${control}"]'); c?.dispatchEvent(new MouseEvent('click', { bubbles: true })); return c ? '' : 'nothing'; })()` : `(() => { const b = [...document.querySelectorAll('[data-do^=${JSON.stringify(button)}]')].find(b => !b.disabled && b.getClientRects().length); if (b) b.click(); return b ? '' : [...new Set([...document.querySelectorAll('[data-do]')].map(b => b.dataset.do))].join(' '); })()`);
+        const found = await run(control ? `(() => { const c = document.querySelector('.hit[data-c="${control}"]'); c?.dispatchEvent(new MouseEvent('click', { bubbles: true })); return c ? '' : 'nothing'; })()` : `(() => { const b = [...document.querySelectorAll('[data-do^=${JSON.stringify(button)}]')].find(b => !b.disabled && b.getClientRects().length); b?.dispatchEvent(new MouseEvent('click', { bubbles: true })); return b ? '' : [...new Set([...document.querySelectorAll('[data-do]')].map(b => b.dataset.do))].join(' '); })()`);
         if (found) throw Error(`no button "${button}" among: ${found}`);
         await sleep(350);
       }
@@ -48,30 +48,33 @@ async function take(language, port) {
     await until('the picture of the device', () => run(`!!document.querySelector('#deckbox svg') && document.querySelector('#signal').classList.contains('ok')`));
     await run('document.fonts.ready.then(() => true)');
 
+    // The first page asks what the keys are for; this console starts empty.
+    await press('start:4', 'begin');
     // A console as somebody would set it up: volume, brightness and the views of the dial on the knobs, AI on the keys.
     await press('select:M003K:0', 'whole:volume', 'select:M003K:1', 'whole:light', 'select:M003K:2', 'whole:dial', 'select:M032LE:0', 'whole:volume', 'select:M032LE:1', 'whole:light');
-    await press('level:adv', 'view:sets', 'panel:1', 'trialover', 'select:M131E:0', 'dial:claude_usage', 'dialadd', 'dialadd', 'dialadd');
+    await press('view:home', 'view:sets', 'panel:1', 'trialover', 'select:M131E:0', 'kind:face3', 'dial:claude_usage', 'fold:turns', 'dialadd', 'dialadd', 'dialadd');
     // Each added view is shown after it was saved, so the first one is asked for when all of them are there.
     await sleep(3000); await press('dialpick:0');
     await until('the first view of the dial', async () => (await (await fetch(`${address}/api/activity`)).json()).dial_page === 0);
     await picture('dial-views');
-    await press('view:base-light', 'led:ff5a00');
-    await press('level:easy', 'view:home');
+    await press('view:base-light', 'led:ff5a00', 'view:looks', 'view:home');
     await picture('overview');
     // The window of its own asks this at the first X; a browser has no such X.
     await run(`document.querySelector('#close-dialog').showModal()`);
     await picture('closing');
     await run(`document.querySelector('#close-dialog').close()`);
-    await press('level:adv', 'view:ai');
+    await press('view:extras', 'view:ai');
     await picture('ai-limits');
-    await press('view:arrange');
+    await press('view:extras', 'view:arrange');
     await picture('board-builder');
-    await press('view:sets', 'set:0', 'trialover', 'view:icons', 'keyart:arcade');
+    await press('view:extras', 'view:home', 'view:sets', 'set:0', 'trialover', 'view:looks', 'view:icons', 'keyart:tide');
+    // The page draws a style once and hands it to the engine.
+    await until('the pictures of the style', async () => (await (await fetch(`${address}/api/skins/tide`)).json()).stamp);
     await picture('icon-styles');
     await press('mode:try');
     await run(`(async () => { for (const id of ['M4315:0', 'M4315:3', 'M4315:4', 'M4315:3']) { const key = document.querySelector('.hit[data-c="' + id + '"]'), at = key.getBoundingClientRect(), where = { bubbles: true, pointerId: 1, isPrimary: true, button: 0, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2 }; key.dispatchEvent(new PointerEvent('pointerdown', where)); key.dispatchEvent(new PointerEvent('pointerup', where)); await new Promise(go => setTimeout(go, 500)); } })()`);
     await picture('try-mode');
-    await press('mode:edit', 'view:wall');
+    await press('mode:edit', 'view:looks', 'view:home', 'view:extras', 'view:wall');
     // A picture of our own for the wall: hills in front of an evening sky.
     await run(`(async () => {
       const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 960 }), pen = canvas.getContext('2d'), sky = pen.createLinearGradient(0, 0, 0, 960);
@@ -88,6 +91,6 @@ async function take(language, port) {
   } finally { for (const program of programs) program.kill(); }
 }
 
-for (const [i, language] of ['zh-Hant', 'en'].entries()) {
+await Promise.all(['zh-Hant', 'en'].map(async (language, i) => {
   try { await take(language, 17950 + i * 10); } catch (error) { console.error(`${language}: ${error.message}`); process.exitCode = 1; }
-}
+}));

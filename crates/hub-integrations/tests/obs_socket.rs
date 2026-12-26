@@ -501,3 +501,26 @@ fn nothing_private_shows_in_debug_output_or_diagnostics() {
         assert!(!shown.contains(private), "{shown}");
     }
 }
+
+#[test]
+fn tells_the_scenes_and_the_sources_with_sound() {
+    let (port, server) = serve(1, |_, peer| peer.play(&mut MockObs::new(false)));
+    let endpoint = ObsEndpoint::new("127.0.0.1", port, RemoteAccess::Deny).unwrap();
+    let mut runner = ObsWebSocketRunner::new(endpoint, None);
+    assert_eq!(
+        runner.names(),
+        Err(IntegrationError::NotReady(ConnectionState::Disconnected).into())
+    );
+    runner.connect().unwrap();
+    let names = runner.names().unwrap();
+    assert_eq!(names.scenes, ["Game", "Break"], "in the order of OBS");
+    assert_eq!(names.sounds, ["Mic", "Music"], "a picture has no sound");
+    let quiet = runner.diagnostics();
+    assert_eq!((quiet.pending_actions, quiet.last_error), (0, None));
+    assert_eq!(runner.next_result(), None, "questions are no actions");
+    runner
+        .run(&IntegrationAction::Obs(ObsAction::StartRecord))
+        .unwrap();
+    runner.disconnect();
+    server.join().unwrap();
+}

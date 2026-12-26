@@ -36,11 +36,11 @@
 - **Flashes when it needs you**: the whole key or dial flashes orange while Claude Code or Codex waits for your answer.
 - The official program of each service is asked, so it has to be installed and signed in. This program neither reads nor keeps sign-in data.
 
-### 2. Ten icon styles that change every key at once
+### 2. 30 icon styles that change every key and the dial at once
 
-![The icon style page: the device uses the Arcade style, and the list compares the same keys in each style](docs/images/icon-styles.en.webp)
+![The icon style page: the device uses the Tide style, and the list compares the keys and the dial in each style](docs/images/icon-styles.en.webp)
 
-Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light. Each has its own backgrounds and its own drawing of all 153 icons. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
+Ten of them move: on the dial, volume, brightness, temperatures and AI limits each have a scene of their own, and turning, pressing and holding each have their own movement. It goes on with the window closed, and one switch stops it. Every style has its own backgrounds and its own drawing of all 153 icons. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
 
 ### 3. A board builder that knows what gets power
 
@@ -89,12 +89,12 @@ The first time you close the window, you choose whether Starlatch keeps running 
 
 | What you want | How |
 | --- | --- |
-| **Fill 15 keys quickly** | 6 quick panels (Developer, AI desk, Monitoring, Work, Games, Info board) and 7 ready-made sets, shown before they are applied; save up to 30 of your own |
+| **Fill 15 keys quickly** | 7 complete key sets (Developer, AI desk, Monitoring, Work, Games, Streaming, Info board) and 6 ready-made ones, shown before they are applied; save up to 30 of your own |
 | **More than 15 keys** | Up to 10 pages for a set; sets can change by themselves with the program you open |
 | **Watch the computer** | Clock, date, volume, CPU/GPU temperature and load, memory, disk, network, weather, plus pomodoro, countdown and stopwatch |
 | **More on one key** | Press, long press, double press, or two actions in turn; up to 4 uses for a knob, and turning while it is held |
 | **Sound** | Five faders, each for the computer, the microphone or one program, set to exactly where they stand; one key switches between speakers and headset |
-| **Several steps at once** | Record keyboard and mouse or build the steps yourself; repeat them, share parts, and press the key again to stop |
+| **Record actions** | Record keyboard and mouse or build the steps yourself; repeat them, share parts, and press the key again to stop |
 | **Lights** | Base, knobs and faders: steady, breathing, changing, rainbow, or following temperature or volume |
 | **Streaming and voice** | OBS, Streamlabs, and Discord (which needs an application and an authorised token of your own) |
 | **Backup and sharing** | Everything in one backup file, and the last 10 states to go back to; an import lists the keys to be careful with first |
@@ -125,7 +125,7 @@ All six modules are supported. This was tried on real modules on 25 and 26 Decem
 
 > [!IMPORTANT]
 > - **The part that talks to the modules was rewritten afterwards**: preview 4 has new code for listing, reading and writing devices, and it has not been tested on hardware since. The table above is from before that.
-> - What previews 2 to 7 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
+> - What previews 2 to 8 added (board builder, icon styles, several AI accounts, several dial views, moving styles, USB port mark) was tried only with simulated modules.
 > - Discord and Streamlabs were tested only against simulated programs, not the real ones.
 > - Temperature and load of the graphics card work only with NVIDIA. A real sign-out or shutdown of Windows, and the brightness of a built-in laptop screen, are not confirmed either.
 >

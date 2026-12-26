@@ -41,7 +41,7 @@ const MOST_ACCOUNTS: usize = 12;
 /// The account that the program itself uses.
 const USUAL: u32 = 0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Service {
     Claude,
     Codex,
@@ -49,7 +49,7 @@ pub(crate) enum Service {
 }
 use Service::{Antigravity, Claude, Codex};
 impl Service {
-    const ALL: [Self; 3] = [Claude, Codex, Antigravity];
+    pub const ALL: [Self; 3] = [Claude, Codex, Antigravity];
     fn name(self) -> &'static str {
         match self {
             Claude => "claude",

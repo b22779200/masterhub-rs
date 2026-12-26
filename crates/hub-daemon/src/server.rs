@@ -1,5 +1,6 @@
 use crate::accounts::Accounts;
 use crate::activity::{self, Activity};
+use crate::alerts::Alerts;
 use crate::audio_devices::{self, AudioLister, VolumeReader};
 use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::backlight::Backlight;
@@ -16,6 +17,7 @@ use crate::obs_connection::{ObsConnection, ObsSender};
 use crate::pictures::{self, Extras, PictureStore, Pictures};
 use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender, SharedStore};
 use crate::player::{self, Recording};
+use crate::skins::Skins;
 use crate::timers::{lock_timers, SharedTimers, TimerKey};
 use crate::video::Converter;
 use crate::wall::Wall;
@@ -309,6 +311,7 @@ pub struct Server {
     wall: Arc<Wall>,
     gauges: Arc<Gauges>,
     backlight: Arc<Backlight>,
+    alerts: Arc<Alerts>,
     weather: Arc<WeatherReader>,
     accounts: Arc<Accounts>,
     history: History,
@@ -388,6 +391,7 @@ impl Server {
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
         let backlight = Arc::new(Backlight::open(&path));
+        let alerts = Arc::new(Alerts::open(&path));
         let backend = || DaemonBackend {
             backlight: Some(Arc::clone(&backlight)),
             native,
@@ -446,6 +450,7 @@ impl Server {
             Arc::clone(&weather),
             Arc::clone(&accounts),
         );
+        let gauges = gauges.with_skins(Arc::new(Skins::open(&path)));
         let gauges = Arc::new(gauges);
         let (transport, official): (Box<dyn HidTransport>, Box<dyn Fn() -> bool + Send>) = if native
         {
@@ -463,6 +468,7 @@ impl Server {
                 wall: Arc::clone(&wall),
                 gauges: Arc::clone(&gauges),
                 backlight: Arc::clone(&backlight),
+                alerts: Arc::clone(&alerts),
                 timers: Arc::clone(&timers),
                 now_playing: Arc::clone(&now_playing),
             },
@@ -512,6 +518,7 @@ impl Server {
             wall,
             gauges,
             backlight,
+            alerts,
             weather,
             accounts,
             history,
@@ -815,6 +822,14 @@ impl Server {
             }
             ("GET", "/api/integrations/obs/status") => return self.obs.status(),
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
+            ("GET", "/api/integrations/obs/names") => return Ok(self.obs.names()),
+            ("GET", "/api/alerts") => return Ok(self.alerts.describe()),
+            ("PUT", "/api/alerts") => return self.alerts.put(&req.body),
+            ("POST", "/api/alerts/try") => {
+                let result = self.alerts.try_out(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
             ("GET", "/api/language") => return Ok(self.language.describe()),
             ("PUT", "/api/language") => return self.choose_language(&req.body),
             ("GET", "/api/window") => return Ok(self.closing.describe()),
@@ -850,6 +865,18 @@ impl Server {
             }
             ("GET", path) if path.starts_with("/api/pictures/") => {
                 return self.lock_pictures().get(&path["/api/pictures/".len()..]);
+            }
+            // What the page draws once for each style; `skins.rs` says what it is.
+            ("GET", path) if path.starts_with(SKINS) => {
+                return self.gauges.skins().describe(&path[SKINS.len()..]);
+            }
+            ("PUT", path) if path.starts_with(SKINS) => {
+                let result = (self.gauges.skins()).put(&path[SKINS.len()..], &req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("GET", path) if path.starts_with("/api/dial-words/") => {
+                return self.gauges.dial_words(&path["/api/dial-words/".len()..]);
             }
             ("GET", "/api/wall") => return Ok(self.wall.describe()),
             ("GET", path) if path.starts_with("/api/wall/cover/") => {
@@ -911,9 +938,10 @@ impl Server {
             ("POST", "/api/apps/icon") => return self.app_icon(&req.body),
             ("GET", "/api/media/now-playing") => return Ok(self.now_playing.to_json()),
             ("GET", path) if path.starts_with("/api/media/now-playing/face/") => {
-                return self
-                    .now_playing
-                    .face(&path["/api/media/now-playing/face/".len()..]);
+                return self.now_playing.face(
+                    &path["/api/media/now-playing/face/".len()..],
+                    Some(self.gauges.skins()),
+                );
             }
             ("GET", path) if path.starts_with("/api/key-faces/") => {
                 return self.gauges.key_faces(&path["/api/key-faces/".len()..]);
@@ -1148,6 +1176,7 @@ impl Server {
         });
         json!({"events": activity::describe(&self.activity), "volume": volume,
             "readings": self.gauges.describe(shown), "dial_page": at, "dial_readings": all, "panels": self.panels(),
+            "notice": self.alerts.now(),
             "dark": self.backlight.is_dark(), "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
             "knob_modes": self.knob_modes(), "playing": self.playing(),
             "ended": self.playback_control.ended()})
@@ -1921,6 +1950,13 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     if art.len() > 16 || !art.iter().all(u8::is_ascii_lowercase) {
         return Err((400, "invalid style of the icons"));
     }
+    let figure = |(service, own): (&String, &String)| {
+        ["claude", "codex", "antigravity"].contains(&service.as_str())
+            && (own == "none" || pictures::is_name(own))
+    };
+    if !config.ai_figures.iter().all(figure) {
+        return Err((400, "invalid picture"));
+    }
     let ports = &hub_modules::device_spec::spec().usb_ports;
     if (config.usb_port.as_ref()).is_some_and(|id| ports.iter().all(|port| port.id != *id)) {
         return Err((400, "no such port on the base"));
@@ -1994,6 +2030,9 @@ const LANGUAGE: &str = "/api/language/";
 /// Where a film that the browser cannot play is handed over.
 const PIECES: &str = "/api/wall/source/";
 
+/// The pictures of a style of the icons.
+const SKINS: &str = "/api/skins/";
+
 /// The console and what it shows, built into the program.
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     const SCRIPT: &str = "text/javascript; charset=utf-8";
@@ -2018,12 +2057,51 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
         "/key-art.js" => (SCRIPT, include_bytes!("../../../app/key-art.js")),
+        "/dial-art.js" => (SCRIPT, include_bytes!("../../../app/dial-art.js")),
+        "/motion-art.js" => (SCRIPT, include_bytes!("../../../app/motion-art.js")),
+        "/skins.js" => (SCRIPT, include_bytes!("../../../app/skins.js")),
         "/boards.js" => (SCRIPT, include_bytes!("../../../app/boards.js")),
         "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
         "/steps.js" => (SCRIPT, include_bytes!("../../../app/steps.js")),
         "/song.js" => (SCRIPT, include_bytes!("../../../app/song.js")),
         "/wall.js" => (SCRIPT, include_bytes!("../../../app/wall.js")),
         "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
+        "/ai-art/claude-240.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/claude-240.webp"),
+        ),
+        "/ai-art/claude-144.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/claude-144.webp"),
+        ),
+        "/ai-art/claude-night-144.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/claude-night-144.webp"),
+        ),
+        "/ai-art/codex-240.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/codex-240.webp"),
+        ),
+        "/ai-art/codex-144.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/codex-144.webp"),
+        ),
+        "/ai-art/codex-night-144.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/codex-night-144.webp"),
+        ),
+        "/ai-art/antigravity-240.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/antigravity-240.webp"),
+        ),
+        "/ai-art/antigravity-144.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/antigravity-144.webp"),
+        ),
+        "/ai-art/antigravity-night-144.webp" => (
+            "image/webp",
+            include_bytes!("../../../app/ai-art/antigravity-night-144.webp"),
+        ),
         "/notice.txt" => (
             "text/plain; charset=utf-8",
             include_bytes!("../../../THIRD_PARTY_NOTICES.md"),
@@ -2115,6 +2193,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
         "/api/pictures" => 2 * 1024 * 1024,
         "/api/backup/restore" => 36 * 1024 * 1024,
         path if path.starts_with(PIECES) => crate::video::MAX_PIECE,
+        path if path.starts_with(SKINS) => crate::skins::MAX_BODY,
         _ => MAX_BODY,
     };
     if length > limit {
@@ -2151,7 +2230,7 @@ fn respond(
     let connection = if keep { "keep-alive" } else { "close" };
     let cors = origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")).unwrap_or_default();
     // In one piece, so that the end does not wait for the other side to confirm the beginning.
-    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
+    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
     answer.extend_from_slice(body);
     stream.write_all(&answer)
 }

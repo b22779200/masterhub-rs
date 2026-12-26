@@ -1088,6 +1088,50 @@ fn own_pictures_are_kept_checked_and_never_exported() {
     assert!(imported["label"] == "x" && imported.get("picture").is_none());
 }
 
+#[test]
+fn a_style_is_kept_only_when_it_is_whole_and_figures_stay_at_home() {
+    let mut f = Fixture::new(false);
+    let sheet = json!({"png": base64(&hub_display_png(240))});
+    let put = |f: &mut Fixture, path: &str, body: &Value| f.request("PUT", path, body.clone()).0;
+    assert_eq!(put(&mut f, "/api/skins/steel/open", &sheet), 200);
+    // Without its look it does not count yet.
+    let there = f.request("GET", "/api/skins/steel", Value::Null).1;
+    assert_eq!(there, json!({"stamp": null, "sheets": ["open"]}));
+    for path in [
+        "/api/skins/..%2Fx/open",
+        "/api/skins/../open",
+        "/api/skins/steel/../../profiles",
+        "/api/skins/steel",
+    ] {
+        assert_ne!(put(&mut f, path, &sheet), 200, "{path}");
+    }
+    let odd = json!({"png": base64(&hub_display_png(100))});
+    assert_eq!(put(&mut f, "/api/skins/steel/gauge", &odd), 400);
+    assert_eq!(put(&mut f, "/api/skins/steel/look", &json!({})), 400);
+    assert_ne!(
+        f.request("GET", "/api/dial-words/nonsense", Value::Null).0,
+        200
+    );
+
+    // Somebody's own picture for a service has to be there, and its name goes nowhere.
+    let square = json!({"images": [base64(&hub_display_png(72))]});
+    let answer = f.request("PUT", "/api/pictures", square).1;
+    let name = answer["images"][0].as_str().unwrap().to_owned();
+    let mut config = f.config();
+    for wrong in [
+        json!({"claude": "../x"}),
+        json!({"somebody": "none"}),
+        json!({"claude": ""}),
+    ] {
+        config["ai_figures"] = wrong;
+        assert_eq!(f.request("PUT", "/api/config", config.clone()).0, 400);
+    }
+    config["ai_figures"] = json!({"claude": name, "codex": "none"});
+    assert_eq!(f.request("PUT", "/api/config", config).0, 200);
+    let export = f.request("GET", "/api/config/export", Value::Null).1;
+    assert!(!export.to_string().contains(&name));
+}
+
 /// A plain square PNG.
 fn hub_display_png(side: u32) -> Vec<u8> {
     let mut file = Vec::new();
@@ -3140,4 +3184,28 @@ fn ten_new_features_http_contract_and_round_trip() {
     assert_eq!(status, 200, "{restored}");
     assert_eq!(restored["summary"]["pictures"], 1);
     assert_eq!(restored["config"]["profiles"][0]["dial"], "now_playing");
+}
+
+#[test]
+fn reminders_are_off_until_chosen_and_show_on_the_base() {
+    let mut f = Fixture::new(false);
+    let (_, before) = f.request("GET", "/api/alerts", Value::Null);
+    assert_eq!(
+        before,
+        json!({"waiting":false,"finished":false,"low":false,"below":10,"timer":true})
+    );
+    assert_eq!(f.request("PUT", "/api/alerts", json!({"low":true})).0, 400);
+    let wanted = json!({"waiting":true,"finished":false,"low":true,"below":20,"timer":false});
+    assert_eq!(
+        f.request("PUT", "/api/alerts", wanted.clone()),
+        (200, wanted.clone())
+    );
+    assert_eq!(f.request("GET", "/api/alerts", Value::Null).1, wanted);
+    let body = json!({"about":"waiting"});
+    assert_eq!(f.request("POST", "/api/alerts/try", body).0, 200);
+    let (_, activity) = f.request("GET", "/api/activity", Value::Null);
+    assert_eq!(activity["notice"]["about"], "waiting");
+    assert_eq!(activity["notice"]["color"], "#7850ff");
+    let (_, names) = f.request("GET", "/api/integrations/obs/names", Value::Null);
+    assert_eq!(names, json!({"state":"disconnected","names":null}));
 }

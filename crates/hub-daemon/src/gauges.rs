@@ -9,6 +9,7 @@ use crate::now_playing::png;
 use crate::pictures::{fit, KEY_SIDE};
 use crate::preview::encode_base64;
 use crate::server::ApiResult;
+use crate::skins::{Anchor, Look, Ring, Skin, Skins, Spot};
 use crate::weather::{Report, Sky, Weather, WeatherReader};
 use hub_display::{
     decode_png, render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
@@ -235,6 +236,7 @@ pub(crate) struct Gauges {
     agents: Agents,
     weather: Arc<WeatherReader>,
     accounts: Arc<Accounts>,
+    skins: Arc<Skins>,
     simulated: bool,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -253,6 +255,7 @@ impl Gauges {
             volume,
             agents: Agents::new(simulated, sensors, &accounts),
             accounts,
+            skins: Arc::new(Skins::open(std::path::Path::new(""))),
             weather,
             simulated,
             stop: None,
@@ -268,10 +271,40 @@ impl Gauges {
         gauges
     }
 
+    /// With the styles that are kept beside the configuration.
+    pub fn with_skins(mut self, skins: Arc<Skins>) -> Self {
+        self.skins = skins;
+        self
+    }
+    pub fn skins(&self) -> &Arc<Skins> {
+        &self.skins
+    }
+
     /// What Claude Code does from now on, for tests.
     #[cfg(test)]
     pub fn pretend(&self, claude: Agent) {
         self.agents.pretend(claude);
+    }
+
+    /// What Claude Code and Codex do. Asking keeps them being watched.
+    pub fn doing(&self) -> [Option<Doing>; 2] {
+        let claude = self.agents.latest(About::Claude).claude;
+        let codex = self.agents.latest(About::Codex).codex;
+        [claude, codex].map(|agent| agent.map(|agent| agent.doing))
+    }
+
+    /// What is left of each limit, in percent: whose it is, and whether it is the one of a week.
+    pub fn limits(&self) -> Vec<((Service, u8, bool), u8)> {
+        let mut all = Vec::new();
+        for service in Service::ALL {
+            for (whose, usage) in self.accounts.compare(service).into_iter().flatten() {
+                let usage = usage.map(|usage| [(false, usage.session), (true, usage.week)]);
+                for (weekly, limit) in usage.into_iter().flatten() {
+                    all.extend(limit.map(|limit| ((service, whose.at, weekly), limit.left)));
+                }
+            }
+        }
+        all
     }
 
     pub fn simulated(&self) -> bool {
@@ -470,8 +503,50 @@ impl Gauges {
         }
         Ok(Value::Object(faces))
     }
+    /// What the dial shows for a value, for the page to put over the background of the style: the
+    /// number and words as the engine writes them, and which background and scene belong to them.
+    /// `volume=45`, `muted=45` and `brightness=45` are levels that are not read from the computer;
+    /// `!` at the end is the other picture of an agent that calls.
+    pub fn dial_words(&self, name: &str) -> ApiResult {
+        const WRONG: (u16, &str) = (400, "沒有這種數值");
+        let level = name.split_once('=').map(|(kind, level)| {
+            let word = match kind {
+                "volume" => Word::Volume,
+                "muted" => Word::Muted,
+                "brightness" => Word::Brightness,
+                _ => return Err(WRONG),
+            };
+            let level = level.parse::<u8>().ok().filter(|level| *level <= 100);
+            Ok(Reading::Percent(word, Some(level.ok_or(WRONG)?)))
+        });
+        let calls = name.ends_with('!');
+        let reading = match level {
+            Some(level) => level?,
+            None => {
+                let mut parts = name.trim_end_matches('!').splitn(2, ':');
+                let face: DialFace =
+                    serde_json::from_value(json!(parts.next())).map_err(|_| WRONG)?;
+                let account = parts.next().map(|id| id.parse().map_err(|_| WRONG));
+                let account = account.transpose()?;
+                self.read(Shown { face, account })
+            }
+        };
+        let reading = reading.calling().filter(|_| calls).unwrap_or(reading);
+        let Some(skin) = self.skins.now() else {
+            return Ok(Value::Null);
+        };
+        let failed = (500, "畫面畫不出來");
+        let pen = Pen::new().ok_or(failed)?;
+        let words = pen.words(&reading, &skin, &self.skins).ok_or(failed)?;
+        let png = png(SIDE, SIDE, &words).ok_or(failed)?;
+        let scene = Scene::of(&reading, &skin.look);
+        Ok(
+            json!({"png": encode_base64(&png), "ground": ground(&reading, &skin.look),
+            "scene": scene.map(|scene| json!({"kind": scene.kind, "level": scene.level, "muted": scene.muted}))}),
+        )
+    }
     fn key_png(&self, pen: &Pen, reading: &Reading) -> Option<String> {
-        let frame = fit(&pen.draw_key(reading)?, KEY_SIDE)?;
+        let frame = fit(&pen.draw_key(reading, &self.skins)?, KEY_SIDE)?;
         Some(encode_base64(&png(KEY_SIDE, KEY_SIDE, frame.bytes())?))
     }
 }
@@ -565,6 +640,87 @@ pub(crate) struct Pen {
 struct Sketch<'a> {
     sheet: &'a [u8],
     pixels: Vec<u8>,
+    /// The style that is drawn in; without one it is the look from before there were any.
+    look: Option<&'a Look>,
+    /// Draws around what follows instead: everything in this colour, moved by so much.
+    edge: Option<([u8; 3], i32, i32)>,
+}
+/// A picture of the style that goes with a value and its level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Scene {
+    pub kind: &'static str,
+    pub level: u8,
+    pub muted: bool,
+}
+impl Scene {
+    pub fn of(reading: &Reading, look: &Look) -> Option<Self> {
+        let (kind, level) = match *reading {
+            Reading::Percent(Word::Volume | Word::Muted, level) => ("volume", level),
+            Reading::Percent(Word::Brightness, level) => ("brightness", level),
+            Reading::Percent(_, level) => ("usage", level),
+            Reading::Degrees(_, degrees) => ("temperature", degrees),
+            Reading::Limit(.., limit) => ("quota", limit.map(|limit| limit.left)),
+            Reading::Disk(disk) => ("quota", disk.map(|disk| disk.free_percent)),
+            Reading::Resets(.., usage) => {
+                let of = |limit: Option<Limit>| limit.and_then(|limit| limit.resets);
+                let left =
+                    |reset: Reset, whole: u32| (reset.0.saturating_mul(100) / whole).min(100) as u8;
+                let session = usage.and_then(|usage| of(usage.session));
+                let week = usage.and_then(|usage| of(usage.week));
+                let session = session.map(|reset| left(reset, 5 * 60));
+                (
+                    "reset",
+                    session.or(week.map(|reset| left(reset, 7 * 24 * 60))),
+                )
+            }
+            _ => return None,
+        };
+        look.words.contains_key(kind).then(|| Self {
+            kind,
+            level: level.unwrap_or(0).min(100),
+            muted: matches!(reading, Reading::Percent(Word::Muted, _)),
+        })
+    }
+    /// The number of its picture on the sheets, which have one for every five percent.
+    pub fn step(self) -> u32 {
+        (u32::from(self.level) + 2) / 5
+    }
+}
+/// The sheet that is behind a reading on the dial.
+pub(crate) fn ground(reading: &Reading, look: &Look) -> &'static str {
+    match (Scene::of(reading, look).map(|scene| scene.kind), reading) {
+        (Some("volume"), _) => "back-volume",
+        (Some("brightness"), _) => "back-brightness",
+        (Some("temperature"), _) => "back-temperature",
+        (Some("usage"), _) => "back-usage",
+        (Some("quota"), _) => "back-quota",
+        (Some(_), _) => "back-reset",
+        (None, reading) => match reading {
+            Reading::Percent(..)
+            | Reading::Degrees(..)
+            | Reading::Traffic(..)
+            | Reading::Agent(..)
+            | Reading::Limit(..)
+            | Reading::Disk(_) => "gauge",
+            _ => "open",
+        },
+    }
+}
+/// The figure behind the values of an account.
+fn figure(reading: &Reading) -> Option<&'static str> {
+    let (Reading::Agent(name, _)
+    | Reading::Usage(name, ..)
+    | Reading::Resets(name, ..)
+    | Reading::Limit(name, ..)
+    | Reading::Compare(name, ..)) = reading
+    else {
+        return None;
+    };
+    Some(match service_of(*name) {
+        Service::Claude => "claude",
+        Service::Codex => "codex",
+        Service::Antigravity => "antigravity",
+    })
 }
 /// A part of the sheet: left, top, width, height.
 type Cut = (u32, u32, u32, u32);
@@ -582,10 +738,69 @@ impl Pen {
     }
 
     pub fn draw(&self, reading: &Reading) -> Option<SourceImage> {
+        let paper = PAPER.repeat((SIDE * SIDE) as usize);
+        let pixels = self.write(reading, None, paper);
+        SourceImage::from_rgb888(SIDE, SIDE, &pixels).ok()
+    }
+
+    /// Only the figure, the number and the words, with four bytes for each pixel: the background of
+    /// the style shows through and can move behind them.
+    pub fn words(&self, reading: &Reading, skin: &Skin, skins: &Skins) -> Option<Vec<u8>> {
+        let figure = figure(reading).and_then(|name| skins.sheet(&format!("mark-{name}")));
+        let on = |paper: u8| {
+            let mut whole = [paper, paper, paper, 255].repeat((SIDE * SIDE) as usize);
+            if let Some(figure) = &figure {
+                figure.over(0, &mut whole);
+            }
+            let ground = whole.as_chunks::<4>().0.iter();
+            let ground = ground.flat_map(|p| [p[0], p[1], p[2]]).collect();
+            self.write(reading, Some(&skin.look), ground)
+        };
+        // What is the same on black and on white hides everything behind it.
+        let (black, white) = (on(0), on(255));
+        let both = black
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(white.as_chunks::<3>().0);
+        let pixel = |(black, white): (&[u8; 3], &[u8; 3])| {
+            let through = (0..3).map(|i| white[i].saturating_sub(black[i])).max();
+            let alpha = 255 - through.unwrap_or(0);
+            let full = |n: u8| (u32::from(n) * 255 / u32::from(alpha).max(1)).min(255) as u8;
+            [full(black[0]), full(black[1]), full(black[2]), alpha]
+        };
+        Some(both.flat_map(pixel).collect())
+    }
+
+    /// Everything that the dial shows of a reading, over what is there.
+    fn write(&self, reading: &Reading, look: Option<&Look>, pixels: Vec<u8>) -> Vec<u8> {
         let mut sketch = Sketch {
             sheet: self.sheet.bytes(),
-            pixels: PAPER.repeat((SIDE * SIDE) as usize),
+            pixels,
+            look,
+            edge: None,
         };
+        if let Some(words) = look.and_then(|look| {
+            let scene = Scene::of(reading, look)?;
+            // Without a sound everything is where it is at the very bottom.
+            let step = if scene.muted { 0 } else { scene.step() };
+            let mut words = *look.words.get(scene.kind)?.get(step as usize)?;
+            if scene.kind != "volume" && words.label.x > 150.0 {
+                // Beside the number there is no room for more than two letters.
+                (words.number.x, words.number.y) = (120.0, 176.0);
+                words.label = Spot {
+                    x: 120.0,
+                    y: 198.0,
+                    most: 120.0,
+                    size: 17.0,
+                    ..words.label
+                };
+            }
+            Some(words)
+        }) {
+            sketch.scene(reading, words.number, words.label);
+            return sketch.pixels;
+        }
         match *reading {
             Reading::Clock(now) => {
                 let day = Word::Sunday as u32 + u32::from(now.weekday % 7);
@@ -719,14 +934,25 @@ impl Pen {
                 }
             }
         }
-        SourceImage::from_rgb888(SIDE, SIDE, &sketch.pixels).ok()
+        sketch.pixels
     }
 
     /// The same for a key, which is square and much smaller: larger words, and a bar for the ring.
-    pub fn draw_key(&self, reading: &Reading) -> Option<SourceImage> {
+    pub fn draw_key(&self, reading: &Reading, skins: &Skins) -> Option<SourceImage> {
+        let skin = skins.now();
+        let mut ground = [PAPER[0], PAPER[1], PAPER[2], 255].repeat((SIDE * SIDE) as usize);
+        let figure = figure(reading).map(|name| format!("key-{name}"));
+        for name in (skin.iter()).flat_map(|_| [Some("key".to_owned()), figure.clone()]) {
+            if let Some(sheet) = name.and_then(|name| skins.sheet(&name)) {
+                sheet.over(0, &mut ground);
+            }
+        }
+        let ground = ground.as_chunks::<4>().0.iter();
         let mut sketch = Sketch {
             sheet: self.sheet.bytes(),
-            pixels: PAPER.repeat((SIDE * SIDE) as usize),
+            pixels: ground.flat_map(|p| [p[0], p[1], p[2]]).collect(),
+            look: skin.as_ref().map(|skin| &*skin.look),
+            edge: None,
         };
         let mut value = |word: Word, text: String, level: Option<u8>, ink, color| {
             sketch.large_word(word as u32, 14, SOFT);
@@ -793,7 +1019,8 @@ impl Pen {
                 value(word, "--".into(), None, INK, INK);
             }
             Reading::Calling(name, count) => {
-                sketch.pixels = AMBER.repeat((SIDE * SIDE) as usize);
+                let amber = sketch.tone(AMBER);
+                sketch.pixels = amber.repeat((SIDE * SIDE) as usize);
                 sketch.large_word(name as u32, 14, PAPER);
                 sketch.wide_word(Word::Waiting as u32, 204, 92, PAPER);
                 if count > 1 {
@@ -908,6 +1135,8 @@ impl Pen {
         let mut sketch = Sketch {
             sheet: self.sheet.bytes(),
             pixels,
+            look: None,
+            edge: None,
         };
         // Subtle perimeter border matching the active accent tone.
         let edge = if alerting || phase == "flashing" {
@@ -1001,7 +1230,31 @@ fn heat(degrees: Option<u8>) -> [u8; 3] {
 }
 
 impl Sketch<'_> {
+    /// What a colour is in the style that is in use.
+    fn tone(&self, color: [u8; 3]) -> [u8; 3] {
+        let Some(look) = self.look else {
+            return color;
+        };
+        match color {
+            INK => look.ink,
+            SOFT => look.soft,
+            RAIL => look.track,
+            CYAN => look.tones.cyan,
+            GREEN => look.tones.green,
+            AMBER => look.tones.amber,
+            RED => look.tones.red,
+            // On a disc of one of these colours.
+            PAPER if look.light => [255; 3],
+            // Of an account. They are made for a dark ground.
+            _ if look.light && HUES.contains(&color) => color.map(|n| n / 2),
+            _ => color,
+        }
+    }
     fn dot(&mut self, x: u32, y: u32, color: [u8; 3], strength: f32) {
+        let (x, y, color) = match self.edge {
+            Some((edge, dx, dy)) => (x.wrapping_add_signed(dx), y.wrapping_add_signed(dy), edge),
+            None => (x, y, self.tone(color)),
+        };
         if x >= SIDE || y >= SIDE {
             return;
         }
@@ -1161,6 +1414,8 @@ impl Sketch<'_> {
         let mut line = Sketch {
             sheet: self.sheet,
             pixels: vec![0; (SIDE * SIDE * 3) as usize],
+            look: None,
+            edge: None,
         };
         line.text(text, SMALL, 120, 0, [255; 3]);
         let ink = |x: u32, y: u32| line.pixels[((y * SIDE + x) * 3) as usize];
@@ -1236,6 +1491,104 @@ impl Sketch<'_> {
             self.dot(at % SIDE, at / SIDE, color, f32::from(pixel[1]) / 255.0);
         }
     }
+    /// The number and the words of a reading where its scene has room for them.
+    fn scene(&mut self, reading: &Reading, mut number: Spot, mut label: Spot) {
+        let known = |n: Option<u8>, unit| n.map_or("--".into(), |n| format!("{n}{unit}"));
+        let (text, word) = match *reading {
+            Reading::Percent(word, level) => (known(level, "%"), word),
+            Reading::Degrees(word, degrees) => (known(degrees, "°"), word),
+            Reading::Disk(disk) => (
+                disk.map_or("--".into(), |disk| disk.free_gb.to_string()),
+                Word::DiskFree,
+            ),
+            Reading::Limit(name, whose, weekly, limit) => {
+                self.named(name, whose);
+                if let Some(reset) = limit.and_then(|limit| limit.resets) {
+                    // A third line, so the other two go up.
+                    self.resets(Some(reset), 178);
+                    (number.y, label.y) = (155.0, 175.0);
+                    (number.size, label.size) = (number.size.min(38.0), 16.0);
+                }
+                let left = limit.map(|limit| limit.left);
+                (known(left, "%"), left_word(weekly))
+            }
+            Reading::Resets(name, whose, usage) => {
+                self.named(name, whose);
+                // Both limits, one line for each.
+                let x = number.x;
+                for ((word, limit, _), y) in both(usage).into_iter().zip([169.0, 197.0]) {
+                    let (text, cut) = (reset_text(limit), self.word_cut(word as u32));
+                    let (wide, room) = (
+                        self.written(&text).2 as f32,
+                        150.0 - 2.0 * (x - 120.0).abs(),
+                    );
+                    let (large, small) = (0.92_f32, 0.72_f32);
+                    let whole = wide * large + 8.0 + cut.2 as f32 * small;
+                    let by = (room / whole).min(1.0);
+                    let left = x - whole * by / 2.0;
+                    self.on_line(
+                        &text,
+                        large * by,
+                        left + (cut.2 as f32 * small + 8.0) * by,
+                        y,
+                        number.fill,
+                    );
+                    self.word_on_line(cut, small * by, left, y, label.fill);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let begin = |spot: Spot, width: f32| match spot.anchor {
+            Anchor::Start => spot.x,
+            Anchor::Middle => spot.x - width / 2.0,
+        };
+        let wide = self.written(&text).2 as f32;
+        let by = (number.size / 30.0).min(number.most / wide);
+        self.on_line(&text, by, begin(number, wide * by), number.y, number.fill);
+        let cut = self.word_cut(word as u32);
+        let by = (label.size / 26.0).min(label.most / cut.2 as f32);
+        self.word_on_line(
+            cut,
+            by,
+            begin(label, cut.2 as f32 * by),
+            label.y,
+            label.fill,
+        );
+    }
+    /// Small digits that stand on the line `y`.
+    fn on_line(&mut self, text: &str, by: f32, x: f32, y: f32, color: [u8; 3]) {
+        self.sized(
+            text,
+            by,
+            (x.max(0.0) as u32, 0.0),
+            (y - 32.0 * by) as u32,
+            color,
+        );
+    }
+    fn word_on_line(&mut self, cut: Cut, by: f32, x: f32, y: f32, color: [u8; 3]) {
+        self.enlarge_at(cut, by, (x.max(0.0) as u32, (y - 23.0 * by) as u32), color);
+    }
+    /// Whose it is, above a scene. An edge keeps it readable on whatever is there.
+    fn named(&mut self, name: Word, whose: Option<Whose>) {
+        let light = self.look.is_some_and(|look| look.light);
+        let edge = if light { [255; 3] } else { PAPER };
+        for (x, y) in [
+            (-2, 0),
+            (2, 0),
+            (0, -2),
+            (0, 2),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (1, 1),
+        ] {
+            self.edge = Some((edge, x, y));
+            self.owner(name, whose, 14);
+        }
+        self.edge = None;
+        self.owner(name, whose, 14);
+    }
     /// For example `3H07M 後重置`, between the two ends of the ring.
     fn resets(&mut self, reset: Option<Reset>, y: u32) {
         let Some(reset) = reset else { return };
@@ -1266,8 +1619,16 @@ impl Sketch<'_> {
     /// `across`: left and width, `down`: top and height.
     fn bar_at(&mut self, across: (u32, u32), down: (u32, u32), percent: u8, color: [u8; 3]) {
         let end = across.0 + across.1 * u32::from(percent.min(100)) / 100;
+        let parts = self.look.map_or(0, |look| look.bar.segments);
+        let gap = self.look.map_or(0.0, |look| look.bar.gap);
         for y in down.0..down.0 + down.1 {
             for x in across.0..across.0 + across.1 {
+                if parts > 0 {
+                    let part = across.1 as f32 / f32::from(parts);
+                    if (x - across.0) as f32 % part >= part - gap {
+                        continue;
+                    }
+                }
                 self.dot(x, y, if x < end { color } else { RAIL }, 1.0);
             }
         }
@@ -1284,30 +1645,52 @@ impl Sketch<'_> {
     }
     /// Three quarters of a circle, open below, filled clockwise.
     fn ring(&mut self, percent: u8, color: [u8; 3]) {
-        const RADIUS: f32 = 106.0;
-        const HALF: f32 = 6.0;
+        const USUAL: Ring = Ring {
+            r: 106.0,
+            width: 12.0,
+            round: true,
+            segments: 0,
+            gap: 0.0,
+        };
+        let shape = self.look.map_or(USUAL, |look| look.ring);
+        let (radius, half) = (shape.r, shape.width / 2.0);
         let point = |turn: f32| {
             let (sin, cos) = (turn - 135.0).to_radians().sin_cos();
-            (RADIUS * sin, -RADIUS * cos)
+            (radius * sin, -radius * cos)
         };
+        let part_of = 270.0 / f32::from(shape.segments.max(1));
         let end = f32::from(percent.min(100)) * 2.7;
         for y in 0..SIDE {
             for x in 0..SIDE {
                 let (dx, dy) = (x as f32 - 119.5, y as f32 - 119.5);
                 let away = dx.hypot(dy);
-                if (away - RADIUS).abs() > HALF + 1.0 {
+                if (away - radius).abs() > half + 1.0 {
                     continue;
                 }
                 // Degrees from where it begins, lower left.
                 let turn = (dx.atan2(-dy).to_degrees() + 135.0).rem_euclid(360.0);
                 let mut part = |to: f32, color| {
+                    if !shape.round {
+                        // Blunt ends, and gaps between the parts if it has any. In pixels along it.
+                        let turn = if turn > 315.0 { turn - 360.0 } else { turn };
+                        let mut inside = turn.min(to - turn);
+                        if shape.segments > 0 {
+                            let at = turn.rem_euclid(part_of);
+                            inside = inside.min(at - shape.gap / 2.0);
+                            inside = inside.min(part_of - shape.gap / 2.0 - at);
+                        }
+                        let along = inside.to_radians() * radius + 0.5;
+                        let across = half + 0.5 - (away - radius).abs();
+                        self.dot(x, y, color, along.min(across).clamp(0.0, 1.0));
+                        return;
+                    }
                     let near = |(px, py): (f32, f32)| (dx - px).hypot(dy - py);
                     let off = if turn <= to {
-                        (away - RADIUS).abs()
+                        (away - radius).abs()
                     } else {
                         near(point(0.0)).min(near(point(to)))
                     };
-                    let strength = (HALF + 0.5 - off).clamp(0.0, 1.0);
+                    let strength = (half + 0.5 - off).clamp(0.0, 1.0);
                     self.dot(x, y, color, strength);
                 };
                 part(270.0, RAIL);
@@ -1493,11 +1876,12 @@ mod tests {
             all.push(Reading::Traffic(true, Some(Speed::of(speed))));
         }
         all.extend(agents());
+        let plain = Skins::open(std::path::Path::new(""));
         for (language, _) in hub_lang::all() {
             let pen = Pen::speaking(language).unwrap();
             let mut seen = std::collections::HashSet::new();
             for reading in &all {
-                let image = pen.draw_key(reading).unwrap();
+                let image = pen.draw_key(reading, &plain).unwrap();
                 let target =
                     DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
                 let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
@@ -1513,7 +1897,9 @@ mod tests {
                 sample("key", language, seen.len(), &frame);
                 assert!(seen.insert(frame.key()), "{language}: {reading:?}");
             }
-            assert!(pen.draw_key(&Reading::Temperatures(None, None)).is_none());
+            assert!(pen
+                .draw_key(&Reading::Temperatures(None, None), &plain)
+                .is_none());
         }
     }
 

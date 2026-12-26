@@ -9,7 +9,27 @@ export const KEY_STYLES = [
   { id: 'critter' },
   { id: 'gale' },
   { id: 'gauge' },
-  { id: 'fold' }
+  { id: 'fold' },
+  { id: 'starlatch' },
+  { id: 'folio' },
+  { id: 'sashiko' },
+  { id: 'diner' },
+  { id: 'plasma' },
+  { id: 'pudding' },
+  { id: 'seal' },
+  { id: 'summit' },
+  { id: 'marquee' },
+  { id: 'vinyl' },
+  { id: 'latchlive' },
+  { id: 'tide' },
+  { id: 'equalizer' },
+  { id: 'escapement' },
+  { id: 'bloom' },
+  { id: 'starpath' },
+  { id: 'reel' },
+  { id: 'surge' },
+  { id: 'iris' },
+  { id: 'flight' }
 ];
 
 const colors={red:'#ff514e',cyan:'#2ad2e4',green:'#35dd87',violet:'#ab77ff',amber:'#ffac30',blue:'#5295ff',pink:'#fa6aac',white:'#d5d8e0'};
@@ -1000,11 +1020,246 @@ function fullFace(i, dial, value, t) {
   }
 }
 
+// New faces use the same 36-unit construction drawings as the first series.
+// Keep the material passes inside the glyph box, including offset impressions.
+function edition(style, t) {
+  const {a, ink, light, tone, grad, full, dial, only, icon, custom} = t;
+  const face = f => r(0,0,72,72,0,f);
+  const around = (count,body) => repeat(count,k=>rot(k*360/count,body));
+  const inset = (k,body) => g('translate('+18*(1-k)+' '+18*(1-k)+') scale('+k+')',body);
+  let y=full?36:dial?25:26;
+  const paper='#fff5dc', gold='#ffb057', chalk='#f4f2f7', carbon='#232228';
+  let h='', text=chalk, size=full?44:dial?31:36, labelY=full?41:dial?54:61;
+  const tint=(base,k)=>mix(base,a,custom?Math.min(.75,k*2):k);
+  const drawing=(i,main,second=main,cut=ink)=> (glyphs[i][icon]||'')
+    .replaceAll(W,main).replaceAll(A,second).replaceAll(D,cut).replaceAll('@K',cut);
+  let shape='';
+  switch(style){
+    case 'starlatch': {
+      const base=tint(carbon,.07), amber=tint(gold,.16);
+      const latch=dial?'M3 32A33 33 0 0 1 65 20H58A28 28 0 0 0 10 31V34H3Z':
+        'M3 34V17Q3 3 17 3H55Q69 3 69 16V21H62V16Q62 10 55 10H17Q10 10 10 17V29H7V34Z';
+      h=face(base)+p(latch,amber)+rot(180,p(latch,chalk));
+      if(!full&&!dial) h+=r(12,60,48,9,4,base)+r(14,66,44,3,1.5,chalk);
+      const split=grad([amber,amber,chalk,chalk],'split');
+      shape=drawing(2,split,chalk,base);
+      if(icon==='play') shape=p('M5 16V7Q5 1 11 4L30 15H23V18H16L13 12L11 16Z',amber)
+        +p('M5 19H10V18H11L13 24L16 20H25V18H33Q34 20 30 22L11 33Q5 36 5 29Z',chalk);
+      if(icon==='mic') shape=r(11,2,14,20,6,amber)+s('M11 9H16M11 14H16',2.3,base)
+        +s('M5 15V18H7Q8 26 18 26T29 18H31V15M18 26V32M12 32H24',3.6,chalk);
+      if(icon==='volume-2') shape=p('M2 14Q2 11 5 11H9L18 4V16H10V18H2Z',amber)
+        +p('M2 20H12V18H18V32L9 25H5Q2 25 2 22Z',chalk)
+        +r(22,11,4,14,2,amber)+r(29,6,4,24,2,chalk);
+      if(icon==='camera') shape=p('M2 17V13Q2 8 7 8H11L13 4H23L25 8H29Q34 8 34 13V15H27A10 10 0 0 0 8 17Z',amber)
+        +p('M2 19H8A10 10 0 0 0 28 17H34V25Q34 31 28 31H8Q2 31 2 25Z',chalk)
+        +c(18,18,6,split)+c(6,12,1.6,base);
+      if(icon==='globe') shape=ring(18,18,14,3.8,split)+s('M18 4Q6 18 18 32Q30 18 18 4M5 19H12V17H31',3,split);
+      if(icon==='timer') shape=ring(18,20,12.5,4,split)+s('M14 3H22M18 3V6M28 10L31 7',3.6,amber)
+        +p('M16 18L25 13L20 22L16 23Z',chalk)+c(18,20,3,chalk);
+      if(icon==='settings') shape=s('M4 10H32',4,amber)+s('M4 26H32',4,chalk)
+        +r(7,4,11,12,4,amber)+r(18,20,11,12,4,chalk)+r(11,8,3,4,1,base)+r(22,24,3,4,1,base);
+      size=full?43:dial?28:33;
+      y=full?36:dial?26:29;
+      labelY=full?41:dial?54:61;
+      break;
+    }
+    case 'folio': {
+      const stock=tint('#fbfaf5',.11), pen=tone(.31);
+      h=face(stock)+r(0,0,8,72,0,tone(.58))+r(0,10,8,19,2,a)
+        +r(0,31,8,13,2,light(.45))+r(10,0,1,72,0,light(.55));
+      if(dial) h+=rot(60,p('M19 8Q36 -3 53 8L50 12Q36 3 22 12Z',a));
+      if(!full) h+=r(dial?18:16,dial?42:47,dial?36:46,1,0,tone(.58));
+      text=pen;
+      shape=drawing(0,pen).replaceAll('stroke-width="2.8"','stroke-width="2.35"')
+        .replace(/<circle ([^>]+)fill="#[a-f0-9]+"/g,'<circle $1fill="'+tone(.58)+'"');
+      break;
+    }
+    case 'sashiko': {
+      const denim=tint('#13284a',.13),thread=light(.58);
+      h=face(denim)+op(.11,repeat(14,k=>square('M'+(k*11-72)+' 72l72 -72',2,thread)));
+      const seam=dial?ring(36,36,32,1.6,thread):s('M6 6H66V66H6Z',1.6,thread);
+      h+='<g stroke-dasharray="3 4">'+seam+'</g>';
+      h+=around(4,dial?s('M32 3l8 6M32 9l8 -6',2,'#ffac69'):s('M6 6l7 7M6 13l7 -7',2,'#ffac69'));
+      const yarn=grad(Array.from({length:12},(_,k)=>k%2?thread:light(.34)),'d');
+      shape=shift(0,1.4,inset(.9,drawing(2,ink)))+inset(.9,drawing(2,yarn,'#ffbc80',denim));
+      if(!full&&!dial) h+=r(15,48,42,2,1,tone(.66));
+      break;
+    }
+    case 'diner': {
+      const soda=tint('#118b82',.38), cherry=tint('#dc492c',.18);
+      h=face(tint(paper,.1));
+      const stripe=r(0,0,72,4,0,cherry)+r(0,6,72,2,0,soda);
+      h+=stripe+rot(180,stripe)+c(0,36,10,cherry)+c(72,36,10,cherry);
+      if(!full) h+=r(dial?13:8,dial?42:47,dial?46:56,17,8,'#163b40');
+      text=full?'#163b40':paper;
+      shape=turn(-5,inset(.81,shift(2,2.8,drawing(5,cherry,cherry,paper))+drawing(5,'#163b40',soda,paper)));
+      size+=3;
+      break;
+    }
+    case 'plasma': {
+      const tube=light(.26),uv='#f776ff';
+      h=face(grad([tint('#2c1250',.14),'#10091e'],'r'));
+      const rail=dial?'M6 38A30 30 0 0 1 38 6':'M6 40V20Q6 6 20 6H35';
+      const neon=(d,f)=>op(.14,s(d,8,f))+op(.36,s(d,4,f))+s(d,1.8,f);
+      h+=neon(rail,tube)+rot(180,neon(rail,uv));
+      if(!full&&!dial) h+=neon('M22 47H50',uv);
+      shape=inset(.87,op(.25,drawing(0,tube).replaceAll('stroke-width="2.8"','stroke-width="6"'))
+        +shift(1.2,1.4,drawing(0,uv))+drawing(0,tube).replaceAll('stroke-width="2.8"','stroke-width="2.25"'));
+      size+=2;
+      break;
+    }
+    case 'pudding': {
+      const cocoa='#482841',jelly=grad([light(.89),light(.54),light(.17)]);
+      h=face(tint('#ef9294',.31))+r(3,4,66,65,29,cocoa)+r(4,3,64,62,28,jelly)
+        +s('M12 20Q14 13 22 11',4,white)+c(27,9,1.7,white)
+        +c(61,39,4,'#fff0ba')+c(57,45,1.8,white)+c(10,40,3,'#ff91aa');
+      text=cocoa;
+      shape=turn(6,inset(.85,shift(0,2.1,drawing(6,white,white,white))+drawing(6,cocoa,'#982852',paper)));
+      size+=3;
+      break;
+    }
+    case 'seal': {
+      const vermilion=mix('#ad261e',tone(.65),custom?.48:.29),stock='#fff1d8';
+      h=face(stock)+rot(-4,r(5,5,62,62,5,vermilion)+s('M8 8L63 9L64 63L9 64Z',1.6,stock)
+        +repeat(10,k=>r(5+k*6,6+k%3,1+k%4,1.6,0,stock)+r(64-k*6,63-k%3,2,1,0,stock)));
+      if(!full&&!dial) { labelY=58; y=28; size=33; }
+      shape=turn(-4,inset(.9,drawing(1,stock,stock,vermilion)));
+      break;
+    }
+    case 'summit': {
+      const sky=tint('#fb9864',.35), alpine='#181d38';
+      h=face(grad([tint('#924967',.24),sky,'#ffe19c']))+c(36,y,full?26:21,'#fff0bf')
+        +p('M0 30L12 22L24 40L46 44L63 26L72 33V72H0Z',tint('#bd6066',.25))
+        +p('M0 36L13 41L20 38L42 51L60 37L72 40V72H0Z',tint('#583958',.2))
+        +p('M0 41L17 49L32 46L42 49L62 42L72 44V72H0Z',alpine);
+      if(full) h+=c(36,36,25,'#fff0bf');
+      if(only) text=alpine;
+      shape=drawing(5,alpine,alpine,'#fff0bf');
+      size=full?39:dial?29:32;
+      break;
+    }
+    case 'marquee': {
+      const velvet=tint('#571427',.13), brass='#ffc569';
+      h=face(grad([velvet,'#260d1c',velvet,'#260d1c',velvet],'x'));
+      const bulb=c(36,5,2.4,'#b76329')+c(36,4.6,1.7,'#fff0a6');
+      h+=dial?around(20,bulb):around(4,repeat(7,k=>shift(-30+9*k,0,bulb)));
+      h+=dial?ring(36,36,27,.9,brass):s('M9 9H63V63H9Z',1,brass);
+      shape=inset(.91,shift(0,2,drawing(2,'#a44523'))+drawing(2,grad(['#fffbd2',brass,light(.62)]),brass,velvet));
+      if(!full&&!dial) { labelY=59; y=28; size=34; }
+      break;
+    }
+    case 'latchlive': {
+      const base=tint('#232228',.09),amber=tint('#ffb057',.11);
+      const clasp=p('M0 12Q0 1 12 1H27L24 7H13Q7 7 7 14V25H3V32H0Z',amber)
+        +p('M46 1H60Q72 1 72 13V18H65V14Q65 7 59 7H49Z',amber);
+      h=face(base)+clasp+rot(180,clasp.replaceAll(amber,chalk))+star(36,8,.52,amber);
+      shape=drawing(2,grad([amber,amber,chalk,chalk],'split'),chalk,base);
+      if(icon==='play')shape=p('M5 17V7Q5 2 10 4L31 16H19L15 10L12 17Z',amber)
+        +p('M5 20H12L15 26L19 19H33L10 32Q5 34 5 29Z',chalk);
+      y=full?36:29; size=full?40:dial?27:31;
+      break;
+    }
+    case 'tide': {
+      const sea=tint('#032233',.16);
+      h=face(grad([sea,tint('#075269',.25)]))
+        +p('M0 46Q9 40 18 46T36 46T54 46T72 46V72H0Z',tone(.54))
+        +p('M0 51Q12 46 24 51T48 51T72 51V72H0Z',sea)
+        +ring(62,16,4,1.6,light(.58))+c(58,9,1.8,light(.75));
+      if(full)h+=c(36,36,25,sea);
+      shape=drawing(0,light(.75),white,sea);
+      break;
+    }
+    case 'equalizer': {
+      const base=tint('#091f21',.13);
+      h=face(base)+repeat(12,k=>r(0,6*k,72,.7,0,tone(.32)))
+        +repeat(10,k=>r(7+k*6,4,4,3,0,k<7?a:'#ffe27b'));
+      if(!full)h+=r(12,48,48,17,3,ink)+r(22,67,28,2,1,a);
+      shape=drawing(1,light(.42),white,base);
+      size=full?39:dial?30:36;
+      break;
+    }
+    case 'escapement': {
+      const base=tint('#291c18',.1),brass=grad(['#ffedb0',tint('#df9742',.3),'#ffde94'],'d');
+      h=face(base)+ring(36,y,full?29:22,2,brass)
+        +repeat(24,k=>rot(k*15,r(35,full?5:3,2,4,0,'#c6945a'),36,y))
+        +c(63,60,5,brass)+square('M61 62L65 58',1.5,base);
+      shape=drawing(8,brass,light(.6),base);
+      size=full?44:34;
+      break;
+    }
+    case 'bloom': {
+      const stock=tint('#fff1ed',.1),berry=mix('#93234b',tone(.51),.37);
+      h=face(stock)+around(2,p('M0 0H42Q28 4 20 12Q18 24 0 33Z',light(.58))
+        +p('M0 22Q11 21 14 34Q3 34 0 22Z','#5a9988'));
+      text=berry;
+      if(!full)h+=r(12,47,48,18,9,stock);
+      shape=drawing(2,berry,'#ae4225',stock);
+      break;
+    }
+    case 'starpath': {
+      const base=tint('#101332',.15);
+      h=face(grad([base,'#0a0924'],'r'))+
+        repeat(12,k=>c(3+(k*17)%66,4+(k*29)%64,.8,light(.63)))+
+        s('M45 4L62 11L68 22M3 46L9 61L21 68',.9,light(.35))
+        +star(62,11,.5,light(.9))+star(9,61,.35,a);
+      shape=drawing(0,light(.8),a,base);
+      break;
+    }
+    case 'reel': {
+      const shell=tint('#482f38',.25),main='#fff1cc';
+      h=face(shell)+r(0,y-12,72,24,0,ink)+around(2,repeat(8,k=>r(3+9*k,3,4,4,1,main)));
+      if(!full)h+=r(9,48,54,16,2,'#241d26');
+      shape=drawing(5,main,a,ink);
+      size=full?39:dial?30:35;
+      break;
+    }
+    case 'surge': {
+      const base=tint('#1b0e32',.14);
+      h=face(base)+p('M0 0H45L30 8H15L9 44H0ZM72 15L59 38L65 37L53 72H72Z',tone(.58))
+        +p('M72 2L58 27H65L55 49L72 23H66Z',light(.45));
+      shape=drawing(7,light(.69),a,base);
+      break;
+    }
+    case 'iris': {
+      const base='#111820';
+      h=face(base)+around(8,p('M6 0H34L52 11L40 17L23 12Z',tone(.49)))
+        +c(36,36,full?26:29,base)+ring(36,36,30,1.1,light(.43));
+      if(!full)h+=r(10,46,52,18,6,base);
+      shape=drawing(8,light(.82),a,base);
+      size=full?43:36;
+      break;
+    }
+    case 'flight': {
+      const stock=tint('#e3f6ff',.1),navy=mix('#143f64',tone(.3),.35);
+      h=face(stock)+p('M0 38L25 55L0 47ZM72 26L47 47L72 39Z',light(.33))
+        +p('M0 52L22 63L0 58ZM72 46L54 57L72 51Z','#f5743c')
+        +op(.45,s('M9 6Q38 0 56 9T68 26',1.2,navy));
+      text=navy;
+      if(!full)h+=r(13,48,46,16,5,stock);
+      shape=drawing(9,navy,tone(.6),stock).replaceAll(B,tone(.44)).replaceAll(L,tone(.37));
+      break;
+    }
+    case 'vinyl': {
+      const label=light(.37);
+      h=face(tint('#383440',.24))+c(36,y,35,'#101017')
+        +repeat(6,k=>ring(36,y,34-2*k,.8,'#414150'))
+        +op(.17,shift(0,y-36,p('M36 36L8 16Q13 8 24 4ZM36 36L64 56Q59 64 48 68Z',white)))
+        +c(36,y,full?25:21,label);
+      if(!full) h+=r(9,dial?42:47,54,18,4,'#101017');
+      if(only) text=ink;
+      shape=drawing(8,ink,tone(.39),label);
+      size=full?40:dial?30:33;
+      break;
+    }
+  }
+  return {h,shape,text,sz:size,iconY:y,labelY};
+}
+
 function prefix(uid) {
   return String(uid??'key').replace(/[^a-zA-Z0-9_-]/g, ch=>'_'+ch.charCodeAt(0).toString(16)+'_')+'-';
 }
 function fallbackIcon(body,i,fg,id) {
-  const weight=[1.9,2.9,2.6,2.5,2.7,2.7,2.6,2.5,2.3,2.4][i];
+  const weight=[1.9,2.9,2.6,2.5,2.7,2.7,2.6,2.5,2.3,2.4][i]??2.6;
   const cap=[1,4,7,9].includes(i)?'square':'round';
   const line=body?String(body).replace(/\bid=(["'])([^"']+)\1/g,(_,q,name)=>'id='+q+id+'user-'+name+q)
     .replace(/url\(#([^)]+)\)/g,'url(#'+id+'user-$1)').replace(/href=(["'])#/g,'href=$1#'+id+'user-')
@@ -1023,7 +1278,7 @@ function renderArt({style,icon,color='white',back:custom=null,place='bottom',rou
     const radial=dir==='r';
     const tag=radial?'radialGradient':'linearGradient';
     const direction=radial?'cx=".48" cy=".39" r=".65"':dir==='x'?'x2="1" y2=".12"':dir==='d'?'x2=".75" y2=".82"':'x2="0" y2="1"';
-    const stopsXML=stops.map((f,k)=>'<stop offset="'+k/(stops.length-1)+'" stop-color="'+f+'"/>').join('');
+    const stopsXML=stops.map((f,k)=>'<stop offset="'+(dir==='split'?[0,.5,.5,1][k]:k/(stops.length-1))+'" stop-color="'+f+'"/>').join('');
     defs+='<'+tag+' id="'+id+'" '+direction+'>'+stopsXML+'</'+tag+'>';
     return 'url(#'+id+')';
   }
@@ -1177,7 +1432,10 @@ function renderArt({style,icon,color='white',back:custom=null,place='bottom',rou
     }
   }
   const theme={ink,hi,mid,hot,shade,a,light,grad};
-  if(full){
+  let editionShape;
+  if(i>=10){
+    ({h,shape:editionShape,text,sz,iconY,labelY}=edition(style,{...theme,tone,full,dial,only:place==='only',icon,custom}));
+  } else if(full){
     h=fullFace(i,dial,value,theme);
     labelY=41;iconY=36;sz=dial?45:48;
     text=i===5?ink:white;
@@ -1220,7 +1478,7 @@ function renderArt({style,icon,color='white',back:custom=null,place='bottom',rou
   if(value)return {defs,back:clipped(h),clear:24};
   let art='';
   if(place!=='only'){
-    let shape=glyphs[i][icon];
+    let shape=editionShape??glyphs[i][icon];
     if(shape){
       if(i===5)shape=shape.replaceAll(D,light(.68));
       if(i===3)shape=shape.replaceAll('url(#@id)',grad([white,hi,a,hi]));
@@ -1229,7 +1487,7 @@ function renderArt({style,icon,color='white',back:custom=null,place='bottom',rou
     }else shape=fallbackIcon(fallback,i,fg,n);
     art=clipped(g('translate('+(36-sz/2)+' '+(iconY-sz/2)+') scale('+sz/36+')',shape));
   }
-  const maxWidth=full?(dial?48:52):dial?38:[42,43,52,51,61,48,44,40,50,42][i];
+  const maxWidth=full?(dial?48:52):dial?38:[42,43,52,51,61,48,44,40,50,42][i]??44;
   return {defs,back:clipped(h),icon:art,text:{fill:text,outline:null,y:labelY,maxWidth}};
 }
 
