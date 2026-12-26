@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.3] - 2026-12-26
+
+Signing in to an account and the new device picture have not been tried with real modules yet. Positions in the picture were read from published photos and are not measurements.
+
+### Added
+- **AI limits**: what is left of Claude, Codex and Antigravity, asked from the official program of each one. More than one account can be signed in, and how often to ask can be set. The engine does not read or keep any sign-in data.
+- **A picture of the device of our own**, drawn from one file, `app/device-spec.json`, with the purple corner of each module, the four USB-C ports and the contacts of the base. "Arrange modules" can show the 27 contacts and compare them with what the engine reports.
+
+### Changed
+- The allowance no longer needs Orca. A Codex folder that Orca made is watched only after it is added on the page "AI limits".
+- Only the page of the engine itself may call it. Pages on other ports of this computer are refused.
+
+### Removed
+- The module pictures of HubDeck.
+
 ## [0.1.0-preview.2] - 2026-12-26
 
 The languages have not been looked at on real modules yet, and no native speaker has checked the translations.
