@@ -9,6 +9,8 @@ mod engine;
 mod window;
 
 use engine::Engine;
+use hub_autostart::SingleInstanceGuard;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Wanted {
@@ -37,6 +39,20 @@ fn wanted(args: impl IntoIterator<Item = String>) -> Option<Wanted> {
     Some(wanted)
 }
 
+/// True once no window is left. One that is only just opening is told again.
+fn close_window(port: u16) -> bool {
+    let since = Instant::now();
+    while since.elapsed() < Duration::from_secs(15) {
+        hub_win32::console_window::close(port);
+        let name = hub_win32::console_window::class(port);
+        if SingleInstanceGuard::acquire_named(&name).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
+}
+
 fn main() {
     let Some(Wanted { engine, quit }) = wanted(std::env::args().skip(1)) else {
         eprintln!("Usage: masterhub-window [--port 17890] [--virtual] [--quit]");
@@ -46,8 +62,7 @@ fn main() {
     engine::choose_language(engine.folder().as_deref());
     if quit {
         // Before an update and before removing the program.
-        let gone = engine.quit();
-        hub_win32::console_window::close(engine.port);
+        let gone = engine.quit() && close_window(engine.port);
         std::process::exit(i32::from(!gone));
     }
     #[cfg(windows)]

@@ -35,7 +35,8 @@ pub fn open(port: u16) -> io::Result<()> {
 #[cfg(windows)]
 mod native {
     use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     /// Posted to the window: the engine ends, so there is nothing left to show.
@@ -90,20 +91,40 @@ mod native {
         unsafe { MessageBoxW(None, &text, &title, kind | MB_SETFOREGROUND) == IDOK }
     }
 
-    /// Whether this is [`CLOSE`]. `msg` comes from the message loop of the caller.
+    type Told = Box<dyn Fn()>;
+
+    /// Calls `told` whenever [`close`] is asked of the window `hwnd` of this thread.
     ///
-    /// # Safety
-    /// `msg` has to point to a `MSG`.
-    pub unsafe fn is_close(msg: *const std::ffi::c_void) -> bool {
-        // SAFETY: See above.
-        unsafe { (*msg.cast::<MSG>()).message == CLOSE }
+    /// The window itself listens. A message loop would miss it: while the browser part is being
+    /// made, another loop inside of it takes the messages.
+    pub fn on_close(hwnd: isize, told: impl Fn() + 'static) -> bool {
+        let told: *mut Told = Box::into_raw(Box::new(Box::new(told)));
+        // SAFETY: `told` is never freed, so it outlives the window, of which there is one.
+        unsafe { SetWindowSubclass(HWND(hwnd as *mut _), Some(listen), 1, told as usize) }.as_bool()
+    }
+
+    unsafe extern "system" fn listen(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _: usize,
+        told: usize,
+    ) -> LRESULT {
+        if message == CLOSE {
+            // SAFETY: Made by `on_close` and never freed.
+            unsafe { (*(told as *const Told))() };
+            return LRESULT(0);
+        }
+        // SAFETY: Hands on what Windows has just given.
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
 }
 
 #[cfg(windows)]
 use native::allow_front;
 #[cfg(windows)]
-pub use native::{close, is_close, say, show};
+pub use native::{close, on_close, say, show};
 
 #[cfg(not(windows))]
 mod elsewhere {

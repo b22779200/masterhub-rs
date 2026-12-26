@@ -4,13 +4,11 @@ use hub_actions::{ActionBackend, ActionKind};
 use hub_autostart::{InstanceError, SingleInstanceGuard};
 use hub_win32::console_window;
 use serde_json::{json, Value};
-use std::cell::OnceCell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::platform::windows::{EventLoopBuilderExtWindows, IconExtWindows, WindowBuilderExtWindows};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Icon, Theme, Window, WindowBuilder};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
@@ -83,20 +81,7 @@ pub fn run(engine: Engine) {
         std::process::exit(1);
     }
     let mut events = EventLoopBuilder::<Said>::with_user_event();
-    // The engine ends, and the window with it. The message alone does not wake the loop below.
-    let waker = Rc::new(OnceCell::<EventLoopProxy<Said>>::new());
-    let wakes = Rc::clone(&waker);
-    events.with_msg_hook(move |msg| {
-        // SAFETY: `tao` passes the message that it has just taken from the queue.
-        if unsafe { console_window::is_close(msg) } {
-            if let Some(proxy) = wakes.get() {
-                let _ = proxy.send_event(Said::Close);
-            }
-        }
-        false
-    });
     let events = events.build();
-    let _ = waker.set(events.create_proxy());
     let own = engine::base().map(|base| base.join("window"));
     let places = own.as_ref().map(|own| own.join("window.json"));
     let icon = || Icon::from_resource(1, None).ok();
@@ -136,6 +121,11 @@ pub fn run(engine: Engine) {
     let Ok(window) = builder.build(&events) else {
         return in_browser(engine.url());
     };
+    // The engine ends, and the window with it, also while it still loads.
+    let ends = events.create_proxy();
+    console_window::on_close(window.hwnd(), move || {
+        let _ = ends.send_event(Said::Close);
+    });
     let mut context = WebContext::new(own.map(|own| own.join("webview")));
     let proxy = events.create_proxy();
     let (url, linked) = (engine.url(), engine.url());

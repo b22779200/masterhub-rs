@@ -46,7 +46,9 @@ Assert $named 'the window has its name'
 Start-Process $window -ArgumentList '--virtual' -Wait
 Assert (@(Get-Process masterhub-window).Count -eq 1) 'opening it again shows the same window'
 Invoke-Program $window '--virtual', '--quit'
-Assert (Wait-Until { -not (Get-Process masterhub-window -ErrorAction SilentlyContinue) }) 'quitting closes the window'
+$closed = Wait-Until { -not (Get-Process masterhub-window -ErrorAction SilentlyContinue) }
+if (-not $closed) { Get-Process masterhub-window | Format-List Id, MainWindowHandle, MainWindowTitle, Responding, StartTime | Out-String | Write-Host }
+Assert $closed 'quitting closes the window'
 1..5 | ForEach-Object { Start-Process $window -ArgumentList '--virtual' }
 Assert (Wait-Until { @(Get-Process masterhub-window -ErrorAction SilentlyContinue).Count -eq 1 -and (Test-Engine) }) 'five impatient clicks open one window'
 
