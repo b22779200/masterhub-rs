@@ -40,7 +40,7 @@ async function take(language, port) {
     const picture = async name => {
       // The message at the bottom goes away by itself; nothing should have the keyboard mark either.
       await run('document.activeElement?.blur()'); await sleep(4500);
-      const { data } = await call('Page.captureScreenshot', { format: 'png' }), file = join(folder, `${name}.${language}.png`), bytes = Buffer.from(data, 'base64');
+      const { data } = await call('Page.captureScreenshot', { format: 'webp', quality: 92 }), file = join(folder, `${name}.${language}.webp`), bytes = Buffer.from(data, 'base64');
       writeFileSync(file, bytes); console.log(`${file}: ${bytes.length} bytes`);
     };
 
@@ -52,7 +52,7 @@ async function take(language, port) {
     await press('select:M003K:0', 'whole:volume', 'select:M003K:1', 'whole:light', 'select:M003K:2', 'whole:dial', 'select:M032LE:0', 'whole:volume', 'select:M032LE:1', 'whole:light');
     await press('level:adv', 'view:sets', 'panel:1', 'trialover', 'select:M131E:0', 'dial:claude_usage', 'dialadd', 'dialadd', 'dialadd', 'dialpick:0');
     await picture('dial-views');
-    await press('view:base-light', 'led:#');
+    await press('view:base-light', 'led:ff5a00');
     await press('level:easy', 'view:home');
     await picture('overview');
     await press('level:adv', 'view:ai');

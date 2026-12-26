@@ -10,7 +10,7 @@ on:
       - .github/workflows/screenshots.yml
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   take:
@@ -28,3 +28,18 @@ jobs:
         with:
           name: screenshots
           path: screenshots
+      # Only while the pictures of this pull request are being made; taken out again before it is merged.
+      - name: Put the pictures on this branch
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch origin "$BRANCH"
+          git checkout -B pictures FETCH_HEAD
+          cp screenshots/*.webp docs/images/
+          git add docs/images
+          git commit -m 'docs: 以模擬模組重拍的首頁截圖'
+          git push origin HEAD:"$BRANCH"
