@@ -155,11 +155,20 @@ fn a_replug_that_nobody_noticed_is_still_reported() {
 fn a_reader_that_is_too_slow_gets_an_error_and_never_a_gap() {
     let mut rig = Rig::new(CONTROL);
     let (keys, device) = rig.plug(ModuleKind::Keys15, ModuleModel::M4315);
-    for _ in 0..300 {
-        keys.press(0);
-        keys.release(0);
+    // In parts, because the SDK keeps 256 reports and leaves out the middle of a longer rush.
+    // The raw reports tell when a part has arrived, without reading the input.
+    for _ in 0..6 {
+        for _ in 0..50 {
+            keys.press(0);
+            keys.release(0);
+        }
+        let mut arrived = 0;
+        eventually("taken all input", || {
+            let raw = rig.hub.take_raw();
+            arrived += raw.iter().map(|r| r.frames.len()).sum::<usize>();
+            arrived >= 100
+        });
     }
-    std::thread::sleep(Duration::from_millis(300));
     assert!(rig.hub.poll_input(&device.logical_id).is_err());
     assert_eq!(rig.hub.poll_input(&device.logical_id).unwrap(), None);
     keys.press(3);
