@@ -31,9 +31,12 @@ function Test-Engine {
     try { (Invoke-RestMethod 'http://127.0.0.1:17890/api/health' -TimeoutSec 3).mode -eq 'virtual' } catch { $false }
 }
 function Set-Icon([string]$Path, [string]$Target) {
-    $icon = (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
+    # Under a plain name first: WScript.Shell cannot save a Chinese one on a Windows of another language.
+    $plain = Join-Path $env:RUNNER_TEMP 'icon.lnk'
+    $icon = (New-Object -ComObject WScript.Shell).CreateShortcut($plain)
     $icon.TargetPath = $Target
     $icon.Save()
+    Move-Item -Force $plain $Path
 }
 function Invoke-Program([string]$File, [string[]]$Arguments) {
     $run = Start-Process $File -ArgumentList $Arguments -Wait -PassThru
