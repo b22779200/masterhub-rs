@@ -133,11 +133,13 @@ fn imports_recompute_consent_even_when_shared_file_clears_both_flags() {
         bindings: cfg.profiles[0].bindings.clone(),
         key_faces: Vec::new(),
     });
+    cfg.boards.push(board("board-1", 1, None));
     let raw = serde_json::to_string(&cfg).unwrap();
     let imported = AppConfig::import_json(&raw).unwrap();
     assert!(imported.profiles[0].bindings[0].awaiting_import_consent);
     // Nothing that others have put aside comes along, and nothing of one's own leaves.
     assert!(imported.panels.is_empty() && cfg.export_sanitized().panels.is_empty());
+    assert!(imported.boards.is_empty() && cfg.export_sanitized().boards.is_empty());
     let mut flow = FlowDispatcher::new(imported, RecordingBackend::default());
     assert!(matches!(
         flow.handle_event(&press()),
@@ -535,4 +537,100 @@ fn two_actions_on_one_key_take_turns() {
     }
     let done = ["A", "B", "A", "A"].map(hotkey);
     assert_eq!(flow.backend().executed, done);
+}
+
+fn board(id: &str, column: i8, profile: Option<&str>) -> crate::Board {
+    let seat = |model, column, row| crate::BoardSeat {
+        model,
+        column,
+        row,
+        rotation_degrees: 0,
+    };
+    crate::Board {
+        id: id.into(),
+        name: "mine".into(),
+        standing: false,
+        modules: vec![
+            seat(ModuleModel::M4315, column, 1),
+            seat(ModuleModel::M032LE, 1, 4),
+        ],
+        profile_id: profile.map(Into::into),
+    }
+}
+
+#[test]
+fn an_arrangement_brings_its_keys_once_and_does_not_insist() {
+    let mut cfg = AppConfig::default_starter();
+    let first = cfg.active_profile_id.clone();
+    for id in ["work", "play"] {
+        let mut page = cfg.profiles[0].clone();
+        (page.id, page.page_of, page.match_process) = (id.into(), None, None);
+        cfg.profiles.push(page);
+    }
+    cfg.boards = vec![
+        board("a", 1, Some("work")),
+        board("b", 2, Some("play")),
+        board("c", 3, None),
+        board("d", 4, Some("deleted")),
+    ];
+    let seats: Vec<_> = cfg.boards.iter().map(|b| b.modules.clone()).collect();
+    let mut flow = FlowDispatcher::new(cfg, RecordingBackend::default());
+    assert_eq!(flow.on_board_seen(&seats[0]).as_deref(), Some("work"));
+    // The order in which the modules are listed does not matter, and what the user chooses stays.
+    assert!(flow.switch_profile(&first));
+    let reversed: Vec<_> = seats[0].iter().rev().cloned().collect();
+    assert_eq!(flow.on_board_seen(&reversed), None);
+    // One module loses contact and comes back.
+    assert_eq!(flow.on_board_seen(&seats[0][..1]), None);
+    assert_eq!(flow.on_board_seen(&seats[0]), None);
+    assert_eq!(flow.active_profile_id(), first);
+    assert_eq!(flow.on_board_seen(&seats[1]).as_deref(), Some("play"));
+    // Without a set of keys, or with one that is gone, nothing changes.
+    for other in [2, 3] {
+        assert_eq!(flow.on_board_seen(&seats[other]), None);
+        assert_eq!(flow.active_profile_id(), "play");
+    }
+    // Put together in a way that is not saved, and then back.
+    assert_eq!(flow.on_board_seen(&seats[0]).as_deref(), Some("work"));
+    let mut other = seats[0].clone();
+    other[0].rotation_degrees = 180;
+    assert_eq!(flow.on_board_seen(&other), None);
+    assert!(flow.switch_profile(&first));
+    assert_eq!(flow.on_board_seen(&seats[0]).as_deref(), Some("work"));
+    // A module more is another arrangement.
+    other = seats[1].clone();
+    other.push(crate::BoardSeat {
+        model: ModuleModel::M003K,
+        ..other[0].clone()
+    });
+    assert_eq!(flow.on_board_seen(&other), None);
+}
+
+#[test]
+fn only_possible_arrangements_are_kept_and_old_settings_still_load() {
+    let good = board("a", 1, None);
+    assert!(good.is_possible());
+    let wrong = |edit: fn(&mut crate::Board)| {
+        let mut one = good.clone();
+        edit(&mut one);
+        !one.is_possible()
+    };
+    assert!(wrong(|b| b.name = "  ".into()));
+    assert!(wrong(|b| b.id.clear()));
+    assert!(wrong(|b| b.modules.clear()));
+    assert!(wrong(|b| b.modules[0].column = 7));
+    assert!(wrong(|b| b.modules[0].row = 0));
+    assert!(wrong(|b| b.modules[0].rotation_degrees = 45));
+    assert!(wrong(|b| b.modules[0].model = ModuleModel::M0064));
+    assert!(wrong(|b| b.modules[1].model = ModuleModel::M4315));
+    let mut cfg = AppConfig::default_starter();
+    let old = serde_json::to_string(&cfg).unwrap();
+    assert!(!old.contains("boards"));
+    assert!(serde_json::from_str::<AppConfig>(&old)
+        .unwrap()
+        .boards
+        .is_empty());
+    cfg.boards.push(good);
+    let saved = serde_json::to_string(&cfg).unwrap();
+    assert_eq!(serde_json::from_str::<AppConfig>(&saved).unwrap(), cfg);
 }

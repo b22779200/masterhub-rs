@@ -1,9 +1,10 @@
 import { contactsPanel } from './device-svg.js';
 import { T, Tk, chooseLanguage, language } from './lang.js';
 import { MODULES, BASE, HAS_SCREEN, UNTRIED, ACTIONS, NAME_FIELDS, SERVICES, SETS, PANELS, panelKeys, faceAction, faceName, MOST_PANELS, WAYS, HAS_LIGHTS, wayName, cid, parseCid, bindingOf, faceOf, editControl, inModes, outOfModes, modesOf, MAX_MODES, HAS_MODES, movedFace, movedLevel, volumeWays, brightnessWays, DIAL_FACES, KEY_FACES, FACE_GROUPS, PLACES, setOf, pagesOf, setsOf, sharePages, MAX_PAGES, readingOf, levelReading, slides, programs, controlName, blockOf, nameOn, lookOf, hasStyle, pageName, describe, labelFor, problem, waitText, newComputer, simulate, setBindings } from './model.js';
-import { esc, icon, face, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
+import { esc, icon, face, definitions, chip, blockChip, miniDeck, moduleThumb, drawBase, paint, dialFace, grid, STATES, turnName, defaultLayout, loadLayout, saveLayout, inTheWay, freePlace, nearestPlace, turned, drawPlaces, drawLanding, drawSeat, drawTarget, boardThumb, takeOffBase, putOnBase, exchange, settle, turnBase, followBase } from './deck.js';
 import { ICONS } from './icons.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
+import { MOST_BOARDS, boardKey, boardsOf, checkSeat, fromModules, groupsThatFit, nextStep, ranked, sameSeat, toModules, wayBetween } from './boards.js';
 import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
 import { SPEEDS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, delayOf, framesOf, makeWall, coverOf } from './wall.js';
 import { followSong, placeSong } from './song.js';
@@ -120,8 +121,8 @@ function status(text, error = false, saved = false) {
 /* ---------- saving: shown at once, sent one at a time, reported as saved only after the engine says so ---------- */
 const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
-const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets), panels: structuredClone(config.panels) });
-const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets, config.panels]);
+const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets), panels: structuredClone(config.panels), boards: structuredClone(config.boards) });
+const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets, config.panels, config.boards]);
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
 function change(edit, { typing = null, select = false, delay = 0, always = false, raw = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
@@ -173,6 +174,7 @@ function undo() {
   if (before.turned) config.picture_turns = before.turned; else delete config.picture_turns;
   if (before.parts) config.snippets = before.parts; else delete config.snippets;
   if (before.panels) config.panels = before.panels; else delete config.panels;
+  if (before.boards) config.boards = before.boards; else delete config.boards;
   if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
   queueSave(); refresh(); renderPanel(); toast(T('已復原'));
@@ -256,7 +258,7 @@ function accept(action, adding) {
 let lastDeck = '', lastSpare = '';
 function buildDeck() {
   if (drag?.started) return;
-  const placing = ui.view === 'module' && !trying() && ui.placing, html = drawBase(layout, stateOf, ui.view === 'arrange' && !trying(), placing);
+  const guide = guiding(), placing = ui.view === 'module' && !trying() && ui.placing, html = guide ? drawBase(guide.layout, stateOf, false, null) : drawBase(layout, stateOf, ui.view === 'arrange' && !trying(), placing);
   if (html !== lastDeck) {
     const { hold, c, turn: turner } = document.activeElement?.dataset || {}, placer = document.activeElement?.id === 'placer';
     $('deckbox').innerHTML = html; lastDeck = html;
@@ -264,15 +266,16 @@ function buildDeck() {
   }
   const aside = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), here = m => connectedModels().has(m);
   const group = (title, list, cls) => list.length ? `<div class="spares ${cls}"><h3>${title}</h3>${list.map(m => `<button class="spare" data-do="module:${m}" data-spare="${m}" aria-label="${T('{0}，{1}。按下後選位置，或直接拖到底座上', MODULES[m].name, stateText(m))}">${moduleThumb(m)}<span><b>${MODULES[m].name}</b><small>${stateText(m)}</small></span></button>`).join('')}</div>` : '';
-  const spare = !config ? '' : group(T('沒接上，可以拖上來預覽'), aside.filter(m => !here(m)), 'missing') + group(T('沒排在底座上'), aside.filter(here), 'waiting');
+  const spare = !config || guide ? '' : group(T('沒接上，可以拖上來預覽'), aside.filter(m => !here(m)), 'missing') + group(T('沒排在底座上'), aside.filter(here), 'waiting');
   if (spare !== lastSpare) { const focus = document.activeElement?.dataset?.spare; $('spare').innerHTML = spare; lastSpare = spare; if (focus) $('spare').querySelector(`[data-spare="${focus}"]`)?.focus(); }
+  if (guide) { const drawn = drawTarget(guide.target, guide.step, guide.now, guide.layout); if ($('landing').drawn !== drawn) { $('landing').innerHTML = drawn; $('landing').drawn = drawn; } }
   renderAsk(); if (placing) showPlace();
 }
 function paintDeck() {
   if (!config) return;
   // While the dial shows for a moment what a movement did, so does the picture of it.
   const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
-  paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading: dialReading(), editing: !trying(), turnOf: model => layout.at[model]?.[2] ?? 0 });
+  paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading: dialReading(), editing: !trying(), turnOf: model => (guiding()?.layout || layout).at[model]?.[2] ?? 0 });
   fillPictures($('deckbox')); placeSong($('deckbox'));
   if (page()?.dial === 'now_playing') followSong(liveState.now_playing?.key, page().marquee_speed || 'normal', speed => api(`media/now-playing/face/${speed}`));
   for (const hit of document.querySelectorAll('.hit')) {
@@ -293,15 +296,15 @@ function fillPictures(root) {
 }
 
 /* ---------- frame ---------- */
-const TOOLS = [['page', 'app-window', T('這組按鍵')], ['arrange', 'layout-grid', T('排模組位置')], ['sets', 'layers', T('快速面板')], ['wall', 'video', T('十五屏拼圖牆')], ['rest', 'timer', T('待機畫面')], ['base-light', 'sun', T('底座燈光')], ['bright', 'sun', T('螢幕亮度和方向')], ['ai', 'bot', T('AI 額度')], ['links', 'cable', T('連線服務')], ['share', 'download', T('分享與備份')], ['computer', 'settings', T('電腦與引擎')], ['plugin', 'shield', T('檢查外掛清單')], ['later', 'timer', T('還不能用的功能')], ['about', 'check', T('關於')]];
-const HOMES = [['which', 'hand', T('按鍵和旋鈕'), T('點圖上的任何一顆，選它要做的事')], ['select:M131E:0', 'timer', T('螢幕旋鈕顯示什麼'), T('時鐘、音量、正在播的歌、溫度，或你的圖片')], ['base-light', 'sun', T('底座燈光'), T('設定底座燈光顏色，或跟著溫度、音量自動變色')], ['page', 'app-window', T('這組按鍵'), T('改名字、分頁、刪除，或打開某個程式就自動換過來')], ['sets', 'layers', T('快速面板'), T('開發、AI、監控、上班、遊戲，15 顆一次排好；也能存自己的')], ['wall', 'video', T('十五屏拼圖牆'), T('圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流')], ['rest', 'timer', T('待機畫面'), T('停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間')], ['bright', 'sun', T('螢幕亮度和方向'), T('按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗')], ['ai', 'bot', T('AI 額度'), T('登入帳號、選要顯示哪一個、多久更新一次')], ['arrange', 'layout-grid', T('排模組位置'), T('讓圖上的位置和你桌上的一樣')]];
+const TOOLS = [['page', 'app-window', T('這組按鍵')], ['arrange', 'layout-grid', T('拼板')], ['sets', 'layers', T('快速面板')], ['wall', 'video', T('十五屏拼圖牆')], ['rest', 'timer', T('待機畫面')], ['base-light', 'sun', T('底座燈光')], ['bright', 'sun', T('螢幕亮度和方向')], ['ai', 'bot', T('AI 額度')], ['links', 'cable', T('連線服務')], ['share', 'download', T('分享與備份')], ['computer', 'settings', T('電腦與引擎')], ['plugin', 'shield', T('檢查外掛清單')], ['later', 'timer', T('還不能用的功能')], ['about', 'check', T('關於')]];
+const HOMES = [['which', 'hand', T('按鍵和旋鈕'), T('點圖上的任何一顆，選它要做的事')], ['select:M131E:0', 'timer', T('螢幕旋鈕顯示什麼'), T('時鐘、音量、正在播的歌、溫度，或你的圖片')], ['base-light', 'sun', T('底座燈光'), T('設定底座燈光顏色，或跟著溫度、音量自動變色')], ['page', 'app-window', T('這組按鍵'), T('改名字、分頁、刪除，或打開某個程式就自動換過來')], ['sets', 'layers', T('快速面板'), T('開發、AI、監控、上班、遊戲，15 顆一次排好；也能存自己的')], ['wall', 'video', T('十五屏拼圖牆'), T('圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流')], ['rest', 'timer', T('待機畫面'), T('停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間')], ['bright', 'sun', T('螢幕亮度和方向'), T('按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗')], ['ai', 'bot', T('AI 額度'), T('登入帳號、選要顯示哪一個、多久更新一次')], ['arrange', 'layout-grid', T('拼板'), T('列出所有擺法，一步一步照著拼；也能存自己的')]];
 function refresh() {
   $('app').className = `${ui.adv ? 'adv' : 'easy'} ${ui.mode} ${connected ? '' : 'down'} ${recording ? 'recording' : ''} ${layout.standing ? 'standing' : ''}`;
   const modeButton = (mode, name, text) => `<button data-do="mode:${mode}" aria-pressed="${ui.mode === mode}" ${connected ? '' : 'disabled'}>${icon(name, 19)}${text}</button>`;
   $('modes').innerHTML = modeButton('edit', 'pen-line', T('改設定')) + modeButton('try', 'hand', T('試按看看'));
   for (const button of document.querySelectorAll('.lvl button')) button.setAttribute('aria-pressed', String(button.dataset.do === `level:${ui.adv ? 'adv' : 'easy'}`));
   $('undo').disabled = !undoStack.length || trying() || !connected;
-  $('say').textContent = !config ? '' : trying() ? T('直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦{0}', ui.tryPage === config.active_profile_id ? '' : T('（現在換到「{0}」這組）', pageName(page()))) : ui.view === 'arrange' ? T('拖著模組換位置，放到亮點上。拖出底座就是拿下來') : ui.view === 'module' && ui.placing ? T('點一個亮點，放下{0}', MODULES[ui.placing].name) : T('點一顆就能改；拖按鍵到另一顆就互換，拖模組的邊框可以換位置');
+  $('say').textContent = !config ? '' : trying() ? T('直接按、轉、推。只在這個畫面裡模擬，不會動到你的電腦{0}', ui.tryPage === config.active_profile_id ? '' : T('（現在換到「{0}」這組）', pageName(page()))) : guiding() ? T('照著圖上亮起來的位置放，紫色圓點是模組紫色那一角的方向') : ui.view === 'arrange' ? T('拖著模組換位置，放到亮點上。拖出底座就是拿下來') : ui.view === 'module' && ui.placing ? T('點一個亮點，放下{0}', MODULES[ui.placing].name) : T('點一顆就能改；拖按鍵到另一顆就互換，拖模組的邊框可以換位置');
   $('signal').classList.toggle('ok', connected);
   const count = Object.keys(MODULES).filter(m => connectedModels().has(m)).length;
   $('connection').textContent = !connected ? T('引擎沒開') : !devicesKnown ? T('無法確認模組') : native ? T('{0} 個模組已接上', count) : T('虛擬體驗，模擬 {0} 個模組', count);
@@ -443,9 +446,9 @@ function renderModule(box) {
     (here || !devicesKnown ? '' : `<div class="block"><h3>${T('怎麼接上？')}</h3><ul class="bullets"><li>${T('把{0}放到底座的空位，壓到底。', name)}</li><li>${T('看看模組有沒有亮燈，這裡會自己更新。')}</li><li>${T('還是沒反應，就把底座的 USB 線拔掉再接一次。')}</li></ul></div>`);
 }
 const knowsPlaces = () => Object.keys(places).length > 0;
-function renderArrange(box) {
+function renderByHand(box) {
   const off = Object.keys(MODULES).filter(m => !layout.shown.includes(m)), on = Object.keys(MODULES).filter(m => layout.shown.includes(m)), row = (m, buttons) => `<li class="${layout.shown.includes(m) ? 'tall' : ''}"><span><b>${MODULES[m].name}</b><small>${layout.shown.includes(m) ? `${STATES[stateOf(m)][1]}${T('，')}${turnName(layout.at[m][2])}` : stateText(m)}</small></span><span class="gap"></span>${buttons}</li>`;
-  box.innerHTML = head(T('排模組位置'), knowsPlaces() ? T('接上的模組會自動照實際的位置和方向擺好，移動後幾秒內就會更新，不用自己排。沒接上的也可以放上來預覽。') : T('讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。')) +
+  box.innerHTML = boardHead(knowsPlaces() ? T('接上的模組會自動照實際的位置和方向擺好，移動後幾秒內就會更新，不用自己排。沒接上的也可以放上來預覽。') : T('讓圖上的位置和你桌上的一樣。沒接上的也可以放上來預覽。按鍵的設定不會跟著變。')) + `<p class="tip">${T('拖的時候上面會告訴你：卡不卡得進去、有沒有通電。')}</p>` +
     `<h3>${T('底座怎麼放？')}</h3><div class="seg" role="group"><button data-do="base:lying" aria-pressed="${!layout.standing}">${T('橫放')}</button><button data-do="base:standing" aria-pressed="${layout.standing}">${T('直放')}</button></div>
     <div class="row-buttons"><button data-do="contacts" aria-pressed="${showContacts}">${T('顯示 27 個接點')}</button></div>${contactsPanel(layout, places, showContacts)}
     <div class="block"><h3>${T('在底座上')}</h3><ul class="plain">${on.map(m => row(m, `<button class="line" data-do="place:${m}">${T('換位置')}</button>${turnButton(m, 'line')}<button class="line" data-do="off:${m}">${T('拿下來')}</button>`)).join('') || `<li>${T('底座是空的。')}</li>`}</ul></div>
@@ -453,6 +456,115 @@ function renderArrange(box) {
     <div class="row-buttons"><button class="main" data-do="view:home">${T('完成')}</button><button data-do="layout:back" ${layoutBefore && JSON.stringify(layoutBefore) !== JSON.stringify(layout) ? '' : 'disabled'}>${T('取消這次調整')}</button><button data-do="layout:default">${knowsPlaces() ? T('照實際位置重排') : T('回到預設')}</button></div>
     <p class="tip ${layoutStored ? '' : 'warn'}">${layoutStored ? knowsPlaces() ? T('如果和桌上不一樣，可以自己拖；下次真的移動那個模組時，會再照實際位置擺。') : T('現在讀不到模組在底座的哪裡，所以由你來排。位置只記在這個瀏覽器裡，不會寫進設定檔或裝置。') : T('這個瀏覽器不讓網頁記東西，關掉視窗後位置會回到預設。')}</p><p class="soft">${T('模組只能放在接口對得上的位置，也只轉得到裝得上的方向。接口位置是照別人量的資料推算的，和你的底座不一樣時，以真的為準。底座改成直放時，模組會跟著一起轉。')}</p>`;
 }
+
+/* ---------- putting a board together ---------- */
+/**
+ * `tab`: best, mine or hand. `models`: the modules to use, `null` for those that are connected.
+ * `standing`: which way to list, `null` for the way the base is. `target`: what is being put
+ * together, with `standing` of its own; `seats`: what the user says is done, while the engine
+ * cannot see where modules are.
+ */
+const board = { tab: 'best', models: null, standing: null, only: { full: false, upright: false, side: '' }, shown: 6, target: null, seats: {}, since: 0, step: '', dry: false, naming: null };
+const SLOW = 12000;
+const boardModels = () => { const all = Object.keys(MODULES), here = all.filter(m => connectedModels().has(m)); const shown = all.filter(m => layout.shown.includes(m)); return board.models || [here, shown].find(list => list.length && groupsThatFit(list, layout.standing)[0]?.length === list.length) || ['M4315', 'M032LE', 'M003K', 'M131E']; };
+const boardStands = () => board.standing ?? layout.standing;
+const seatsNow = () => Object.fromEntries(layout.shown.map(m => [m, layout.at[m]]));
+/** The arrangement that is being put together, what is right already, and what comes next. */
+function guiding() {
+  if (ui.view !== 'arrange' || trying() || !board.target) return null;
+  const { at: target, standing: stands } = board.target;
+  // Where the engine sees modules, that counts; otherwise what the user has confirmed.
+  const now = knowsPlaces() ? Object.fromEntries([...connectedModels()].filter(m => MODULES[m]).map(m => { const p = places[m]; return [m, p ? fromModules([{ model: m, column: p[0] + 1, row: p[1] + 1, rotation_degrees: p[2] }], stands)[m] : null]; })) : board.seats;
+  const step = nextStep(target, now), done = Object.keys(target).filter(m => sameSeat(now[m], target[m]));
+  return { target, now, step, done, layout: { ...layout, standing: stands, at: { ...layout.at, ...target }, shown: done } };
+}
+function startGuide(at, standing) {
+  Object.assign(board, { target: { at, standing }, seats: {}, since: Date.now(), step: '', dry: false, naming: null });
+  lastDeck = ''; refresh(); renderPanel(true); $('dynamic').querySelector('h2')?.focus({ preventScroll: true });
+}
+const boardHead = text => head(T('拼板'), text) + `<div class="seg tabs" role="group" aria-label="${T('拼板')}">${[['best', T('推薦擺法')], ['mine', T('我的擺法')], ['hand', T('自己拖')]].map(([tab, name]) => `<button data-do="boardtab:${tab}" aria-pressed="${board.tab === tab}">${name}</button>`).join('')}</div>`;
+function renderArrange(box) { if (guiding()) return renderGuide(box); (board.tab === 'mine' ? renderMine : board.tab === 'hand' ? renderByHand : renderBest)(box); }
+
+/** What speaks for an arrangement, in a few words. */
+function boardWhy(b, count) {
+  if (b.stays === count) return T('就是現在的擺法');
+  const why = [b.full ? T('排滿') : T('有空格'), b.upright ? T('字全部朝上') : b.same ? T('方向一致') : T('有 {0} 個轉了方向', count - b.straight)];
+  if (b.stays) why.push(T('只要動 {0} 個', count - b.stays));
+  return why.join(T('、'));
+}
+let listed = { key: '', all: [] };
+/** All arrangements of the chosen modules, worked out once. */
+function boardList(models, standing) {
+  const now = layout.standing === standing ? seatsNow() : {}, key = JSON.stringify([models, standing, now]);
+  if (listed.key !== key) listed = { key, all: ranked(boardsOf(models, standing), now) };
+  return listed.all;
+}
+function renderBest(box) {
+  const models = boardModels(), standing = boardStands(), all = boardList(models, standing), { only } = board;
+  const middle = ({ at }) => { const [x, , turn] = at.M4315; return x + sizeOf('M4315', turn).w / 2 - grid({ standing })[0] / 2; };
+  const list = all.filter(b => (!only.full || b.full) && (!only.upright || b.upright) && (!only.side || !b.at.M4315 || (only.side === 'left' ? middle(b) < 0 : middle(b) > 0)));
+  const chips = Object.keys(MODULES).map(m => `<button data-do="boarduse:${m}" aria-pressed="${models.includes(m)}">${MODULES[m].name}</button>`).join('');
+  const filter = (name, text) => `<button data-do="boardonly:${name}" aria-pressed="${name === 'left' || name === 'right' ? only.side === name : only[name]}">${text}</button>`;
+  const groups = all.length || !models.length ? [] : groupsThatFit(models, standing);
+  const card = (b, i) => `<li><button class="layout-card" data-do="boardgo:${i}">${boardThumb(b.at, standing)}<span><b>${i === 0 && list.length === all.length ? T('最推薦') : T('第 {0} 種', i + 1)}</b><small>${boardWhy(b, models.length)}</small></span></button></li>`;
+  board.list = list;
+  box.innerHTML = boardHead(T('選一種，畫面會一步一步帶你拼。這裡只列出卡得進去、也會通電的擺法。')) +
+    `<h3>${T('要用哪些模組？')}</h3><div class="row-buttons picks">${chips}</div>
+    <h3>${T('底座怎麼放？')}</h3><div class="seg" role="group"><button data-do="boardway:lying" aria-pressed="${!standing}">${T('橫放')}</button><button data-do="boardway:standing" aria-pressed="${standing}">${T('直放')}</button></div>
+    ${ui.adv && all.length ? `<h3>${T('只看')}</h3><div class="row-buttons picks">${filter('full', T('排滿的'))}${filter('upright', T('字全部朝上'))}${models.includes('M4315') ? filter('left', standing ? T('15 鍵偏左') : T('15 鍵在左')) + filter('right', standing ? T('15 鍵偏右') : T('15 鍵在右')) : ''}</div>` : ''}
+    ${all.length ? `<h3>${list.length === all.length ? T('共 {0} 種擺法', all.length) : T('{0} 種裡符合的有 {1} 種', all.length, list.length)}</h3><ul class="layouts ${standing ? 'tall' : ''}">${list.slice(0, board.shown).map(card).join('')}</ul>${list.length ? '' : `<p>${T('沒有符合的擺法，少選一個條件試試。')}</p>`}${list.length > board.shown ? `<button class="main wide" data-do="boardmore">${T('再看 {0} 種', Math.min(24, list.length - board.shown))}</button>` : ''}`
+      : models.length ? `<p class="tip warn">${T('這些模組一次放不下。底座只有 24 格，可以改成下面其中一組：')}</p><div class="row-buttons">${groups.map(group => `<button data-do="boardgroup:${group.join(',')}">${names(group)}</button>`).join('')}</div>` : `<p class="tip">${T('先選至少一個模組。')}</p>`}
+    <p class="soft">${T('接口和定位柱的位置是照別人量的資料和照片推算的，和你的底座不一樣時，以真的為準。')}</p>`;
+}
+
+const cornerText = turn => ({ 0: T('左上'), 90: T('右上'), 180: T('右下'), 270: T('左下') })[turn];
+function renderGuide(box) {
+  const { target, now, step, done } = guiding(), count = Object.keys(target).length, sees = knowsPlaces(), { model } = step, { standing: stands } = board.target;
+  const key = JSON.stringify([step.do, model, step.at, done]); if (board.step !== key) Object.assign(board, { step: key, since: Date.now(), dry: false });
+  const turnBaseFirst = sees && typeof standing === 'boolean' && standing !== stands ? `<p class="tip warn">${stands ? T('這個擺法是底座直放看的，拼好後把底座立起來。') : T('這個擺法是底座橫放看的，拼好後把底座放平。')}</p>` : '';
+  const list = `<ul class="plain guide">${Object.keys(target).map(m => `<li class="${done.includes(m) ? 'done' : m === model ? 'now' : ''}"><i class="lamp"></i><span><b>${MODULES[m].name}</b><small>${done.includes(m) ? T('放對了') : m === model ? (step.do === 'lift' ? T('先拿起來') : T('現在放這個')) : T('等一下')}</small></span></li>`).join('')}</ul>`;
+  const back = `<button data-do="boardquit">${step.do === 'done' ? T('看別的擺法') : T('不拼了')}</button>`;
+  if (step.do === 'done') {
+    const { boards = [] } = config, own = boards.find(b => boardKey(fromModules(b.modules, stands)) === boardKey(target));
+    box.innerHTML = head(T('拼好了'), sees ? T('{0} 個模組都卡對位置，也都通電了。', count) : T('{0} 個模組都放好了。', count), '') + list + turnBaseFirst +
+      (own ? `<p class="tip">${T('這個擺法已經存在「{0}」。', esc(own.name))}</p>` : saveBoardBox()) + `<div class="row-buttons"><button class="main" data-do="boarddone">${T('完成')}</button>${back}</div>`;
+    return;
+  }
+  const { name } = MODULES[model], [x, y, turn] = step.at || [], say = step.do === 'lift' ? T('先把{0}拿起來', name) : step.do === 'move' ? T('把{0}{1}', name, wayText(wayBetween(step.from, step.at))) : T('放上{0}', name);
+  const hint = step.do === 'lift' ? T('它擋住下一個模組的位置，先放旁邊，等一下會再告訴你放哪裡。') : T('左上角對準第 {0} 排、左邊數來第 {1} 格。紫色那一角要在{2}，壓到底。', y + 1, x + 1, cornerText(turn));
+  const slow = step.do === 'put' && (board.dry || sees && Date.now() - board.since > SLOW);
+  const dry = slow ? `<div class="tip warn" role="status"><b>${sees && !board.dry ? T('已經放上去了嗎？我還讀不到它') : T('可能卡得進去，但沒通電')}</b><ul class="bullets"><li>${T('紫色那一角是不是在{0}？方向不對也卡得進去，但接點碰不到。', cornerText(turn))}</li><li>${T('位置和圖上一樣嗎？差一格也卡得進去，但不會通電。')}</li><li>${T('四個角都壓到底了嗎？')}</li></ul><p>${T('沒通電的模組電腦完全讀不到，所以要請你看一下。')}</p></div>` : '';
+  box.innerHTML = head(T('照著拼'), T('放好 {0} 個，共 {1} 個', done.length, count), '') + `<progress class="built" max="${count}" value="${done.length}"></progress><div class="card step-card"><h3 id="guide-say" role="status">${say}</h3><p>${hint}</p>${sees ? `<p class="soft">${T('放對了會自動亮綠燈，換下一個。')}</p>` : `<div class="row-buttons"><button class="main" data-do="boardput">${step.do === 'lift' ? T('拿起來了') : T('放好了')}</button><button data-do="boarddry">${T('放了，但沒反應')}</button></div>`}</div>${dry}${turnBaseFirst}${list}<div class="row-buttons">${back}</div>` + (sees ? '' : `<p class="soft">${T('現在讀不到模組的位置，所以由你告訴我放好了沒。')}</p>`);
+}
+const boardName = () => { const { boards = [] } = config; let number = boards.length + 1; while (boards.some(b => b.name === T('擺法 {0}', number))) number++; return T('擺法 {0}', number); };
+const saveBoardBox = () => `<div class="block"><h3>${T('存成我的擺法')}</h3><label class="field">${T('取個名字')}<input id="board-name" maxlength="40" value="${esc(board.naming ?? boardName())}" autocomplete="off"></label><div class="row-buttons"><button data-do="boardsave">${icon('bookmark', 18)}${T('存起來')}</button></div></div>`;
+function renderMine(box) {
+  const { boards = [] } = config, stands = layout.standing, now = seatsNow(), current = boardKey(now), known = boards.some(b => boardKey(fromModules(b.modules, stands)) === current);
+  const rows = boards.map(b => {
+    const at = fromModules(b.modules, !!b.standing), here = boardKey(fromModules(b.modules, stands)) === current;
+    return `<div class="card mine"><div class="mine-top">${boardThumb(at, !!b.standing)}<span><input data-board="${esc(b.id)}" maxlength="40" value="${esc(b.name)}" aria-label="${T('擺法的名字')}" autocomplete="off"><small>${here ? T('就是現在的擺法') : names(b.modules.map(m => m.model))}</small></span></div>
+      <label class="field">${T('拼成這樣時，自動換到')}<select data-boardpage="${esc(b.id)}"><option value="">${T('不換')}</option>${setsOf(config).map(p => `<option value="${esc(p.id)}" ${p.id === b.profile_id ? 'selected' : ''}>${esc(pageName(p))}</option>`).join('')}</select></label>
+      <div class="row-buttons">${here ? '' : `<button class="main" data-do="boardbuild:${esc(b.id)}">${T('照著拼')}</button>`}<button class="danger" data-do="boarddrop:${esc(b.id)}">${T('刪除')}</button></div></div>`;
+  }).join('');
+  box.innerHTML = boardHead(T('存下常用的擺法，下次照著拼就好。按鍵的設定跟著模組走，換擺法不會弄丟。')) + (rows || `<p class="tip">${T('還沒有存過擺法。')}</p>`) +
+    (!layout.shown.length ? '' : known ? '' : boards.length >= MOST_BOARDS ? `<p class="tip">${T('最多存 {0} 個，請先刪掉不用的', MOST_BOARDS)}</p>` : `<div class="block"><h3>${T('現在底座上的樣子')}</h3><div class="now-board">${boardThumb(now, stands)}</div></div>${saveBoardBox()}`) +
+    `<p class="soft">${native ? T('自動換按鍵組只看真的裝置，要每個模組都通電、位置都一樣才算。') : T('虛擬體驗看不到真的位置，所以不會自動換按鍵組。')}</p>`;
+}
+function saveBoard() {
+  const { boards = [] } = config, name = $('board-name').value.trim(), { at, standing: stands } = board.target || { at: seatsNow(), standing: layout.standing };
+  if (!name) return toast(T('先取個名字')); if (boards.length >= MOST_BOARDS) return toast(T('最多存 {0} 個，請先刪掉不用的', MOST_BOARDS));
+  change(next => { next.boards = [...next.boards || [], { id: `board-${Date.now().toString(36)}`, name, ...stands ? { standing: true } : {}, modules: toModules(at, stands) }]; }, { raw: true });
+  board.naming = null; renderPanel(); toast(T('存成「{0}」了', name));
+}
+document.addEventListener('change', event => {
+  const { board: named, boardpage } = event.target.dataset || {}; if (!named && !boardpage) return;
+  const value = event.target.value.trim(), edit = to => change(next => { const own = next.boards?.find(b => b.id === (named || boardpage)); if (own) to(own); }, { raw: true });
+  if (boardpage) { edit(own => { if (value) own.profile_id = value; else delete own.profile_id; }); return toast(value ? T('拼成這樣時會自動換到「{0}」', pageName(config.profiles.find(p => p.id === value))) : T('不會自動換按鍵組了')); }
+  if (value) edit(own => { own.name = value; }); renderPanel();
+});
+document.addEventListener('input', event => { if (event.target.id === 'board-name') board.naming = event.target.value; });
+/** While something is put together, the base is looked at more often, and the hint about power comes by itself. */
+setInterval(() => { if (document.hidden || !guiding()) return; if (knowsPlaces()) look(false).then(() => { if (guiding()) { lastDeck = ''; refresh(); renderPanel(); } }); }, 2000);
 
 const needs = block => block?.app && integrations?.[block.app.toLowerCase()]?.state !== 'ready' ? T('要先連上 {0}', block.app) : '';
 function tiles(current) {
@@ -1483,7 +1595,7 @@ function wireStage() {
     }
   });
   const end = event => {
-    if (!drag) return; const { id, model, started, spare, moved, at, key, to } = drag; drag = null; document.body.classList.remove('dragging'); $('ghost').hidden = true;
+    if (!drag) return; const { id, model, started, spare, moved, at, key, to } = drag; drag = null; document.body.classList.remove('dragging'); $('ghost').hidden = true; delete $('say').dataset.seat;
     document.querySelectorAll('.hit.down').forEach(e => e.classList.remove('down'));
     if (key) {
       mark(); if (!started) return;
@@ -1558,6 +1670,16 @@ function moveModule(event) {
   if (spare) { $('ghost').style.left = `${event.clientX}px`; $('ghost').style.top = `${event.clientY}px`; } else $(`m-${model}`).setAttribute('transform', `translate(${left * 100} ${top * 100})`);
   drag.at = middle[0] < 0 || middle[1] < 0 || middle[0] > cols || middle[1] > rows ? 'off' : nearestPlace(layout, model, [left, top, turn]);
   showLanding(model, drag.at === 'off' ? null : drag.at);
+  if (ui.view !== 'arrange') return;
+  const seat = checkSeat(model, [left, top, turn], layout.standing);
+  if (drag.at !== 'off') $('landing').innerHTML += drawSeat(model, seat, drag.at);
+  $('say').textContent = drag.at === 'off' ? T('放開就是把{0}拿下來', MODULES[model].name) : seatText(seat, drag.at); $('say').dataset.seat = drag.at === 'off' ? '' : seat.state;
+}
+/** Says what would happen to a module here, and what to do about it. */
+const seatText = ({ state, seat }, to) => state === 'ok' ? T('卡得進去，也會通電') : state === 'dry' ? T('卡得進去，但沒通電。{0}就對了，放開會幫你移過去', wayText(wayBetween(seat, to))) : state === 'blocked' ? T('卡不進去，底座的定位柱擋住了。放開會移到最近的正確位置') : T('伸出底座了。放開會移到最近的正確位置');
+/** A way between two places in words. */
+function wayText({ right, down, turn }) {
+  return [turn ? turn === 180 ? T('轉 180 度') : turn === 90 ? T('向右轉 90 度') : T('向左轉 90 度') : '', right ? right > 0 ? T('往右移 {0} 格', right) : T('往左移 {0} 格', -right) : '', down ? down > 0 ? T('往下移 {0} 格', down) : T('往上移 {0} 格', -down) : ''].filter(Boolean).join(T('、'));
 }
 const placeNote = () => {
   const blocked = inTheWay(layout, ui.placing, place);
@@ -1986,7 +2108,7 @@ async function loadNotice() {
 
 /* ---------- buttons ---------- */
 function goTo(view) {
-  if (ui.view === 'arrange' && view !== 'arrange') layoutBefore = null;
+  if (ui.view === 'arrange' && view !== 'arrange') { layoutBefore = null; board.target = null; board.naming = null; }
   if (view === 'arrange') layoutBefore ||= structuredClone(layout);
   if (trying()) setMode('edit');
   closeCut();
@@ -2090,6 +2212,25 @@ const DO = {
   setdrop: () => { ui.clearing = { page: pageId(), set: true }; refresh(); $('leaves').querySelector('[data-do="clearno"]')?.focus(); }, setyes: () => { if (ui.clearing?.set) dropSet(); },
   clearno: () => { ui.clearing = null; refresh(); }, clearyes: clearKeys, leafkeys: () => { change(next => { const p = pageOf(next); wayTo(p, 10, 'previous'); wayTo(p, 14, 'next'); }); renderPanel(); toast(T('換頁用的鍵放回左下角和右下角了')); },
   put: model => { const room = freePlace(layout, model); if (room) putDown(model, room); else DO.place(model); }, off: takeOff, rotate,
+  boardtab: tab => { board.tab = tab; board.naming = null; lastDeck = ''; refresh(); renderPanel(true); },
+  boarduse: model => { const models = boardModels(); board.models = Object.keys(MODULES).filter(m => m === model ? !models.includes(m) : models.includes(m)); board.shown = 6; renderPanel(); },
+  boardgroup: models => { board.models = Object.keys(MODULES).filter(m => models.split(',').includes(m)); board.shown = 6; renderPanel(); },
+  boardway: way => { board.standing = way === 'standing'; board.shown = 6; renderPanel(); },
+  boardonly: name => { const { only } = board; if (name === 'left' || name === 'right') only.side = only.side === name ? '' : name; else only[name] = !only[name]; board.shown = 6; renderPanel(); },
+  boardmore: () => { board.shown += 24; renderPanel(); },
+  boardgo: index => { const b = board.list?.[index]; if (b) startGuide(b.at, boardStands()); },
+  boardbuild: id => { const b = config.boards.find(one => one.id === id); startGuide(fromModules(b.modules, !!b.standing), !!b.standing); },
+  boardput: () => { const { step } = guiding(); if (step.do === 'lift') delete board.seats[step.model]; else board.seats[step.model] = step.at; refresh(); renderPanel(); },
+  boarddry: () => { board.dry = true; renderPanel(); },
+  boardquit: () => { board.target = null; board.naming = null; lastDeck = ''; refresh(); renderPanel(true); },
+  boarddone: () => {
+    const { at, standing: stands } = board.target; board.target = null; board.naming = null;
+    // Where the engine sees the modules, the picture has followed them already.
+    if (!knowsPlaces()) { if (layout.standing !== stands) turnBase(layout); for (const m of [...layout.shown]) takeOffBase(layout, m, connectedModels()); for (const m of Object.keys(at)) putOnBase(layout, m, at[m], connectedModels()); }
+    layoutChanged(T('圖上已經排成這個樣子')); goTo('home');
+  },
+  boardsave: saveBoard,
+  boarddrop: id => { const { name } = config.boards.find(b => b.id === id); change(next => { next.boards = next.boards.filter(b => b.id !== id); if (!next.boards.length) delete next.boards; }, { raw: true }); renderPanel(); toast(T('刪掉「{0}」了，按「復原」可以拿回來', name)); },
   contacts: () => { showContacts = !showContacts; refresh(); renderPanel(); },
   base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(T('模組跟著底座一起轉了。{0}', knowsPlaces() ? '' : T('想全部擺正，按「回到預設」'))); } },
   layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? T('已回到調整前的樣子') : knowsPlaces() ? T('已照實際的位置和方向擺好') : T('已回到預設的位置')); }

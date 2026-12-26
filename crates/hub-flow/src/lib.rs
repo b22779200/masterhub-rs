@@ -461,6 +461,59 @@ pub struct AppConfig {
     /// Sets of keys that the user has put aside, to use them again on any page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<KeyPanel>,
+    /// Arrangements of the modules on the base that the user has saved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boards: Vec<Board>,
+}
+
+/// Where one module of a saved arrangement sits, in the terms of `hub_hal::ModulePlacement`: seen
+/// on the base lying down, counted from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoardSeat {
+    pub model: ModuleModel,
+    pub column: i8,
+    pub row: i8,
+    pub rotation_degrees: u16,
+}
+
+/// An arrangement of the modules, under a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Board {
+    pub id: String,
+    pub name: String,
+    /// How the base stood when it was saved. Only for showing it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub standing: bool,
+    pub modules: Vec<BoardSeat>,
+    /// The set of keys to change to when the modules are put together like this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+}
+impl Board {
+    /// How many somebody can have.
+    pub const MOST: usize = 20;
+
+    /// Whether it has a name and every module at most once, on the base. Whether the contacts meet
+    /// is not looked at: such a board is merely never recognized.
+    pub fn is_possible(&self) -> bool {
+        let seat_exists = |(at, seat): (usize, &BoardSeat)| {
+            !matches!(seat.model, ModuleModel::M0064 | ModuleModel::Unknown(_))
+                && (1..=6).contains(&seat.column)
+                && (1..=4).contains(&seat.row)
+                && matches!(seat.rotation_degrees, 0 | 90 | 180 | 270)
+                && self.modules[..at].iter().all(|s| s.model != seat.model)
+        };
+        !self.id.is_empty()
+            && !self.name.trim().is_empty()
+            && self.name.chars().count() <= 40
+            && !self.modules.is_empty()
+            && self.modules.iter().enumerate().all(seat_exists)
+    }
+
+    /// Whether exactly these modules sit exactly like this.
+    fn is_built(&self, seats: &[BoardSeat]) -> bool {
+        self.modules.len() == seats.len() && self.modules.iter().all(|seat| seats.contains(seat))
+    }
 }
 
 /// The keys with a screen of one page, under a name.
@@ -545,6 +598,7 @@ impl AppConfig {
             picture_turns: Vec::new(),
             snippets: Vec::new(),
             panels: Vec::new(),
+            boards: Vec::new(),
         }
     }
 
@@ -612,6 +666,7 @@ impl AppConfig {
         self.put_parts_in();
         // What somebody has put aside is theirs, and nothing of it is in use.
         self.panels.clear();
+        self.boards.clear();
         for profile in &mut self.profiles {
             for binding in &mut profile.bindings {
                 // The file with the picture stays on the computer it belongs to.
@@ -722,6 +777,8 @@ pub struct FlowDispatcher<B: ActionBackend> {
     control: PlaybackControl,
     fallback: String,
     automatic: bool,
+    /// The saved arrangement that was last put together, and how many modules it has.
+    board: Option<(String, usize)>,
     last_steps: Vec<StepReport>,
     /// The user has stopped what ran last.
     stopped: bool,
@@ -747,6 +804,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             control: PlaybackControl::default(),
             fallback,
             automatic: false,
+            board: None,
             last_steps: Vec::new(),
             stopped: false,
             backend,
@@ -910,6 +968,29 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         self.fallback = id.into();
         self.automatic = false;
         true
+    }
+
+    /// Told again and again where the modules sit. Changes to the set of keys of a saved arrangement
+    /// once it has been put together. What the user chooses afterwards stays, also when a module only
+    /// loses contact for a moment.
+    pub fn on_board_seen(&mut self, seats: &[BoardSeat]) -> Option<String> {
+        let built = self.config.boards.iter().find(|b| b.is_built(seats));
+        let Some(board) = built else {
+            // As many modules in another way: the arrangement was given up and not just interrupted.
+            if (self.board.as_ref()).is_some_and(|(_, modules)| seats.len() >= *modules) {
+                self.board = None;
+            }
+            return None;
+        };
+        if self.board.as_ref().is_some_and(|(id, _)| *id == board.id) {
+            return None;
+        }
+        let target = board.profile_id.clone();
+        self.board = Some((board.id.clone(), board.modules.len()));
+        // The page may have been deleted since.
+        let target =
+            target.filter(|id| *id != self.config.set_of(&self.config.active_profile_id))?;
+        self.switch_profile(&target).then_some(target)
     }
 
     pub fn on_foreground_process_changed(&mut self, process_name: Option<&str>) -> Option<String> {

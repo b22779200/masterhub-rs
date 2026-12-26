@@ -51,14 +51,25 @@ A key set can have up to 10 pages. Add them under “This key set → Pages”. 
 
 Icons and names in the picture appear on the 15-key display by themselves; see [Icons on the module screens](#icons-on-the-module-screens). The colours of lights in the picture are only a hint.
 
+### Board builder: rebuild your base step by step
+
+Press “Board builder”, choose the modules and how the base stands. You get every layout that fits and gets power, the best first: no gaps and upright text come first, then the fewest modules to move.
+
+- **Build it**: choose a layout and the page tells you which module comes next, which cell it goes to and where its purple corner points. With the real device it turns green and goes on by itself; in the virtual demo press “It is on”.
+- **It is on, but nothing happens**: a module can fit and still have no power. The computer cannot see such a module at all, so the page lists what to check: the purple corner, one cell off, not pressed down.
+- **By hand**: while you drag, the line above says whether it fits, whether it gets power and where to move it.
+- **My layouts**: save up to 20. Choose a key set for one and it is switched on when you really build that layout; every module needs power and has to match in place and direction. Key settings belong to the modules and are not lost. Two modules of the same model share their settings.
+
+Contacts and pins are worked out from published measurements and photos. If your base differs, trust the real one.
+
 ### Making the picture match your desk
 
-The console finds out which modules are connected, where they sit on the base and which way they face. It follows within seconds when you plug, unplug or move one, or stand the base up. If it differs from your desk, or to look at a module that is not connected, arrange them yourself; your arrangement stays until that module is really moved. To start over from what was found, press “Arrange as in reality” under “Arrange modules”. The virtual demo has no real base, so new modules go to a free place.
+The console finds out which modules are connected, where they sit on the base and which way they face. It follows within seconds when you plug, unplug or move one, or stand the base up. If it differs from your desk, or to look at a module that is not connected, arrange them yourself; your arrangement stays until that module is really moved. To start over from what was found, press “Arrange as in reality” under “Board builder” → “By hand”. The virtual demo has no real base, so new modules go to a free place.
 
 - **Drag**: while editing, drag a module on the base to another place, or off the base to take it down. Modules beside the base can be dragged onto it. The places where the contacts meet light up: a filled dot is free, an empty circle is taken and can be swapped.
 - **Click**: click a module beside the base, then a dot on the base.
-- **Turn**: press “Rotate” under “Arrange modules”, or the round arrow at the lower right corner of the module. It only turns to directions that fit. If it does not fit where it is, it moves to the nearest free place and tells you.
-- **Keyboard**: press Enter on a module beside the base, choose a place with the arrow keys and press Enter again; Esc cancels. For a module on the base, choose it under “Arrange modules”: Enter moves, R turns, Delete takes it down. R also works while choosing a place.
+- **Turn**: press “Rotate” under “Board builder” → “By hand”, or the round arrow at the lower right corner of the module. It only turns to directions that fit. If it does not fit where it is, it moves to the nearest free place and tells you.
+- **Keyboard**: press Enter on a module beside the base, choose a place with the arrow keys and press Enter again; Esc cancels. For a module on the base, choose it under “Board builder” → “By hand”: Enter moves, R turns, Delete takes it down. R also works while choosing a place.
 
 One base cannot hold all modules. If something is in the way, the page explains why and offers to swap. The base can lie or stand; the modules turn with it.
 
