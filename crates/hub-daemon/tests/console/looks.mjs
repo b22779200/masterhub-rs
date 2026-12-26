@@ -48,7 +48,7 @@ const dialWays = ['increase', 'decrease', 'press', 'hold_increase', 'hold_decrea
 const pages = [[], [dial(louder)], [dial(quieter)], [dial(step)], [dial(louder), dial(step, { gesture: 'press' })], [dial(louder, { gesture: 'increase' }), dial(quieter, { gesture: 'decrease', label: '小' }), dial(step, { gesture: 'press', moved_picture: own })],
   [dial(quieter, { gesture: 'decrease', hide_name: true, picture: own, style: { icon: 'save' } }), dial(step, { gesture: 'press', moved_picture: own, label: '按' })], [{ ...key, model: 'M003K' }]]
   .map(bindings => [bindings, dialWays.map(way => { const face = movedFace(bindings, way); return face ? lookOf(face) : null; })]);
-assert.deepEqual(pages[5][1], ['r1-twokey|louder|大聲', 'r1-twokey|quieter|小', `r1-twokey|${own}|我的`, null, null]);
+assert.deepEqual(pages[5][1], ['r2-twokey|louder|大聲', 'r2-twokey|quieter|小', `r2-twokey|${own}|我的`, null, null]);
 /* Numbers on the dial, faders and brightness. */
 {
   const { movedLevel, readingOf, describe, labelFor, slides, simulate, newComputer, brightnessWays, problem } = await import(pathToFileURL(`${process.argv[2]}/model.js`).href), config = { profiles: [] };

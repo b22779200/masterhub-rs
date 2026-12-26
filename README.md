@@ -250,6 +250,6 @@ flowchart LR
 
 ## Licence
 
-The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk), and the interface icons from [Lucide](https://lucide.dev). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all notices.
+The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device and all icons are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all notices.
 
 This repository is developed clean-room and holds no vendor binaries, DLLs, ASAR archives or source code. Cooler Master and MasterHUB are trademarks of Cooler Master Technology Inc.

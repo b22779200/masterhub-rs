@@ -250,6 +250,6 @@ flowchart LR
 
 ## 授權
 
-程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)，介面圖示來自 [Lucide](https://lucide.dev)。完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖和所有圖示都由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)。完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本儲存庫以純淨室方式開發，不含原廠的執行檔、DLL、ASAR 或原始碼。Cooler Master 與 MasterHUB 是 Cooler Master Technology Inc. 的商標。

@@ -197,8 +197,8 @@ fn name_on(binding: &Binding) -> &str {
     }
 }
 
-const SQUARE: &str = "1";
-const ROUND: &str = "r1";
+const SQUARE: &str = "2";
+const ROUND: &str = "r2";
 /// The styles are drawn by `app/key-art.js`; the plain one is from before there were any.
 const USUAL_ART: &str = "twokey";
 const PLAIN_ART: &str = "plain";
@@ -2277,7 +2277,7 @@ mod tests {
         // Until the page has written the name on it, the picture alone.
         assert_eq!(bench.after(0), ALL);
         assert_eq!(pixel(&bench, 1), [200, 0, 0]);
-        let look = format!("1-twokey|{own}|歌");
+        let look = format!("2-twokey|{own}|歌");
         let named = json!({"faces": [{"look": look, "png": png(72, [0, 200, 0])}]});
         bench.put(&named).unwrap();
         assert_eq!(bench.after(0), [1]);
@@ -2325,11 +2325,11 @@ mod tests {
         assert_ne!(shown(&bench), BLANK);
 
         // A face of a key is not used on the dial, and the other way round.
-        let square = json!({"faces": [{"look": "1-twokey|play|播放", "png": png(72, [9, 9, 9])}]});
+        let square = json!({"faces": [{"look": "2-twokey|play|播放", "png": png(72, [9, 9, 9])}]});
         bench.put(&square).unwrap();
         assert!(dial(&mut bench, 0).is_empty());
         let look = look_of(bench.bind_dial("播放", play()), "");
-        assert_eq!(look, "r1-twokey|play|播放");
+        assert_eq!(look, "r2-twokey|play|播放");
         bench
             .put(&json!({"faces": [{"look": look, "png": png(240, [0, 200, 0])}]}))
             .unwrap();
@@ -2376,7 +2376,7 @@ mod tests {
         };
         // One action for every movement: only the direction can say something new.
         assert_eq!(face(&bench, Gesture::Increase), None);
-        let quieter = Some("r1|quieter|小聲".to_owned());
+        let quieter = Some("r2|quieter|小聲".to_owned());
         assert_eq!(face(&bench, Gesture::Decrease), quieter);
 
         let all = bench.config.profiles[0].bindings[0].clone();
@@ -2390,8 +2390,8 @@ mod tests {
         bindings[0].gesture = Some(Gesture::Increase);
         bindings.push(left);
         let of = |gesture| face(&bench, gesture);
-        assert_eq!(of(Gesture::Increase), Some("r1|louder|大聲".into()));
-        assert_eq!(of(Gesture::Decrease), Some("r1|quieter|小聲點".into()));
+        assert_eq!(of(Gesture::Increase), Some("r2|louder|大聲".into()));
+        assert_eq!(of(Gesture::Decrease), Some("r2|quieter|小聲點".into()));
         assert_eq!(of(Gesture::Press), None);
 
         let dial = |bench: &mut Bench, moved: Option<Gesture>| {
@@ -2417,7 +2417,7 @@ mod tests {
             icon.frames()[0].frame.bytes()[..3].to_vec()
         };
         assert_eq!(pixel, [200, 0, 0]);
-        let look = format!("r1|{own}|小聲點");
+        let look = format!("r2|{own}|小聲點");
         assert_eq!(face(&bench, Gesture::Decrease), Some(look));
         let store = PictureStore::open(&bench.folder.join("profiles.json"), &bench.config);
         assert!(store.read(&own).is_some());
@@ -2863,7 +2863,7 @@ mod tests {
         assert_eq!(image(encode_base64(&cut)).unwrap_err().0, 413);
         for bad in [
             json!({}),
-            json!({"faces": [{"look": "1|nope|x", "png": png(72, [1; 3])}]}),
+            json!({"faces": [{"look": "2|nope|x", "png": png(72, [1; 3])}]}),
             json!({"images": vec!["AAAA"; 65]}),
         ] {
             assert_eq!(bench.put(&bad).unwrap_err().0, 400);

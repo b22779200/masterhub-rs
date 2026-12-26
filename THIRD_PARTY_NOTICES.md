@@ -443,10 +443,9 @@ The console also contains the works below.
 | 素材 / Work | 位置 / Where | 來源 / Source | 授權 / Licence |
 | --- | --- | --- | --- |
 | 底座接口位置與模組形狀 / Contact pads and module shapes | `app/device-spec.json`, `app/mount.js`, `crates/hub-modules/src/device_spec.rs` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
-| Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0 與 1.96.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
 
-裝置向量圖為原創程式化幾何圖形，沒有使用、描摹或嵌入 HubDeck 或原廠圖片。舊的八張圖已移除。Lucide 圖示形狀未修改。`app/key-art.js` 的十種按鍵風格是本專案原創，不是 Lucide 的衍生作品；沒有專用圖案的圖示才在其中使用 Lucide 的形狀。
-Device artwork consists of original procedural geometry, without tracing or embedding HubDeck or manufacturer images. The eight old images were removed. Lucide icon shapes are unchanged. The ten key styles of `app/key-art.js` are original work of this project and not derived from Lucide; only icons without a drawing of their own use the shapes of Lucide.
+裝置向量圖為原創程式化幾何圖形，沒有使用、描摹或嵌入 HubDeck 或原廠圖片。舊的八張圖已移除。`app/icons.js` 的介面圖示和 `app/key-art.js` 的十種按鍵風格都是本專案原創，沒有使用、描摹或改作任何圖示庫。到 0.1.0-preview.5 為止的版本使用 Lucide 圖示，聲明附在那些版本裡。
+Device artwork consists of original procedural geometry, without tracing or embedding HubDeck or manufacturer images. The eight old images were removed. The interface icons of `app/icons.js` and the ten key styles of `app/key-art.js` are original work of this project. No icon library was used, traced or adapted. Versions up to 0.1.0-preview.5 used Lucide icons and carry the notices for them.
 
 外殼尺寸資料來自 APH Networks 2024 年試產機評測：https://aphnetworks.com/reviews/cooler-master-masterhub 。只採用尺寸及連接埠描述等事實資料，沒有複製評測圖片。控制元件位置及 USB-C 座標是未量測的示意幾何，已在共用規格明確標記為未確認。
 Enclosure dimensions are factual data from the APH Networks 2024 pre-production review at the link above. No review images were copied. Authored control geometry and USB-C coordinates are unmeasured and explicitly unconfirmed in the shared specification.
@@ -454,13 +453,13 @@ Enclosure dimensions are factual data from the APH Networks 2024 pre-production 
 cmh-sdk 的 27 個邏輯接口位置、方向及 hub mount path 改寫至共用 JSON，Rust 引擎與前端共同讀取。P01–P27 是本專案的穩定圖示識別碼，不是硬體位址。前端只提供完全在底座內的位置。
 The 27 logical pads, sides and hub mount paths of cmh-sdk are stored in shared JSON read by Rust and the console. P01–P27 are local diagram IDs, not hardware addresses. The console offers only placements fully on the base.
 
-HubDeck、cmh-sdk、Lucide 與 Cooler Master 都沒有參與或背書本專案。
-This project is not affiliated with or endorsed by HubDeck, cmh-sdk, Lucide or Cooler Master.
+HubDeck、cmh-sdk 與 Cooler Master 都沒有參與或背書本專案。
+This project is not affiliated with or endorsed by HubDeck, cmh-sdk or Cooler Master.
 
 ### HubDeck
 
-歷史文件截圖仍包含舊版外殼圖（https://github.com/Przemotar/hubdeck ，版本 `7a93edd`，採 MIT 授權）。現行控制台未載入這些圖。
-Historical documentation screenshots retain earlier module artwork from the revision above under MIT. The current console does not load these images.
+控制台早期的版面參考過 HubDeck（https://github.com/Przemotar/hubdeck ，版本 `7a93edd`，採 MIT 授權），當時的文件截圖也含有它的外殼圖。這些圖片已不在目前的檔案裡，聲明繼續保留。
+The early layout of the console drew on HubDeck at the revision above, under MIT, and documentation screenshots of that time showed its module artwork. Those images are no longer among the current files; the notice is kept.
 
 ```text
 MIT License
@@ -519,52 +518,4 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
-```
-
-### Lucide
-
-```text
-ISC License
-
-Copyright (c) 2026 Lucide Icons and Contributors
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
----
-
-The following Lucide icons are derived from the Feather project:
-
-airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
-
-The MIT License (MIT) (for the icons listed above)
-
-Copyright (c) 2013-present Cole Bemis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ```

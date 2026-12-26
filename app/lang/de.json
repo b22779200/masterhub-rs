@@ -124,7 +124,7 @@
   "十五屏拼圖牆連續播很多小時": "Eine 15-Display-Bildwand über viele Stunden",
   "關於": "Über",
   "MasterHub 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。": "MasterHub ist Open-Source-Software aus der Community und hat nichts mit Cooler Master zu tun. Das Programm steht unter MIT oder Apache-2.0.",
-  "裝置外觀圖以 SVG 繪製，圖示取自 Lucide（ISC，部分來自 Feather，MIT），邏輯接點位置取自 cmh-sdk（MIT）。": "Die Geräteansicht ist eine SVG-Zeichnung. Die Symbole stammen von Lucide (ISC, teilweise von Feather, MIT), die logischen Kontaktpositionen aus cmh-sdk (MIT).",
+  "裝置外觀圖和所有圖示都是本專案自己畫的，邏輯接點位置取自 cmh-sdk（MIT）。": "Die Geräteansicht und alle Symbole hat dieses Projekt selbst gezeichnet. Die logischen Kontaktpositionen stammen aus cmh-sdk (MIT).",
   "完整授權聲明": "Vollständige Lizenzhinweise",
   "正在讀取…": "Lade …",
   "關閉": "Schließen",

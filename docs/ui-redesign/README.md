@@ -20,4 +20,4 @@
 | --- | --- | --- |
 | ![拖拉時的亮點](screenshots/places.jpg) | ![轉了方向的模組](screenshots/turned.jpg) | ![直放的底座](screenshots/standing.jpg) |
 
-現行介面使用自行繪製的 SVG 與 Lucide 圖示（ISC／MIT）。歷史截圖中的 HubDeck 外殼圖（MIT）僅保留於文件，授權全文見 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。
+裝置圖和所有圖示都由本專案自行繪製。這些截圖已換成現行介面；授權聲明見 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。
