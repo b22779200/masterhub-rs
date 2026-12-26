@@ -18,7 +18,7 @@
   <button id="undo" class="quiet" disabled></button>
   <button id="tray-toggle" class="quiet" disabled aria-pressed="false">暫停控制</button>
   <span class="conn"><i class="dot" id="signal"></i><span id="connection">正在連接…</span></span>
-  <label class="langpick" title="語言"><svg class="ui" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></svg><select id="language" aria-label="語言"></select></label>
+  <label class="langpick" title="語言"><span id="language-icon" aria-hidden="true"></span><select id="language" aria-label="語言"></select></label>
   <div class="seg lvl" role="group" aria-label="畫面簡單或完整"><button data-do="level:easy" aria-pressed="true">簡易</button><button data-do="level:adv" aria-pressed="false">進階</button></div>
 </header>
 <p id="alert" role="alert" hidden></p>
@@ -95,7 +95,7 @@
 <section data-view="about" aria-labelledby="about-title">
   <h2 id="about-title" tabindex="-1">關於</h2><p id="about-version"></p>
   <p>Starlatch 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。</p>
-  <p>裝置外觀圖以 SVG 繪製，圖示取自 Lucide（ISC，部分來自 Feather，MIT），邏輯接點位置取自 cmh-sdk（MIT）。</p>
+  <p>裝置外觀圖和所有圖示都是本專案自己畫的，邏輯接點位置取自 cmh-sdk（MIT）。</p>
   <details class="card"><summary>完整授權聲明</summary><pre id="notice-text">正在讀取…</pre></details>
 </section>
 </div>

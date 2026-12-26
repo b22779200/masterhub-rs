@@ -1455,11 +1455,10 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
     }
     let notice = include_str!("../../../THIRD_PARTY_NOTICES.md");
     for part in [
-        "Historical documentation screenshots",
+        "HubDeck",
         "cmh-sdk",
-        "Lucide",
+        "original work of this project",
         "MIT License",
-        "ISC License",
     ] {
         assert!(notice.contains(part), "{part}");
     }

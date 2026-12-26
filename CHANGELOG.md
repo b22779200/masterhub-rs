@@ -6,16 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.7] - 2026-12-27
+
 Tried on Windows with simulated modules, not yet with real ones.
 
 ### Changed
 - **The program is called Starlatch.** The window, the icon beside the clock, the Start menu, the installer and every message say so, in all five languages. MasterHUB is only the hardware of Cooler Master now.
 - **A sign of its own**: two clasps that lock and open into a star. It is the icon of both programs and of the installer, the one beside the clock (drawn for that small size), the one of the console in a browser, and with the name it is on the dark strip of the 15-key module in the picture of the device.
+- **All icons are drawn by this project now**, 153 of them, for the interface and in all ten key styles. Lucide is not used any more.
+- 42 functions have icons of their own instead of borrowed ones, such as stop, start and stop streaming, brighter and dimmer, or the views of the display dial. Keys change by themselves; pictures and icons of your own stay.
 - An update puts the new name into the Start menu and onto the desktop in place of the old icon. Settings, starting with Windows, the folder of the program, file names and the address of the project stay as they are.
 
 ## [0.1.0-preview.6] - 2026-12-26
 
-The window, the closing and the installer have been tried with simulated modules, not yet with real ones.
+This version was not released; everything in it comes with preview 7. The window, the closing and the installer have been tried with simulated modules, not yet with real ones.
 
 ### Added
 - **A window of its own**, with its own icon in the taskbar and beside the clock, instead of a browser tab. It remembers its size and place.
