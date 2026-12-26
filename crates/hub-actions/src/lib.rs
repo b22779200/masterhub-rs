@@ -129,6 +129,16 @@ pub enum PageStep {
     Previous,
     First,
 }
+impl PageStep {
+    /// Where it leads from `at`, one of `count`.
+    pub fn from(self, at: usize, count: usize) -> usize {
+        match self {
+            Self::Next => (at + 1) % count,
+            Self::Previous => (at + count - 1) % count,
+            Self::First => 0,
+        }
+    }
+}
 
 fn default_flash_seconds() -> u8 {
     6
@@ -160,6 +170,10 @@ pub enum ActionKind {
     },
     /// To another page of the set of keys that is in use.
     KeyPage {
+        go: PageStep,
+    },
+    /// To another of the things that the screen dial shows by itself.
+    DialPage {
         go: PageStep,
     },
     /// Of the screens of the computer, in percent.
@@ -213,6 +227,7 @@ impl ActionKind {
             | Self::OpenUrl { .. }
             | Self::SwitchProfile { .. }
             | Self::KeyPage { .. }
+            | Self::DialPage { .. }
             | Self::SetBrightness { .. }
             | Self::StepBrightness { .. }
             | Self::TypeText { .. }

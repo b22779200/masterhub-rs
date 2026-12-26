@@ -201,15 +201,19 @@ export function baseHardware(standing) {
   return `<g transform="${baseTurn(standing)}" pointer-events="none">${SPEC.contacts.map(pad).join('')}${pad(SPEC.base.auxiliary_contact)}${SPEC.base.alignment_posts_mm.map(point =>
     group(...onBase(point),0,circle(1,2,6,black)+round(5,'edge'))).join('')}</g>`;
 }
-export function basePorts(standing) {
+/** Where a port is on the base as it stands there, for people. */
+export const portName = (id, standing) => (standing ? { U1: T('左邊，下面那一孔'), U2: T('左邊，上面那一孔'), U3: T('下邊，右邊那一孔'), U4: T('下邊，左邊那一孔') } : { U1: T('上邊，左邊那一孔'), U2: T('上邊，右邊那一孔'), U3: T('左邊，下面那一孔'), U4: T('左邊，上面那一孔') })[id];
+/** `usb`: { now, may }: the port with the cable as the user has said, and whether that can be changed here. */
+export function basePorts(standing, usb = {}) {
   const transform = baseTurn(standing);
-  return `<g class="usb-ports" transform="${transform}" pointer-events="none">${SPEC.usb_ports.map(p => {
+  return `<g class="usb-ports" transform="${transform}">${SPEC.usb_ports.map(p => {
     const [cx,cy] = onBase(p.center_mm), [dx,dy] = p.exit_direction;
     const x = dx ? -9 : cx, y = dy ? -9 : cy, angle = dx * 90;
     const label = p.estimated_label || '';
     const sideways = (angle + (standing ? -90 : 0)) % 180;
-    const offset = sideways ? 19 + label.length * 2.6 : 21;
-    return `<g transform="translate(${x} ${y}) rotate(${angle})">${rect(-15,-5,30,10,5,'fill="#080c10" stroke="#8a959f" stroke-width="1.5"')}${rect(-10,-1,20,2,1,'fill="#75828e"')}<path d="M0 -7v-8m-3 3 3-3 3 3" stroke="#b6c3d0" fill="none"/><text transform="translate(0 ${-offset}) rotate(${(standing ? 90 : 0)-angle})" y="2" text-anchor="middle" fill="#b6c3d0" font-size="9">${label}</text></g>`;
+    const offset = (sideways ? 19 + label.length * 2.6 : 21) + (usb.now === p.id ? 26 : 0);
+    const here = usb.now === p.id, name = T('USB 孔：{0}', portName(p.id, standing));
+    return `<g transform="translate(${x} ${y}) rotate(${angle})" class="usb${here ? ' here' : ''}" ${usb.may ? `data-do="usb:${p.id}" role="button" tabindex="0" aria-pressed="${here}" aria-label="${name}"` : 'pointer-events="none"'}>${usb.may ? `<title>${here ? T('線插在這一孔。再點一次取消標記') : T('線插在這一孔？點一下標記')}</title>${rect(-24,-34,48,46,8,'fill="#000" fill-opacity="0"')}` : ''}${here ? `<path d="M0 -4v-34" stroke="#ffa92e" stroke-width="7" stroke-linecap="round"/>${rect(-9,-17,18,14,4,'fill="#ffa92e"')}` : ''}${rect(-15,-5,30,10,5,here ? 'fill="#3a2506" stroke="#ffa92e" stroke-width="2.5"' : 'fill="#080c10" stroke="#8a959f" stroke-width="1.5"')}${rect(-10,-1,20,2,1,'fill="#75828e"')}${here ? '' : '<path d="M0 -7v-8m-3 3 3-3 3 3" stroke="#b6c3d0" fill="none"/>'}<text transform="translate(0 ${-offset}) rotate(${(standing ? 90 : 0)-angle})" y="2" text-anchor="middle" fill="#b6c3d0" font-size="9">${label}</text></g>`;
   }).join('')}</g>`;
 }
 // A separate schematic keeps every label clear of keys, handles and live text.

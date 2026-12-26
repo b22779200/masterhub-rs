@@ -2,7 +2,7 @@
 //!
 //! The engine draws it, because no page has to be open. Digits and words come from one picture that
 //! `scripts/draw-default-faces.mjs` makes.
-use crate::accounts::{Accounts, Limit, Reset, Service, Usage};
+use crate::accounts::{Accounts, Limit, Reset, Service, Usage, Whose};
 use crate::agents::{About, Agent, Agents, Doing};
 use crate::audio_devices::VolumeReader;
 use crate::now_playing::png;
@@ -13,7 +13,7 @@ use crate::weather::{Report, Sky, Weather, WeatherReader};
 use hub_display::{
     decode_png, render, ByteOrder, ColorFormat, DisplayTarget, FitMode, RenderedFrame, SourceImage,
 };
-use hub_flow::DialFace;
+use hub_flow::{DialFace, Shown};
 use hub_win32::sensors::{self, Clock, Disk, Readings, Sensors};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
@@ -68,6 +68,8 @@ pub(crate) enum Word {
     NoPlace,
     DiskFree,
     Left,
+    /// Behind the time that is left until then.
+    ToReset,
 }
 fn sky(sky: Sky) -> (Word, [u8; 3]) {
     match sky {
@@ -98,11 +100,13 @@ pub(crate) enum Reading {
     /// The same while the agent waits for the user, every other moment.
     Calling(Word, u8),
     /// Both limits of an account.
-    Usage(Word, Option<Usage>),
-    /// When they begin again.
-    Resets(Word, Option<Usage>),
+    Usage(Word, Option<Whose>, Option<Usage>),
+    /// How long it is until they begin again.
+    Resets(Word, Option<Whose>, Option<Usage>),
     /// One of them, `true` for the one of a week.
-    Limit(Word, bool, Option<Limit>),
+    Limit(Word, Option<Whose>, bool, Option<Limit>),
+    /// The same of several accounts, one under the other.
+    Compare(Word, bool, [Option<(Whose, Option<Limit>)>; 3]),
     Disk(Option<Disk>),
     Date(Clock),
     Weather(Report),
@@ -146,6 +150,8 @@ enum Part {
     Session,
     Week,
     Resets,
+    /// Of all accounts, `true` for the one of a week.
+    Compare(bool),
 }
 /// The account of a face that shows one, and what of it.
 fn account(face: DialFace) -> Option<(Word, Part)> {
@@ -162,6 +168,10 @@ fn account(face: DialFace) -> Option<(Word, Part)> {
         DialFace::AntigravitySession => (Word::Antigravity, Part::Session),
         DialFace::AntigravityWeek => (Word::Antigravity, Part::Week),
         DialFace::AntigravityReset => (Word::Antigravity, Part::Resets),
+        DialFace::ClaudeCompareSession => (Word::Claude, Part::Compare(false)),
+        DialFace::ClaudeCompareWeek => (Word::Claude, Part::Compare(true)),
+        DialFace::CodexCompareSession => (Word::Codex, Part::Compare(false)),
+        DialFace::CodexCompareWeek => (Word::Codex, Part::Compare(true)),
         _ => return None,
     })
 }
@@ -301,14 +311,24 @@ impl Gauges {
         }
     }
 
-    pub fn read(&self, face: DialFace) -> Reading {
+    pub fn read(&self, shown: Shown) -> Reading {
+        let face = shown.face;
         if let Some((name, part)) = account(face) {
-            let usage = self.accounts.latest(service_of(name));
+            let of = |weekly, usage: Option<Usage>| match weekly {
+                true => usage.and_then(|usage| usage.week),
+                false => usage.and_then(|usage| usage.session),
+            };
+            if let Part::Compare(weekly) = part {
+                let all = self.accounts.compare(service_of(name));
+                let all = all.map(|one| one.map(|(whose, usage)| (whose, of(weekly, usage))));
+                return Reading::Compare(name, weekly, all);
+            }
+            let (whose, usage) = self.accounts.latest(service_of(name), shown.account);
             return match part {
-                Part::Both => Reading::Usage(name, usage),
-                Part::Resets => Reading::Resets(name, usage),
-                Part::Session => Reading::Limit(name, false, usage.and_then(|u| u.session)),
-                Part::Week => Reading::Limit(name, true, usage.and_then(|u| u.week)),
+                Part::Resets => Reading::Resets(name, whose, usage),
+                Part::Session => Reading::Limit(name, whose, false, of(false, usage)),
+                Part::Week => Reading::Limit(name, whose, true, of(true, usage)),
+                Part::Both | Part::Compare(_) => Reading::Usage(name, whose, usage),
             };
         }
         let now = match face {
@@ -370,23 +390,43 @@ impl Gauges {
         shared.latest.unwrap_or_default()
     }
 
+    fn read_account(&self, shown: Shown) -> Option<Reading> {
+        account(shown.face).map(|_| self.read(shown))
+    }
+
     /// For the page, which shows the same: `null` for what is not known.
-    pub fn describe(&self, face: Option<DialFace>) -> Value {
-        let Some(face) = face else { return Value::Null };
+    pub fn describe(&self, shown: Option<Shown>) -> Value {
+        let Some(shown) = shown else {
+            return Value::Null;
+        };
+        let face = shown.face;
         let agent = match face {
             DialFace::Claude => (self.agents.latest(About::Claude).claude).map(Agent::json),
             DialFace::Codex => (self.agents.latest(About::Codex).codex).map(Agent::json),
             _ => None,
         };
-        let usage = account(face)
-            .and_then(|(name, _)| self.accounts.latest(service_of(name)).map(Usage::json));
+        let (mut whose, mut usage, mut compare) = (None, None, None);
+        match self.read_account(shown) {
+            Some(Reading::Compare(_, _, all)) => {
+                let of = |(whose, limit): (Whose, Option<Limit>)| json!({"name": whose.name.text(), "at": whose.at, "left": limit.map(|limit| limit.left)});
+                compare = Some(all.into_iter().flatten().map(of).collect::<Vec<_>>());
+            }
+            Some(_) => {
+                let service = account(face).map(|(name, _)| service_of(name));
+                let known = service.map(|service| self.accounts.latest(service, shown.account));
+                (whose, usage) = known.unwrap_or_default();
+            }
+            None => (),
+        }
+        let whose = whose.map(|whose| json!({"name": whose.name.text(), "at": whose.at}));
+        let usage = usage.map(Usage::json);
         let weather = (face == DialFace::Weather).then(|| match self.weather.latest() {
             Report::Known(weather) => weather.json(),
             Report::NoPlace => json!("no_place"),
             Report::Unknown => Value::Null,
         });
         let now = self.latest(face);
-        json!({"weather": weather, "agent": agent, "usage": usage, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
+        json!({"weather": weather, "agent": agent, "usage": usage, "account": whose, "compare": compare, "cpu_temperature": now.cpu_temperature, "gpu_temperature": now.gpu_temperature,
             "cpu_load": now.cpu_load, "gpu_load": now.gpu_load, "memory": now.memory,
             "download": now.download, "upload": now.upload,
             "disk": now.disk.map(|disk| json!({"free_gb": disk.free_gb, "free_percent": disk.free_percent}))})
@@ -411,11 +451,16 @@ impl Gauges {
                 faces.insert(name.into(), json!(self.key_png(&pen, &page).ok_or(failed)?));
                 continue;
             }
-            let face: DialFace = serde_json::from_value(json!(name)).map_err(|_| WRONG)?;
+            // "codex_usage:2" is the one of the second account.
+            let (face, account) = match (kind, number, count) {
+                (Some(kind), Some(id), None) => (kind, Some(id.parse().map_err(|_| WRONG)?)),
+                _ => (name, None),
+            };
+            let face: DialFace = serde_json::from_value(json!(face)).map_err(|_| WRONG)?;
             if !face.fits_key() {
                 return Err(WRONG);
             }
-            let reading = self.read(face);
+            let reading = self.read(Shown { face, account });
             let picture = self.key_png(&pen, &reading).ok_or(failed)?;
             faces.insert(name.into(), json!(picture));
             if let Some(calling) = reading.calling() {
@@ -484,13 +529,26 @@ fn glyphs(language: &str) -> &'static [u8] {
         _ => include_bytes!("../assets/dial-glyphs.png"),
     }
 }
-const SHEET: (u32, u32) = (960, 568);
+const SHEET: (u32, u32) = (960, 604);
 const LARGE: (u32, u32) = (60, 96);
 const SMALL: (u32, u32) = (26, 40);
 const WORD: (u32, u32) = (210, 36);
-const SIGNS: [char; 16] = [
-    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '%', '°', '/', '.', '-',
+/// The last three are there only small.
+const SIGNS: [char; 19] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':', '%', '°', '/', '.', '-', 'D', 'H', 'M',
 ];
+/// One for each account of a service, in this order. The same as `HUES` in `app/model.js`.
+const HUES: [[u8; 3]; 6] = [
+    [0xff, 0x9f, 0x43],
+    [0x4a, 0xa8, 0xff],
+    [0xff, 0x6f, 0xb5],
+    [0xa9, 0x8b, 0xff],
+    [0x3f, 0xce, 0x78],
+    [0xe8, 0xd4, 0x4d],
+];
+fn hue(whose: Whose) -> [u8; 3] {
+    HUES[usize::from(whose.at) % HUES.len()]
+}
 
 const PAPER: [u8; 3] = [0x11, 0x10, 0x15];
 const RAIL: [u8; 3] = [0x33, 0x31, 0x3c];
@@ -579,26 +637,47 @@ impl Pen {
                     sketch.counted(count, 44, PAPER);
                 }
             }
-            Reading::Limit(name, weekly, limit) => {
+            Reading::Limit(name, whose, weekly, limit) => {
                 let percent = limit.map(|limit| limit.left);
                 let (ink, color) = left(percent);
                 sketch.ring(percent.unwrap_or(0), color);
-                sketch.word(name as u32, 34, SOFT);
+                sketch.owner(name, whose, 34);
                 let text = percent.map_or("--".into(), |n| format!("{n}%"));
                 sketch.text(&text, LARGE, 120, 60, ink);
                 sketch.word(left_word(weekly) as u32, 146, INK);
                 sketch.resets(limit.and_then(|limit| limit.resets), 186);
             }
-            Reading::Resets(name, usage) => {
-                sketch.word(name as u32, 28, SOFT);
+            Reading::Resets(name, whose, usage) => {
+                sketch.owner(name, whose, 28);
                 for ((word, limit, _), y) in both(usage).into_iter().zip([70, 122]) {
                     sketch.at_left(word as u32, 26, y + 9, SOFT);
-                    sketch.sized(&reset_text(limit), 1.25, (214, 1.0), y, INK);
+                    let from = 26 + sketch.word_cut(word as u32).2 + 8;
+                    sketch.between(&reset_text(limit), 1.25, (from, 214), y, INK);
                 }
                 sketch.word(Word::Resets as u32, 178, SOFT);
             }
-            Reading::Usage(name, usage) => {
+            Reading::Compare(name, weekly, all) => {
                 sketch.word(name as u32, 18, SOFT);
+                let count = all.iter().flatten().count();
+                let (step, by) = if count > 2 { (42, 1.0) } else { (60, 1.25) };
+                if count == 0 {
+                    sketch.text("--", LARGE, 120, 66, INK);
+                }
+                for (at, (whose, limit)) in all.into_iter().flatten().enumerate() {
+                    let y = 54 + at as u32 * step;
+                    let percent = limit.map(|limit| limit.left);
+                    let (ink, color) = left(percent);
+                    sketch.label(whose.name.text(), 27, (26, 0.0), y + 6, 104, hue(whose));
+                    let text = percent.map_or("--".into(), |n| format!("{n}%"));
+                    sketch.sized(&text, by, (214, 1.0), y + 3, ink);
+                    if count < 3 {
+                        sketch.bar_at((26, 188), (y + 53, 8), percent.unwrap_or(0), color);
+                    }
+                }
+                sketch.word(left_word(weekly) as u32, 184, SOFT);
+            }
+            Reading::Usage(name, whose, usage) => {
+                sketch.owner(name, whose, 18);
                 for (word, limit, y) in both(usage) {
                     let percent = limit.map(|limit| limit.left);
                     let (ink, color) = left(percent);
@@ -721,23 +800,53 @@ impl Pen {
                     sketch.counted(count, 178, PAPER);
                 }
             }
-            Reading::Limit(name, weekly, limit) => {
+            Reading::Limit(name, whose, weekly, limit) => {
                 let percent = limit.map(|limit| limit.left);
                 let (ink, color) = left(percent);
-                sketch.large_word(name as u32, 4, SOFT);
+                match whose {
+                    Some(whose) => {
+                        sketch.strip(whose);
+                        sketch.label(whose.name.text(), 42, (120, 0.5), 10, 212, SOFT);
+                    }
+                    None => sketch.large_word(name as u32, 4, SOFT),
+                }
                 sketch.text(&known(percent, "%"), LARGE, 120, 58, ink);
                 sketch.enlarge(sketch.word_cut(left_word(weekly) as u32), 1.5, 140, INK);
                 sketch.bar_at((24, SIDE - 48), (204, 16), percent.unwrap_or(0), color);
             }
-            Reading::Resets(name, usage) => {
-                sketch.titled(name, Word::Resets, 6);
+            Reading::Resets(name, whose, usage) => {
+                sketch.titled(name, whose, Word::Resets, 6);
                 for ((word, limit, _), y) in both(usage).into_iter().zip([82, 154]) {
                     sketch.word_at(word as u32, 1.2, 14, y + 8, SOFT);
-                    sketch.sized(&reset_text(limit), 1.4, (228, 1.0), y, INK);
+                    let wide = sketch.word_cut(word as u32).2 as f32 * 1.2;
+                    sketch.between(&reset_text(limit), 1.4, (14 + wide as u32 + 8, 228), y, INK);
                 }
             }
-            Reading::Usage(name, usage) => {
-                sketch.titled(name, Word::Left, 6);
+            Reading::Compare(name, weekly, all) => {
+                let what = if weekly { Word::Week } else { Word::Session };
+                sketch.titled(name, None, what, 6);
+                let count = all.iter().flatten().count();
+                if count == 0 {
+                    sketch.text("--", LARGE, 120, 82, INK);
+                }
+                let (first, step, by) = if count > 2 {
+                    (62, 58, 1.2)
+                } else {
+                    (66, 80, 1.45)
+                };
+                for (at, (whose, limit)) in all.into_iter().flatten().enumerate() {
+                    let y = first + at as u32 * step;
+                    let percent = limit.map(|limit| limit.left);
+                    let (ink, color) = left(percent);
+                    let size = if count > 2 { 32 } else { 38 };
+                    sketch.label(whose.name.text(), size, (14, 0.0), y + 4, 118, hue(whose));
+                    sketch.sized(&known(percent, "%"), by, (228, 1.0), y, ink);
+                    let bar = if count > 2 { (y + 47, 6) } else { (y + 60, 10) };
+                    sketch.bar_at((14, 212), bar, percent.unwrap_or(0), color);
+                }
+            }
+            Reading::Usage(name, whose, usage) => {
+                sketch.titled(name, whose, Word::Left, 6);
                 for (word, limit, y) in [(66, 0), (146, 1)].map(|(y, at)| {
                     let (word, limit, _) = both(usage)[at];
                     (word, limit, y)
@@ -1035,7 +1144,20 @@ impl Sketch<'_> {
     }
     /// Small digits in another size. `place`: a column, and which part of the text is left of it.
     fn sized(&mut self, text: &str, by: f32, place: (u32, f32), y: u32, color: [u8; 3]) {
-        // Written once in the usual size on a sheet of its own.
+        let (line, first, width) = self.written(text);
+        let ink = |x: u32, y: u32| line.pixels[((y * SIDE + x) * 3) as usize];
+        let left = place.0 as f32 - width as f32 * by * place.1;
+        let at = (left.max(0.0) as u32, y);
+        self.blow_up(|x, y| ink(first + x, y), (width, SMALL.1), by, at, color);
+    }
+    /// At the right end of the room, and only as large as fits in it.
+    fn between(&mut self, text: &str, by: f32, room: (u32, u32), y: u32, color: [u8; 3]) {
+        let fits = by.min((room.1 - room.0) as f32 / self.written(text).2 as f32);
+        let down = (SMALL.1 as f32 * (by - fits) / 2.0) as u32;
+        self.sized(text, fits, (room.1, 1.0), y + down, color);
+    }
+    /// The text in the usual small size on a sheet of its own, where it begins there and its width.
+    fn written(&self, text: &str) -> (Self, u32, u32) {
         let mut line = Sketch {
             sheet: self.sheet,
             pixels: vec![0; (SIDE * SIDE * 3) as usize],
@@ -1045,15 +1167,26 @@ impl Sketch<'_> {
         let used = |x: &u32| (0..SMALL.1).any(|y| ink(*x, y) > 40);
         let first = (0..SIDE).find(used).unwrap_or(0);
         let width = (first..SIDE).rfind(used).unwrap_or(first) + 1 - first;
-        let left = place.0 as f32 - width as f32 * by * place.1;
-        let at = (left.max(0.0) as u32, y);
-        self.blow_up(|x, y| ink(first + x, y), (width, SMALL.1), by, at, color);
+        (line, first, width)
     }
     fn word_at(&mut self, word: u32, by: f32, x: u32, y: u32, color: [u8; 3]) {
         self.enlarge_at(self.word_cut(word), by, (x, y), color);
     }
-    /// For example `Claude 剩餘`, as wide as a key has room for.
-    fn titled(&mut self, name: Word, what: Word, y: u32) {
+    /// For example `Claude 剩餘`, as wide as a key has room for. One of several accounts has its
+    /// own name and colour there.
+    fn titled(&mut self, name: Word, whose: Option<Whose>, what: Word, y: u32) {
+        if let Some(whose) = whose {
+            self.strip(whose);
+            let what = self.word_cut(what as u32);
+            let by = (90.0 / what.2 as f32).min(1.25);
+            let (after, room) = ((what.2 as f32 * by) as u32, SIDE - 28);
+            let text = whose.name.text();
+            let wide = self.label_width(text, 36, room - after - 8);
+            let x = SIDE / 2 - (wide + 8 + after) / 2;
+            self.label(text, 36, (x, 0.0), y + 7, room - after - 8, SOFT);
+            self.enlarge_at(what, by, (x + wide + 8, y + 7), SOFT);
+            return;
+        }
         let (name, left) = (self.word_cut(name as u32), self.word_cut(what as u32));
         let width = name.2 + 8 + left.2;
         let by = ((SIDE - 36) as f32 / width as f32).min(1.5);
@@ -1062,11 +1195,61 @@ impl Sketch<'_> {
         let x = x + ((name.2 + 8) as f32 * by) as u32;
         self.enlarge_at(left, by, (x, y), SOFT);
     }
-    /// For example `18:30 重置`, small enough for the lower end of the round screen.
+    /// At the upper edge of a key, in the colour of the account.
+    fn strip(&mut self, whose: Whose) {
+        for y in 0..10 {
+            for x in 8..SIDE - 8 {
+                self.dot(x, y, hue(whose), 1.0);
+            }
+        }
+    }
+    /// The service on the round screen, or the one of its accounts.
+    fn owner(&mut self, name: Word, whose: Option<Whose>, y: u32) {
+        match whose {
+            Some(whose) => self.label(whose.name.text(), 27, (120, 0.5), y, 108, hue(whose)),
+            None => self.word(name as u32, y, SOFT),
+        }
+    }
+    fn label_width(&self, text: &str, size: i32, most: u32) -> u32 {
+        let wide = hub_win32::text::measure_text_width(text, size, true) + 2;
+        u32::try_from(wide).unwrap_or(0).min(most)
+    }
+    /// A text of the user, which the sheet cannot have. `place` as in [`Sketch::sized`]; what is
+    /// longer than `most` ends with dots.
+    fn label(
+        &mut self,
+        text: &str,
+        size: i32,
+        place: (u32, f32),
+        y: u32,
+        most: u32,
+        color: [u8; 3],
+    ) {
+        let wide = self.label_width(text, size, most);
+        let left = (place.0 as f32 - wide as f32 * place.1).max(0.0) as i32;
+        let mut ink = [0, 0, 0, 255].repeat((SIDE * SIDE) as usize);
+        let rect = (left, y as i32, left + wide as i32, y as i32 + size * 5 / 4);
+        let white = [255; 3];
+        hub_win32::text::draw_text_rgba(&mut ink, SIDE, SIDE, text, size, true, white, rect, false);
+        for (at, pixel) in ink.chunks(4).enumerate().filter(|(_, pixel)| pixel[1] > 0) {
+            let at = at as u32;
+            self.dot(at % SIDE, at / SIDE, color, f32::from(pixel[1]) / 255.0);
+        }
+    }
+    /// For example `3H07M 後重置`, between the two ends of the ring.
     fn resets(&mut self, reset: Option<Reset>, y: u32) {
         let Some(reset) = reset else { return };
-        self.sized(&reset.text(), 0.8, (128, 1.0), y, SOFT);
-        self.word_at(Word::Resets as u32, 0.8, 136, y + 1, SOFT);
+        let text = reset.text();
+        let cut = self.word_cut(Word::ToReset as u32);
+        let width = self.written(&text).2 as f32;
+        let (large, small) = ((74.0 / width).min(0.75), (52.0 / cut.2 as f32).min(0.8));
+        let (wide, after) = (width * large, cut.2 as f32 * small);
+        let left = 120.0 - (wide + 5.0 + after) / 2.0;
+        // Both stand on the same line.
+        let (down, lower) = (31.0 * large, 27.0 * small);
+        self.sized(&text, large, (left as u32, 0.0), y, SOFT);
+        let place = ((left + wide + 5.0) as u32, y + (down - lower) as u32);
+        self.enlarge_at(cut, small, place, SOFT);
     }
     /// The whole round screen.
     fn disc(&mut self, color: [u8; 3]) {
@@ -1139,6 +1322,7 @@ impl Sketch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::accounts::Nick;
 
     fn reader(level: Option<(u8, bool)>) -> Arc<VolumeReader> {
         Arc::new(Box::new(move || level))
@@ -1210,10 +1394,15 @@ mod tests {
         }
     }
 
+    fn whose(name: &str, at: u8) -> Whose {
+        let name = Nick::new(name);
+        Whose { name, at }
+    }
+
     fn agents() -> Vec<Reading> {
         let agent = |doing, count| Some(Agent { doing, count });
         let limit = |left, resets| Some(Limit { left, resets });
-        let time = Some(Reset::Time(20, 48));
+        let time = Some(Reset(6 * 1440 + 23 * 60 + 59));
         let usage = |session, week| Some(Usage { session, week });
         let weather = |sky, now| {
             let (low, high) = (-18, 35);
@@ -1233,17 +1422,43 @@ mod tests {
             Reading::Agent(Word::Codex, agent(Doing::Done, 1)),
             Reading::Calling(Word::Claude, 1),
             Reading::Calling(Word::Codex, 12),
-            Reading::Usage(Word::Claude, None),
-            Reading::Usage(Word::Claude, usage(limit(100, time), limit(100, None))),
-            Reading::Usage(Word::Antigravity, usage(limit(28, time), limit(7, None))),
-            Reading::Limit(Word::Claude, false, None),
-            Reading::Limit(Word::Claude, false, limit(100, time)),
-            Reading::Limit(Word::Codex, true, limit(28, Some(Reset::Date(12, 28)))),
-            Reading::Limit(Word::Antigravity, true, limit(7, time)),
-            Reading::Resets(Word::Codex, None),
+            Reading::Usage(Word::Claude, None, None),
+            Reading::Usage(
+                Word::Claude,
+                None,
+                usage(limit(100, time), limit(100, None)),
+            ),
+            Reading::Usage(
+                Word::Antigravity,
+                None,
+                usage(limit(28, time), limit(7, None)),
+            ),
+            Reading::Limit(Word::Claude, None, false, None),
+            Reading::Limit(Word::Claude, None, false, limit(100, time)),
+            Reading::Limit(
+                Word::Codex,
+                None,
+                true,
+                limit(28, Some(Reset(23 * 60 + 48))),
+            ),
+            Reading::Limit(Word::Antigravity, None, true, limit(7, time)),
+            Reading::Resets(Word::Codex, None, None),
             Reading::Resets(
                 Word::Antigravity,
-                usage(limit(28, time), limit(7, Some(Reset::Date(12, 28)))),
+                None,
+                usage(limit(28, time), limit(7, Some(Reset(23 * 60 + 48)))),
+            ),
+            Reading::Compare(Word::Claude, false, [None; 3]),
+            Reading::Compare(
+                Word::Codex,
+                true,
+                [Some((whose("公司", 0), None)), None, None],
+            ),
+            Reading::Compare(
+                Word::Codex,
+                false,
+                [("公司", 21), ("個人", 64), ("Very long name", 100)]
+                    .map(|(name, left)| Some((whose(name, left / 60), limit(left, time)))),
             ),
             Reading::Disk(None),
             Reading::Disk(Some(Disk {
@@ -1311,6 +1526,12 @@ mod tests {
         assert!(gauges.thread.is_none());
         assert_eq!(gauges.volume(), Reading::Percent(Word::Muted, Some(9)));
         let none = Reading::Degrees(Word::CpuTemperature, None);
-        assert_eq!(gauges.read(DialFace::CpuTemperature), none);
+        assert_eq!(
+            gauges.read(Shown {
+                face: DialFace::CpuTemperature,
+                account: None
+            }),
+            none
+        );
     }
 }

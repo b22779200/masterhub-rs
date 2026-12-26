@@ -23,17 +23,17 @@ const expression = `(async () => {
     if (block.make && blockOf(action).id !== block.id) { if (block.id === 'volume') action.op = { SetPercent: 50 }; else throw Error(block.id); }
     for (const [named, label] of ['', block.short || block.name].entries()) { const at = i * 2 + named; pen.drawImage(await drawFace({ action, label }), at % 10 * 72, Math.floor(at / 10) * 72); }
   }
-  const tongue = document.documentElement.lang, glyphs = document.createElement('canvas'), ink = glyphs.getContext('2d'); glyphs.width = 960; glyphs.height = 568;
-  ink.fillRect(0, 0, 960, 568); Object.assign(ink, { fillStyle: '#fff', textAlign: 'center', textBaseline: 'alphabetic' });
+  const tongue = document.documentElement.lang, glyphs = document.createElement('canvas'), ink = glyphs.getContext('2d'); glyphs.width = 960; glyphs.height = 604;
+  ink.fillRect(0, 0, 960, 604); Object.assign(ink, { fillStyle: '#fff', textAlign: 'center', textBaseline: 'alphabetic' });
   // The digits are the same in every language, because their places are.
   const usual = '"Microsoft JhengHei UI","Noto Sans TC",sans-serif', font = (size, family) => { ink.font = '600 ' + size + 'px ' + family; };
-  [...'0123456789:%°/.-'].forEach((sign, i) => {
-    // A wide sign is made smaller, so that it stays in its place.
-    for (const [cell, top, size, base] of [[60, 0, 80, 77], [26, 96, 32, 127]]) { font(size, usual); const wide = ink.measureText(sign).width, k = Math.min(1, (cell - 4) / wide); ink.save(); ink.translate(i * cell + cell / 2, base); ink.scale(k, k); ink.fillText(sign, 0, 0); ink.restore(); }
+  [...'0123456789:%°/.-DHM'].forEach((sign, i) => {
+    // A wide sign is made smaller, so that it stays in its place. The letters are only ever small, and stay as high as the digits.
+    for (const [cell, top, size, base] of [[60, 0, 80, 77], [26, 96, 32, 127]].slice(i < 16 ? 0 : 1)) { font(size, usual); const wide = ink.measureText(sign).width, k = Math.min(1, (cell - 4) / wide); ink.save(); ink.translate(i * cell + cell / 2, base); ink.scale(k, i < 16 ? k : 1); ink.fillText(sign, 0, 0); ink.restore(); }
   });
   font(26, tongue === 'zh-Hant' ? usual : FONT);
   const LEFT = { 'zh-Hant': '剩餘', 'zh-Hans': '剩余', en: 'left', ja: '残り', de: 'übrig' };
-  ['音量', '靜音', 'CPU 溫度', 'GPU 溫度', 'CPU 使用率', 'GPU 使用率', '記憶體', '亮度', 'CPU', 'GPU', ...[...'日一二三四五六'].map(day => '星期' + day), '下載 KB/s', '下載 MB/s', '上傳 KB/s', '上傳 MB/s', '反重力', '重置', '第幾頁', 'Claude', 'Codex', '執行中', '等您確認', '已完成', '閒置', '沒在執行', '5 小時剩餘', '本週剩餘', '5 小時', '本週', '個對話', '晴', '多雲', '陰', '霧', '毛毛雨', '下雨', '下雪', '雷雨', '天氣', '還沒選城市', '硬碟剩餘 GB', '剩餘'].forEach((word, i) => {
+  ['音量', '靜音', 'CPU 溫度', 'GPU 溫度', 'CPU 使用率', 'GPU 使用率', '記憶體', '亮度', 'CPU', 'GPU', ...[...'日一二三四五六'].map(day => '星期' + day), '下載 KB/s', '下載 MB/s', '上傳 KB/s', '上傳 MB/s', '反重力', '重置', '第幾頁', 'Claude', 'Codex', '執行中', '等您確認', '已完成', '閒置', '沒在執行', '5 小時剩餘', '本週剩餘', '5 小時', '本週', '個對話', '晴', '多雲', '陰', '霧', '毛毛雨', '下雨', '下雪', '雷雨', '天氣', '還沒選城市', '硬碟剩餘 GB', '剩餘', '後重置'].forEach((word, i) => {
     const said = word === '個對話' ? T('{0} 個對話', 2).replace('2', '').trim() : word === '剩餘' ? LEFT[tongue] : T(word), k = Math.min(1, 204 / ink.measureText(said).width);
     if (said === word && !/^(zh|ja)/.test(tongue) && /[\\u3400-\\u9fff]/.test(word)) throw Error('not translated: ' + word);
     ink.save(); ink.translate(i % 4 * 210 + 105, 136 + Math.floor(i / 4) * 36 + 27); ink.scale(k, k); ink.fillText(said, 0, 0); ink.restore();

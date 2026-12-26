@@ -17,7 +17,9 @@ impl<B: ActionBackend> ActionBackend for PlayerBackend<B> {
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
         if !matches!(
             action,
-            ActionKind::SwitchProfile { .. } | ActionKind::KeyPage { .. }
+            ActionKind::SwitchProfile { .. }
+                | ActionKind::KeyPage { .. }
+                | ActionKind::DialPage { .. }
         ) {
             return self.backend.execute(action);
         }

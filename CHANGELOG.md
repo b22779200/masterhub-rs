@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.5] - 2026-12-26
+
+The new functions have been tried with simulated modules, not yet with real ones.
+
+### Added
+- **Several views on the display dial**, up to 10. A knob or roller of another module changes them (clockwise is the next one), or they change by themselves every few seconds. The display dial itself keeps controlling the volume.
+- **Several accounts for AI limits**: every key and every view can show an account of its own, with its name and colour. New screens compare up to three accounts, and accounts can be renamed.
+- **USB port**: mark in the picture which port of the base the cable is in. The base does not report it.
+
+### Changed
+- AI limits show the time that is left until they reset (`5D14H`, `3H07M`, `45M`) instead of a clock time or date.
+
+### Fixed
+- Icons of some styles were drawn over the neighbouring keys, and the small pictures on the action cards ran over their edge.
+
 ## [0.1.0-preview.4] - 2026-12-26
 
 The board builder, the ten icon styles and the new way of talking to the modules have not been tried with real modules yet.

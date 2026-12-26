@@ -69,6 +69,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `PUT /api/brightness/away` | `{"on":true}`，電腦鎖定、關螢幕或睡眠時，裝置的螢幕和燈是否一起關 |
 | `GET /api/ai` | AI 額度：`minutes`、`paces`、`on`、`shown`（每家顯示哪個帳號的 `id`）與 `accounts`（`service`、`id`、`name`、`own`、`state`、`usage`、`at`、`signing_in`）。`id` 為 0 是官方程式原本的帳號。`state` 是 `unknown`、`fine`、`missing`、`signed_out`、`too_old`、`failed`。不回傳資料夾位置 |
 | `PUT /api/ai` | 只改有寫的：`{"minutes":5,"on":{"codex":true},"shown":{"claude":1}}`；`minutes` 要在 `paces` 裡，0 是只在要求時更新。存在設定檔旁的 `ai-accounts.json` |
+| `POST /api/ai/accounts/name` | `{"service","id","name"}`，改帳號的名字；`id` 為 0 也可以；名字 1 到 40 字 |
 | `POST /api/ai/refresh` | 馬上再問一次；15 秒內問過的不重複，反重力是 2 分鐘 |
 | `POST /api/ai/accounts` | `{"service","name","folder"}`，加入帳號，回傳另有 `added`；`folder` 可不填，填了就用那個已經登入的資料夾 |
 | `POST /api/ai/accounts/sign-in`、`remove` | `{"service","id"}`。登入會打開官方程式的視窗，15 分鐘沒完成或引擎關閉就收掉；移除自己建立的帳號會先登出再刪掉它的資料夾（在 `ai-accounts/`，裡面有 `masterhub-account.txt` 標記、而且不是連結才刪），使用者指定的資料夾不動 |
@@ -77,7 +78,8 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/live-state` | 音量、最高溫度、計時器與正在播放的歌，供頁面預覽 |
 | `POST /api/timers/toggle`、`reset` | 頁面上操作計時器：`model`、`control_index`，`toggle` 另有 `seconds`、`mode`（`countdown`、`pomodoro`、`stopwatch`）、`flash_seconds` |
 | `POST /api/knob-mode` | `{"model","control_index","mode"}`，換旋鈕的用途；沒有這種用途是 `404` |
-| `GET /api/key-faces/<名稱,名稱>` | 按鍵數值的圖，和送到裝置的相同；一次最多 15 個。Claude Code 或 Codex 等人確認時，另外有名稱後面加 `!` 的那張，兩張每 0.7 秒輪流 |
+| `GET /api/key-faces/<名稱,名稱>` | 按鍵數值的圖，和送到裝置的相同；一次最多 15 個。Claude Code 或 Codex 等人確認時，另外有名稱後面加 `!` 的那張，兩張每 0.7 秒輪流。額度的名稱後面可以加 `:<帳號 id>`，例如 `codex_usage:2`；沒有加就用 `shown` 的帳號 |
+| `POST /api/dial-page` | `{"page":2}`，螢幕旋鈕換到第幾個畫面（從 0 數）；沒有那個畫面是 404 |
 | `POST /api/apps/icon` | `{"program","side"}`，程式自己的圖示：`{"available","png"}` |
 | `GET /api/backup/export`、`POST /api/backup/restore` | 完整備份（設定、圖片、拼圖牆與 SHA-256）；還原會取代現在的設定，內容最大 36 MB |
 | `GET /api/history`、`POST /api/history/restore` | 自動留下的最近 10 份設定：`states`（`time`、`same` 等）；`{"time":…}` 退回。存在設定檔旁的 `history` 資料夾 |
@@ -207,16 +209,16 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 `GET /api/activity` 回傳 `events`（新的在前）、`volume`（`{"percent","muted"}` 或 `null`）與 `panels`。每筆 `events` 有 `number`、`model`、`control_index`、`kind`（`press`、`turn`、`slide`）、`value`、`label`、`text`、`ok`、`ago_ms`。只留在記憶體，不寫入檔案，也不進診斷報告。
 
-`readings` 是螢幕旋鈕正在用的電腦數值（`cpu_temperature`、`gpu_temperature`、`cpu_load`、`gpu_load`、`memory`，讀不到是 `null`）；這一組沒有設定 `dial` 時整個是 `null`。
+`readings` 是螢幕旋鈕正在用的電腦數值（`cpu_temperature`、`gpu_temperature`、`cpu_load`、`gpu_load`、`memory`，讀不到是 `null`）；這一組沒有設定 `dial` 時整個是 `null`。`dial_page` 是現在的第幾個畫面，`dial_readings` 是每個畫面各自的數值。
 
 ## 設定檔裡的其他欄位
 
 都可以省略，舊設定不必遷移。
 
 - 綁定：`mode`（旋鈕的第幾種用途，0 到 3）、`style`（`icon`、`back` 六位十六進位、`size`、`place`）、`picture`、`moved_picture`、`hide_name`；`gesture` 另有 `long_press`、`double_press`、`hold_increase`、`hold_decrease`。
-- 設定頁：`page_of`（是哪一組的後續頁面）、`back_to_first`、`key_faces`（`[{"slot","face"}]`）、`resting`（`{"seconds","faces"}`）、`dial`、`marquee_speed`、`lights`。
-- 最外層：`picture_turns`（`[{"model","turns"}]`，每個機型的圖片多轉幾個 90 度）、`snippets`、`panels`（使用者自己存的面板 `[{"id","name","bindings","key_faces"}]`，最多 30 個，只能有 15 鍵螢幕的設定；匯出和匯入都不帶）。
-- 動作：`alternate`（`first`、`second`）、`key_page`（`go` 為 `next`、`previous`、`first`）、`timer`、`type_text`、`screens_off`，以及 `audio` 的 `SwapDefaultOutput`。
+- 設定頁：`page_of`（是哪一組的後續頁面）、`back_to_first`、`key_faces`（`[{"slot","face","account"}]`，`account` 是額度帳號的 `id`，可省略）、`resting`（`{"seconds","faces"}`）、`dial`、`dial_account`、`dial_more`（後面的畫面 `[{"face","account"}]`，連 `dial` 最多 10 個）、`dial_seconds`（自動換下一個，3 到 3600 秒，省略是不自動換）、`marquee_speed`、`lights`。
+- 最外層：`picture_turns`（`[{"model","turns"}]`，每個機型的圖片多轉幾個 90 度）、`snippets`、`panels`（使用者自己存的面板 `[{"id","name","bindings","key_faces"}]`，最多 30 個，只能有 15 鍵螢幕的設定；匯出和匯入都不帶）、`usb_port`（使用者標記的 USB 孔，`U1` 到 `U4`；匯入時不帶）。
+- 動作：`alternate`（`first`、`second`）、`key_page`（`go` 為 `next`、`previous`、`first`）、`dial_page`（`go` 同上，換螢幕旋鈕的畫面）、`timer`、`type_text`、`screens_off`，以及 `audio` 的 `SwapDefaultOutput`。
 
 ## 外掛清單檢查
 

@@ -42,6 +42,9 @@ fn page(id: &str, process: Option<&str>) -> Profile {
         bindings: vec![],
         lights: vec![],
         dial: None,
+        dial_account: None,
+        dial_more: Vec::new(),
+        dial_seconds: None,
         marquee_speed: None,
         key_faces: Vec::new(),
         resting: None,
@@ -633,4 +636,78 @@ fn only_possible_arrangements_are_kept_and_old_settings_still_load() {
     cfg.boards.push(good);
     let saved = serde_json::to_string(&cfg).unwrap();
     assert_eq!(serde_json::from_str::<AppConfig>(&saved).unwrap(), cfg);
+}
+
+#[test]
+fn a_knob_turns_what_the_screen_dial_shows() {
+    use hub_actions::PageStep;
+    let page = |raw: serde_json::Value| -> Profile {
+        let mut all = serde_json::json!({"id": "default", "name": "", "bindings": [
+            {"model": "M003K", "control_index": 0, "label": "", "action": {"type": "dial_page", "go": "next"}}]});
+        let more = raw.as_object().unwrap().clone();
+        all.as_object_mut().unwrap().extend(more);
+        serde_json::from_value(all).unwrap()
+    };
+    let mut config = AppConfig::default_starter();
+    let faces = serde_json::json!({"dial": "clock", "dial_more": [{"face": "codex_usage", "account": 2}, {"face": "weather"}]});
+    config.profiles = vec![page(faces)];
+    let saved = serde_json::to_string(&config).unwrap();
+    assert!(
+        saved.contains(r#"{"face":"codex_usage","account":2}"#) && !saved.contains("dial_seconds")
+    );
+    let knob = ControlId {
+        device_id: "k".into(),
+        model: ModuleModel::M003K,
+        index: 0,
+    };
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    let now = Instant::now();
+    let mut turn = |gesture| {
+        let told = flow.handle_gesture(&knob, gesture);
+        (told.is_ok(), flow.dial_page(now))
+    };
+    let seen = [
+        Gesture::Increase,
+        Gesture::Increase,
+        Gesture::Increase,
+        Gesture::Decrease,
+    ]
+    .map(&mut turn);
+    assert_eq!(seen, [(true, 1), (true, 2), (true, 0), (true, 2)]);
+    assert!(flow.backend().executed.is_empty());
+
+    // By themselves, beginning with the one that somebody has turned to.
+    config.profiles[0].dial_seconds = Some(5);
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    assert!(flow.show_dial_page(2) && !flow.show_dial_page(3));
+    let now = Instant::now();
+    let after = |seconds| flow.dial_page(now + Duration::from_secs(seconds));
+    assert_eq!([0, 4, 6, 11, 16].map(after), [2, 2, 0, 1, 2]);
+    let go = ActionKind::DialPage {
+        go: PageStep::First,
+    };
+    flow.change_page(&go).unwrap();
+    assert_eq!(flow.dial_page(Instant::now()), 0);
+
+    // The accounts stay on this computer.
+    let shared = config.export_sanitized();
+    assert_eq!(shared.profiles[0].dial_more[0].account, None);
+    for (raw, good) in [
+        (serde_json::json!({}), true),
+        (
+            serde_json::json!({"dial": "clock", "dial_seconds": 3}),
+            true,
+        ),
+        (
+            serde_json::json!({"dial": "clock", "dial_seconds": 2}),
+            false,
+        ),
+        (serde_json::json!({"dial_more": [{"face": "clock"}]}), false),
+    ] {
+        assert_eq!(page(raw).dial_is_possible(), good);
+    }
+    // With one thing to show there is nothing to turn.
+    config.profiles = vec![page(serde_json::json!({"dial": "clock"}))];
+    let mut flow = FlowDispatcher::new(config, RecordingBackend::default());
+    assert!(flow.handle_gesture(&knob, Gesture::Increase).is_err());
 }

@@ -20,7 +20,7 @@ use hub_display::{
 };
 use hub_flow::{
     AppConfig, Binding, BindingAction, BoardSeat, DialFace, FaceStyle, FlowDispatcher, Gesture,
-    KeyFace, Light, MarqueeSpeed, NamePlace, NameSize, PictureTurn, Profile, Resting,
+    KeyFace, Light, MarqueeSpeed, NamePlace, NameSize, PictureTurn, Profile, Resting, Shown,
 };
 use hub_hal::{display_size, DeviceCommand, DeviceDescriptor, HidTransport, ModuleModel};
 use hub_modules::ControlId;
@@ -36,7 +36,7 @@ use std::{fs, io};
 
 /// The blocks of `app/model.js` in the order of the built-in pictures, with their short names.
 /// `tests/console.rs` compares both lists.
-pub const BLOCKS: [(&str, &str); 46] = [
+pub const BLOCKS: [(&str, &str); 48] = [
     ("play", "播放"),
     ("next", "下一首"),
     ("prev", "上一首"),
@@ -82,6 +82,8 @@ pub const BLOCKS: [(&str, &str); 46] = [
     ("swap-output", "喇叭耳機"),
     ("alternate", "輪流"),
     ("screens-off", "關螢幕"),
+    ("dial-next", "下個畫面"),
+    ("dial-prev", "上個畫面"),
     ("other", "其他動作"),
 ];
 /// Made by `scripts/draw-default-faces.mjs`: for every block one picture without its name and one with it.
@@ -150,6 +152,10 @@ pub fn block_of(action: &BindingAction) -> &'static str {
                 PageStep::Next => "page-next",
                 PageStep::Previous => "page-prev",
                 PageStep::First => "page-first",
+            },
+            ActionKind::DialPage { go } => match go {
+                PageStep::Next | PageStep::First => "dial-next",
+                PageStep::Previous => "dial-prev",
             },
             ActionKind::LaunchApp { .. } => "launch_app",
             ActionKind::SetBrightness { .. } => "set_brightness",
@@ -259,6 +265,14 @@ pub fn moved_face(page: &Profile, gesture: Gesture) -> Option<Binding> {
         bindings.find(|b| b.model == ModuleModel::M131E && b.gesture == gesture)
     };
     let face = page.face(&ModuleModel::M131E, 0)?;
+    let turned = own(Some(gesture)).or_else(|| own(None))?;
+    // What it brings is already the answer.
+    if matches!(
+        turned.action,
+        BindingAction::Single(ActionKind::DialPage { .. })
+    ) {
+        return None;
+    }
     let (mut shown, named) = match own(Some(gesture)) {
         Some(binding) => (binding.clone(), !std::ptr::eq(binding, face)),
         None if gesture.is_held() => return None,
@@ -642,7 +656,9 @@ struct Wishes {
     page: String,
     /// Which page of it is in use, and how many there are.
     number: (u8, u8),
-    dial: Option<DialFace>,
+    dial: Option<Shown>,
+    /// The others that take turns with it: they are kept fresh, so that turning shows them at once.
+    dial_others: Vec<Shown>,
     marquee_speed: MarqueeSpeed,
     /// For each of [`GESTURES`], what the dial shows as a number.
     levels: [Option<Word>; 5],
@@ -677,10 +693,14 @@ impl Wishes {
             }
             page => page.and_then(|p| moved_face(p, gesture)),
         };
+        let mut dial_others = page.map(Profile::dial_pages).unwrap_or_default();
+        let at = dispatcher.dial_page(Instant::now());
+        let dial = (at < dial_others.len()).then(|| dial_others.remove(at));
         Self {
             page: dispatcher.active_set().into(),
             number: dispatcher.page_number(),
-            dial: page.and_then(|p| p.dial),
+            dial,
+            dial_others,
             marquee_speed: page.and_then(|p| p.marquee_speed).unwrap_or_default(),
             levels: GESTURES.map(|gesture| page.and_then(|p| level_of(p, gesture))),
             screens: SCREENS.iter().map(on).collect(),
@@ -1391,13 +1411,19 @@ impl<T: HidTransport> Keeper<T> {
         // The number comes a moment after the movement. No other picture is worth sending for that.
         let soon = word.is_some() && level.is_none() && !self.gauges.simulated();
         let moved = moved.and_then(|at| wishes.moved[at].clone());
-        let show_now_playing = moved.is_none() && wishes.dial == Some(DialFace::NowPlaying);
+        let show_now_playing = moved.is_none()
+            && wishes
+                .dial
+                .is_some_and(|dial| dial.face == DialFace::NowPlaying);
         let reading = match (word, level) {
             (Some(word), Some(_)) => Some(Reading::Percent(word, level)),
             _ if moved.is_some() && !soon => None,
             _ if show_now_playing => None,
-            _ => wishes.dial.map(|face| self.gauges.read(face)),
+            _ => wishes.dial.map(|shown| self.gauges.read(shown)),
         };
+        for shown in &wishes.dial_others {
+            self.gauges.read(*shown);
+        }
         if let Some(face) = moved.filter(|_| !soon) {
             for (model, keys) in SCREENS.iter().zip(&mut wanted) {
                 if *model == ModuleModel::M131E {
@@ -1456,7 +1482,10 @@ impl<T: HidTransport> Keeper<T> {
                         let (number, count) = wishes.number;
                         *source = Source::KeyReading(match one.face {
                             DialFace::PageNumber => Reading::Page(number, count),
-                            face => self.gauges.read(face),
+                            face => self.gauges.read(Shown {
+                                face,
+                                account: one.account,
+                            }),
                         });
                     }
                     None if resting.is_some() => *source = Source::Blank,
@@ -2470,6 +2499,7 @@ mod tests {
         let slot = |slot| KeyFace {
             slot,
             face: DialFace::Claude,
+            account: None,
         };
         bench.config.profiles[0].key_faces = vec![slot(3)];
         let agent = |doing| Agent { doing, count: 1 };
@@ -2498,7 +2528,11 @@ mod tests {
     #[test]
     fn keys_show_values_always_or_while_nobody_uses_them() {
         let mut bench = Bench::new();
-        let face = |slot, face| KeyFace { slot, face };
+        let face = |slot, face| KeyFace {
+            slot,
+            face,
+            account: None,
+        };
         bench.bind(3, "播放", play());
         bench.config.profiles[0].key_faces = vec![face(3, DialFace::Volume)];
         assert_eq!(bench.after(0), ALL);

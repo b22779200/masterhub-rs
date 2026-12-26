@@ -71,6 +71,8 @@ The console finds out which modules are connected, where they sit on the base an
 - **Turn**: press “Rotate” under “Board builder” → “By hand”, or the round arrow at the lower right corner of the module. It only turns to directions that fit. If it does not fit where it is, it moves to the nearest free place and tells you.
 - **Keyboard**: press Enter on a module beside the base, choose a place with the arrow keys and press Enter again; Esc cancels. For a module on the base, choose it under “Board builder” → “By hand”: Enter moves, R turns, Delete takes it down. R also works while choosing a place.
 
+**Which port the USB cable is in**: the base does not report it, so you mark it once. In the board builder, click the port in the picture or choose it below. It lights up and is remembered. Click the new port when you change it, or the same one again to remove the mark.
+
 One base cannot hold all modules. If something is in the way, the page explains why and offers to swap. The base can lie or stand; the modules turn with it.
 
 A module fits only where the contacts meet, so not every place and direction works. The places of the contacts come from the data of cmh-sdk; if your base differs, the real one is right. The picture only offers places that lie fully on the base. If a real module hangs over the edge, it is drawn at the nearest place and you are told. The numbers of knobs, rollers and faders belong to the module: turning it changes neither numbers nor settings.
@@ -145,8 +147,17 @@ The CPU temperature is the one that Windows gives for the mainboard, not for eac
 - **The song that is playing**: cover and title; long titles scroll, at a speed that you choose. Without music, the icon of the action is shown.
 - **Weather**: choose a place first; nothing goes online before that. While something shows the weather, it asks about every 20 minutes and sends only the rough coordinates of that place. Source: Open-Meteo.com (CC BY 4.0). “Do not fetch the weather” stops it.
 - **Claude Code and Codex**: working, waiting for you, done, idle or not running. Only the status that these programs leave on the computer is read, never the chats, and their settings are not changed. While one waits for you, the key or dial flashes orange until you answer.
-- **AI limits**: what is left of the 5 hours and of the week for Claude, Codex and Antigravity, also both together. The number is **what is left**: orange from 30%, red from 10%. The dial also says when it resets. “Reset times” has one line for each limit, with the time within a day and the date after that. The limits are asked from the official program of each service (Claude Code, Codex CLI, Antigravity CLI), which has to be installed and signed in. The page “AI limits” lets you sign in, add another account, choose which account is shown, switch off what you do not use, and set the interval: 1 to 60 minutes or only when you press the button; Antigravity at most every 2 minutes and with one account for now. You sign in inside the official program; this program neither sees nor stores passwords or credentials. After a failure the last number stays, and the page says when it was updated; once a limit has reset, “--” is shown instead of an old number.
+- **AI limits**: what is left of the 5 hours and of the week for Claude, Codex and Antigravity, also both together. The number is **what is left**: orange from 30%, red from 10%. The dial also says how long until it resets. “Time to reset” has one line for each limit: `5D14H` is 5 days and 14 hours, `3H07M` is 3 hours and 7 minutes, `45M` is 45 minutes. The limits are asked from the official program of each service (Claude Code, Codex CLI, Antigravity CLI), which has to be installed and signed in. The page “AI limits” lets you sign in, add another account, choose which account is shown, switch off what you do not use, and set the interval: 1 to 60 minutes or only when you press the button; Antigravity at most every 2 minutes and with one account for now. You sign in inside the official program; this program neither sees nor stores passwords or credentials. After a failure the last number stays, and the page says when it was updated; once a limit has reset, “--” is shown instead of an old number.
+- **Several accounts**: after a second account is added under “AI limits”, every key and every view of the display dial can show an account of its own under “Which account?”. Without a choice they follow the page “AI limits”. Each account has a name and a colour. You can rename it on that page; up to eight letters are easiest to read. “5 h, all accounts” and “week, all accounts” show up to three at once.
 - **Free disk space**: of the drive with Windows, in GB.
+
+### Several views on the display dial
+
+After the first choice, “Add a view” adds another one, up to 10. You can change their order.
+
+- **With a knob or roller**: click it and choose “Use it to change what the display dial shows”. Clockwise is the next view, counter-clockwise the previous one, and the last is followed by the first. The display dial itself can still control the volume.
+- **By itself**: choose every how many seconds (3 to 60) the next one comes, or “Do not change by itself”. After you turn to a view, the time starts again there.
+- A key can do it too; the actions are under “More”.
 
 ### Values on keys, and the idle screen
 
