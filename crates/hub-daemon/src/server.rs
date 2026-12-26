@@ -738,7 +738,7 @@ impl Server {
             || request
                 .origin
                 .as_deref()
-                .is_some_and(|o| !allowed_origin(o))
+                .is_some_and(|o| !o.strip_prefix("http://").is_some_and(allowed_host))
         {
             return respond(
                 stream,
@@ -1986,20 +1986,6 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     })
 }
 
-fn allowed_origin(origin: &str) -> bool {
-    let Some(authority) = origin
-        .strip_prefix("http://")
-        .or_else(|| origin.strip_prefix("https://"))
-    else {
-        return false;
-    };
-    let (host, port) = authority
-        .split_once(':')
-        .map_or((authority, None), |(h, p)| (h, Some(p)));
-    matches!(host, "localhost" | "127.0.0.1")
-        && port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n > 0))
-}
-
 struct Request {
     method: String,
     path: String,
@@ -2119,7 +2105,7 @@ fn respond(
     let connection = if keep { "keep-alive" } else { "close" };
     let cors = origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")).unwrap_or_default();
     // In one piece, so that the end does not wait for the other side to confirm the beginning.
-    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:*; style-src 'self'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
+    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
     answer.extend_from_slice(body);
     stream.write_all(&answer)
 }

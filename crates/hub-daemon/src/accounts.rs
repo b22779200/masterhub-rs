@@ -24,6 +24,12 @@ const PATIENCE: Duration = Duration::from_secs(8);
 const ANSWER: Duration = Duration::from_secs(30);
 /// Asked by hand, not more often than this.
 const BY_HAND: Duration = Duration::from_secs(15);
+/// How long the user may take to sign in.
+const SIGN_IN: Duration = Duration::from_secs(15 * 60);
+/// What a program says about the time can be a little old already.
+const LATE: u64 = 2 * 3600 * 1000;
+/// Marks a folder that was made here.
+const OURS: &str = "masterhub-account.txt";
 const HOUR: Duration = Duration::from_secs(3600);
 /// Older than this says nothing any more, in milliseconds.
 const OLD: u64 = 24 * 3600 * 1000;
@@ -237,8 +243,10 @@ fn moment_of(text: &str, now: u64) -> Option<u64> {
         return None;
     }
     let hour = hour % 12 + if afternoon { 12 } else { 0 };
-    // The next moment at which the clock shows this. It is searched because clocks are changed.
-    let first = now - now % MINUTE;
+    // The moment at which the clock shows this, which may just be over. It is searched because
+    // clocks are changed.
+    let first = now.saturating_sub(LATE);
+    let first = first - first % MINUTE;
     let shows = |at: &u64| clock_at(*at).is_some_and(|clock| clock.minute == minute);
     let first = (0..60).map(|n| first + n * MINUTE).find(shows)?;
     (0..24 * 9).map(|n| first + n * 60 * MINUTE).find(|at| {
@@ -768,12 +776,31 @@ impl Inner {
         let own = || self.own_folder(account);
         Some(account.folder.clone().unwrap_or_else(own))
     }
+    fn all_folders(&self) -> PathBuf {
+        self.path.with_file_name("ai-accounts")
+    }
+    /// Makes the folder of a new account and marks it as ours.
+    fn make_folder(&self, account: &Account) -> std::io::Result<()> {
+        fs::create_dir_all(self.all_folders())?;
+        let folder = self.own_folder(account);
+        // Not one that is there already, whoever made it.
+        fs::create_dir(&folder)?;
+        fs::write(folder.join(OURS), mark_of(account))
+    }
+    /// The folder of an account if it was made here and nothing leads somewhere else.
+    fn made_here(&self, account: &Account) -> Option<PathBuf> {
+        let folder = self.own_folder(account);
+        let mark = folder.join(OURS);
+        let real = is_real(&self.all_folders()) && is_real(&folder) && is_real(&mark);
+        let ours = real && fs::read_to_string(mark).is_ok_and(|text| text == mark_of(account));
+        ours.then_some(folder)
+    }
     fn own_folder(&self, account: &Account) -> PathBuf {
         let name = format!("{}-{}", account.service.name(), account.id);
-        self.path.with_file_name("ai-accounts").join(name)
+        self.all_folders().join(name)
     }
     fn call(&self, account: &Account) -> Option<Call> {
-        let place = self.path.with_file_name("ai-accounts").join("empty");
+        let place = self.all_folders().join("empty");
         fs::create_dir_all(&place).ok()?;
         let program = program(account.service)?;
         let folder = self.folder(account);
@@ -784,6 +811,15 @@ impl Inner {
             &place,
         ))
     }
+}
+
+fn mark_of(account: &Account) -> String {
+    let (service, id) = (account.service.name(), account.id);
+    format!("MasterHUB made this folder for the account {service}-{id} and removes it with it.\n")
+}
+/// Whether it is there and no link of any kind.
+fn is_real(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|about| !about.file_type().is_symlink())
 }
 
 pub(crate) struct Accounts {
@@ -904,8 +940,12 @@ impl Accounts {
     /// Asks again without waiting, unless that has just been done.
     pub fn refresh(&self) -> ApiResult {
         let mut inner = lock(&self.inner);
-        for (_, known) in &mut inner.known {
-            known.at_once |= known.tried.is_none_or(|at| at.elapsed() >= BY_HAND);
+        for ((service, _), known) in &mut inner.known {
+            let pause = match service {
+                Antigravity => Duration::from_secs(AGY_PACE * 60),
+                _ => BY_HAND,
+            };
+            known.at_once |= known.tried.is_none_or(|at| at.elapsed() >= pause);
         }
         drop(inner);
         Ok(self.describe())
@@ -933,15 +973,23 @@ impl Accounts {
         if folder.is_some() && settings.accounts.iter().any(|a| a.folder == folder) {
             return Err((409, "這個資料夾已經加過了"));
         }
-        let id = settings.next_id;
-        settings.next_id += 1;
-        let (name, folder) = (name.to_owned(), folder);
-        settings.accounts.push(Account {
+        let mut account = Account {
             service,
-            id,
-            name,
+            id: settings.next_id,
+            name: name.to_owned(),
             folder,
-        });
+        };
+        if account.folder.is_none() {
+            // A number whose folder is there already belongs to something else.
+            while fs::symlink_metadata(inner.own_folder(&account)).is_ok() {
+                account.id += 1;
+            }
+            let made = inner.make_folder(&account);
+            made.map_err(|_| (500, "設定沒有存成功，請確認磁碟還有空間"))?;
+        }
+        let id = account.id;
+        settings.next_id = id + 1;
+        settings.accounts.push(account);
         inner.change(settings)?;
         drop(inner);
         let mut all = self.describe();
@@ -959,17 +1007,23 @@ impl Accounts {
         }
         let call = inner.call(&account);
         let call = call.ok_or((422, "這台電腦還沒安裝這家的官方程式"))?;
-        if let Some(folder) = inner.folder(&account) {
-            fs::create_dir_all(folder).map_err(|_| (500, "設定沒有存成功，請確認磁碟還有空間"))?;
-        }
         let window = call.helper(account.service.login()).show();
         let mut window = window.map_err(|_| (500, "登入視窗打不開，請再試一次"))?;
         let key = (account.service, account.id);
         inner.signing_in = Some(key);
         drop(inner);
-        let inner = Arc::clone(&self.inner);
+        let (inner, stop) = (Arc::clone(&self.inner), Arc::clone(&self.stop));
         std::thread::spawn(move || {
-            let _ = window.wait();
+            let begun = Instant::now();
+            while matches!(window.try_wait(), Ok(None)) {
+                if stop.load(Ordering::Acquire) || begun.elapsed() > SIGN_IN {
+                    // Only the program itself: the browser that it opened is the user's.
+                    let _ = window.kill();
+                    let _ = window.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             let mut inner = lock(&inner);
             inner.signing_in = None;
             let known = inner.known(key.0, key.1);
@@ -994,11 +1048,12 @@ impl Accounts {
         settings.tidy();
         inner.change(settings)?;
         inner.known.retain(|(other, _)| *other != key);
-        if account.folder.is_none() {
-            let (folder, call) = (inner.own_folder(&account), inner.call(&account));
+        let ours = account.folder.is_none().then(|| inner.made_here(&account));
+        if let Some(folder) = ours.flatten() {
+            let call = inner.call(&account);
             let may_ask = self.computer && !self.simulated;
             std::thread::spawn(move || {
-                if let Some(call) = call.filter(|_| may_ask && folder.is_dir()) {
+                if let Some(call) = call.filter(|_| may_ask) {
                     let never = AtomicBool::new(false);
                     let _ = call.read(account.service.logout(), &never);
                 }
@@ -1339,7 +1394,7 @@ mod tests {
         let added = add(json!({"service": "claude", "name": "home"})).unwrap()["added"].clone();
         let own = folder.join("ai-accounts").join(format!("claude-{added}"));
         assert!(accounts.folders(Claude).contains(&own));
-        fs::create_dir_all(&own).unwrap();
+        assert!(own.is_dir());
         let choose = json!({"shown": {"claude": added}, "minutes": 15});
         assert_eq!(
             accounts.configure(&say(choose)).unwrap()["shown"]["claude"],
@@ -1384,6 +1439,81 @@ mod tests {
         drop(accounts);
         fs::remove_dir_all(folder).unwrap();
     }
+    #[test]
+    fn only_folders_that_were_made_here_are_removed() {
+        let folder = folder("ours");
+        let accounts = open(&folder, false);
+        let all = folder.join("ai-accounts");
+        let foreign = all.join("claude-1");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::write(foreign.join("own.txt"), "x").unwrap();
+        // The number of a folder that was there before is not used.
+        assert_eq!(add_id(&accounts), 2);
+        let remove = |id: u64| {
+            let one = say(json!({"service": "claude", "id": id}));
+            accounts.remove(&one).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        // Without the mark it is left alone.
+        fs::remove_file(all.join("claude-2").join(OURS)).unwrap();
+        remove(2);
+        assert!(all.join("claude-2").is_dir());
+        // The same when the folder with all of them leads somewhere else.
+        assert_eq!(add_id(&accounts), 3);
+        let elsewhere = folder.join("elsewhere");
+        fs::rename(&all, &elsewhere).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/d", "/c", "mklink", "/J"])
+                .args([&all, &elsewhere])
+                .output();
+            assert!(made.unwrap().status.success());
+            assert!(all.join("claude-3").join(OURS).exists());
+        }
+        remove(3);
+        assert!(elsewhere.join("claude-3").is_dir());
+        assert!(elsewhere.join("claude-1").join("own.txt").exists());
+        drop(accounts);
+        let _ = fs::remove_dir(&all);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_reset_that_is_just_over_is_not_tomorrow() {
+        let now = moment_of("4pm", NOW).unwrap();
+        let clock = clock_at(now).unwrap();
+        let earlier = [
+            "3:59pm",
+            &format!("Dec {}, 3:59pm (Asia/Taipei)", clock.day),
+        ]
+        .map(|text| moment_of(text, now));
+        assert_eq!(earlier, [Some(now - 60_000); 2]);
+        let old = claude_answer("Current session: 100% used, resets 3:59pm", now).unwrap();
+        assert_eq!(old.at(now), None);
+        assert_eq!(moment_of("8:59pm", now), Some(now + 299 * 60_000));
+    }
+
+    #[test]
+    fn antigravity_is_asked_by_hand_every_two_minutes_at_most() {
+        let folder = folder("by-hand");
+        let accounts = open(&folder, false);
+        accounts.describe();
+        let ago = |seconds: u64| Instant::now().checked_sub(Duration::from_secs(seconds));
+        for (_, known) in &mut lock(&accounts.inner).known {
+            known.tried = ago(20);
+        }
+        accounts.refresh().unwrap();
+        let at_once = |service| lock(&accounts.inner).known(service, USUAL).at_once;
+        assert_eq!(
+            [Claude, Codex, Antigravity].map(at_once),
+            [true, true, false]
+        );
+        drop(accounts);
+        let _ = fs::remove_dir_all(folder);
+    }
+
     fn add_id(accounts: &Accounts) -> u64 {
         let added = accounts.add(&say(json!({"service": "claude", "name": "next"})));
         added.unwrap()["added"].as_u64().unwrap()

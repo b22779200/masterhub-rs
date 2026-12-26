@@ -1592,6 +1592,8 @@ fn origin_host_and_http_bounds_are_enforced() {
         "http://localhost.evil.example",
         "http://127.0.0.1@evil.example",
         "http://localhost:3000/path",
+        "http://localhost:3000",
+        "http://127.0.0.1",
     ] {
         assert!(f
             .raw(format!(
@@ -1603,10 +1605,10 @@ fn origin_host_and_http_bounds_are_enforced() {
         .raw("GET /api/config HTTP/1.1\r\nHost: evil.example\r\n\r\n".into())
         .starts_with("HTTP/1.1 403"));
     let cors = f.raw(format!(
-        "OPTIONS /api/config HTTP/1.1\r\nHost: {host}\r\nOrigin: http://localhost:3000\r\n\r\n"
+        "OPTIONS /api/config HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n"
     ));
     assert!(cors.starts_with("HTTP/1.1 204"));
-    assert!(cors.contains("Access-Control-Allow-Origin: http://localhost:3000\r\n"));
+    assert!(cors.contains(&format!("Access-Control-Allow-Origin: http://{host}\r\n")));
     assert!(f
         .raw(format!(
             "PUT /api/config HTTP/1.1\r\nHost: {host}\r\nContent-Length: 262145\r\n\r\n"
