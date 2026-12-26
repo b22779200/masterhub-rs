@@ -44,7 +44,7 @@ async function take(language, port) {
       writeFileSync(file, bytes); console.log(`${file}: ${bytes.length} bytes`);
     };
 
-    await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1.5, mobile: false });
     await until('the picture of the device', () => run(`!!document.querySelector('#deckbox svg') && document.querySelector('#signal').classList.contains('ok')`));
     await run('document.fonts.ready.then(() => true)');
 
