@@ -1,7 +1,7 @@
 //! Sequence playback with immediate cancellation.
 
 use crate::{ActionSequence, MacroError, SequenceStep};
-use hub_actions::{ActionBackend, ActionKind, InputStep, MouseButton};
+use hub_actions::{ActionBackend, ActionError, ActionKind, InputStep, MouseButton};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -79,6 +79,8 @@ pub enum RunStatus {
     Failed {
         step_index: usize,
         message: String,
+        /// Whether the message is meant for people.
+        told: bool,
     },
 }
 
@@ -244,6 +246,7 @@ impl<W: Waiter> SequenceRunner<W> {
                         summary.status = RunStatus::Failed {
                             step_index,
                             message: error.to_string(),
+                            told: matches!(error, ActionError::Told(_)),
                         };
                         break;
                     }
@@ -253,6 +256,7 @@ impl<W: Waiter> SequenceRunner<W> {
                     summary.status = RunStatus::Failed {
                         step_index,
                         message: MacroError::NoSuchPart.to_string(),
+                        told: false,
                     };
                     break;
                 }
@@ -265,6 +269,7 @@ impl<W: Waiter> SequenceRunner<W> {
                         summary.status = RunStatus::Failed {
                             step_index,
                             message: error.to_string(),
+                            told: matches!(error, ActionError::Told(_)),
                         };
                         break;
                     }

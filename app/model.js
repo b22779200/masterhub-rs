@@ -1,12 +1,13 @@
 // What the console knows about modules and actions, and the simulation for trying them.
 // Nothing here talks to the engine: `simulate` only changes the object it is given.
 
+import { T, Tk } from './lang.js';
 export const MODULES = {
-  M4315: { name: '15 鍵螢幕', control: '按鍵', count: 15, w: 4, h: 3 },
-  M032LE: { name: '雙滾輪', control: '滾輪', count: 2, w: 4, h: 1 },
-  M003K: { name: '三旋鈕', control: '旋鈕', count: 3, w: 2, h: 2 },
-  M131E: { name: '螢幕旋鈕', control: '螢幕旋鈕', count: 1, w: 2, h: 2 },
-  M005S: { name: '五推桿', control: '推桿', count: 5, w: 4, h: 2 }
+  M4315: { name: T('15 鍵螢幕'), control: T('按鍵'), count: 15, w: 4, h: 3 },
+  M032LE: { name: T('雙滾輪'), control: T('滾輪'), count: 2, w: 4, h: 1 },
+  M003K: { name: T('三旋鈕'), control: T('旋鈕'), count: 3, w: 2, h: 2 },
+  M131E: { name: T('螢幕旋鈕'), control: T('螢幕旋鈕'), count: 1, w: 2, h: 2 },
+  M005S: { name: T('五推桿'), control: T('推桿'), count: 5, w: 4, h: 2 }
 };
 export const BASE = 'M0064';
 export const HAS_SCREEN = ['M4315', 'M131E'];
@@ -22,10 +23,10 @@ export const WAYS = {
   M032LE: TURN
 };
 export const wayName = (model, way) => (model === 'M032LE'
-  ? { increase: '往上滾', decrease: '往下滾' }
+  ? { increase: T('往上滾'), decrease: T('往下滾') }
   : model === 'M4315'
-    ? { press: '按一下', long_press: '長按', double_press: '連按兩下' }
-    : { increase: '右轉', decrease: '左轉', press: '按下', long_press: '長按', double_press: '連按兩下', hold_increase: '按住右轉', hold_decrease: '按住左轉' })[way];
+    ? { press: T('按一下'), long_press: T('長按'), double_press: T('連按兩下') }
+    : { increase: T('右轉'), decrease: T('左轉'), press: T('按下'), long_press: T('長按'), double_press: T('連按兩下'), hold_increase: T('按住右轉'), hold_decrease: T('按住左轉') })[way];
 /** The movements that one binding for the whole control stands for. The others are only what they are set to. */
 const baseWays = model => WAYS[model].filter(way => way === 'press' || TURN.includes(way));
 /** How many uses a knob can have, and which modules have such knobs. Pressing brings the next use. */
@@ -48,8 +49,8 @@ export const UNTRIED = {};
 // The names hold for every direction a module can be turned to, so they do not say left or right.
 export function controlName(id) {
   const { model, index } = parseCid(id);
-  if (model === 'M131E') return '螢幕旋鈕';
-  return `${MODULES[model].control} ${index + 1}${model === 'M003K' && KNOB_PLACES[index] === 'top' ? '（單獨那顆）' : ''}`;
+  if (model === 'M131E') return T('螢幕旋鈕');
+  return `${MODULES[model].control} ${index + 1}${model === 'M003K' && KNOB_PLACES[index] === 'top' ? T('（單獨那顆）') : ''}`;
 }
 
 const hotkey = (...keys) => ({ type: 'hotkey', keys });
@@ -59,59 +60,59 @@ const service = (plugin_id, action, payload = {}) => ({ type: 'external_plugin',
 export const SERVICES = { obs: 'OBS', discord: 'Discord', streamlabs: 'Streamlabs' };
 // Names that have to match the other app: [field, question].
 export const NAME_FIELDS = {
-  'obs-set_program_scene': ['scene', 'OBS 裡的場景名稱'], 'obs-toggle_input_mute': ['input', 'OBS 裡的聲音來源名稱'],
-  'streamlabs-switch_scene': ['scene', 'Streamlabs 裡的場景名稱'], 'streamlabs-toggle_source_mute': ['source', 'Streamlabs 裡的聲音來源名稱']
+  'obs-set_program_scene': ['scene', T('OBS 裡的場景名稱')], 'obs-toggle_input_mute': ['input', T('OBS 裡的聲音來源名稱')],
+  'streamlabs-switch_scene': ['scene', T('Streamlabs 裡的場景名稱')], 'streamlabs-toggle_source_mute': ['source', T('Streamlabs 裡的聲音來源名稱')]
 };
 // `ask`: something has to be filled in before it can be saved.
 const list = [
-  ['play', '播放或暫停', '播放', 'play', 'green', '音樂', () => media('PlayPause')],
-  ['next', '下一首', '下一首', 'skip-forward', 'green', '音樂', () => media('NextTrack')],
-  ['prev', '上一首', '上一首', 'skip-back', 'green', '音樂', () => media('PrevTrack')],
-  ['stop', '停止播放', '停止', 'music-stop', 'green', '音樂', () => media('Stop')],
-  ['mute', '電腦靜音', '靜音', 'volume-x', 'cyan', '聲音', () => media('VolumeMute')],
-  ['mic', '麥克風靜音', '麥克風', 'mic', 'red', '聲音', () => audio('DefaultInput', 'ToggleMute')],
-  ['louder', '大聲一點', '大聲', 'volume-2', 'cyan', '聲音', () => audio('DefaultOutput', { StepPercent: 5 })],
-  ['quieter', '小聲一點', '小聲', 'volume-1', 'cyan', '聲音', () => audio('DefaultOutput', { StepPercent: -5 })],
-  ['volume', '調整指定的音量', '音量', 'volume-2', 'cyan', '聲音', () => audio('DefaultOutput', { SetPercent: 50 }), true],
-  ['output', '換耳機或喇叭', '換聲音', 'headphones', 'cyan', '聲音', () => audio('DefaultOutput', { SwitchDefaultOutput: '' }), true],
-  ['web', '打開網站', '網站', 'globe', 'blue', '電腦操作', () => ({ type: 'open_url', url: '' }), true],
-  ['copy', '複製', '複製', 'copy', 'violet', '電腦操作', () => hotkey('Ctrl', 'C')],
-  ['paste', '貼上', '貼上', 'clipboard-paste', 'violet', '電腦操作', () => hotkey('Ctrl', 'V')],
-  ['undo', '復原上一步', '復原', 'undo-2', 'violet', '電腦操作', () => hotkey('Ctrl', 'Z')],
-  ['shot', '螢幕截圖', '截圖', 'camera', 'violet', '電腦操作', () => hotkey('Win', 'Shift', 'S')],
-  ['keyboard', '自己指定快捷鍵', '快捷鍵', 'keyboard', 'violet', '電腦操作', () => hotkey(), true],
-  ['page', '換一整組按鍵', '換組', 'layers', 'amber', '更多', () => ({ type: 'switch_profile', profile_id: '' }), true],
-  ['sequence', '一次做好幾件事', '連續動作', 'list-ordered', 'amber', '更多', null],
-  ['obs-start_stream', '開始直播', '開始直播', 'radio', 'red', 'OBS 直播', () => service('obs', 'start_stream')],
-  ['obs-stop_stream', '停止直播', '停止直播', 'radio', 'white', 'OBS 直播', () => service('obs', 'stop_stream')],
-  ['obs-start_record', '開始錄影', '開始錄影', 'circle-dot', 'red', 'OBS 直播', () => service('obs', 'start_record')],
-  ['obs-stop_record', '停止錄影', '停止錄影', 'circle-dot', 'white', 'OBS 直播', () => service('obs', 'stop_record')],
-  ['obs-save_replay_buffer', '儲存剛才的重播', '存重播', 'history', 'pink', 'OBS 直播', () => service('obs', 'save_replay_buffer')],
-  ['obs-set_program_scene', '換場景', '換場景', 'video', 'pink', 'OBS 直播', () => service('obs', 'set_program_scene', { scene: '' }), true],
-  ['obs-toggle_input_mute', '某個聲音來源靜音', '來源靜音', 'mic-off', 'pink', 'OBS 直播', () => service('obs', 'toggle_input_mute', { input: '' }), true],
-  ['discord-toggle_mute', 'Discord 麥克風靜音', 'DC 靜音', 'mic', 'blue', 'Discord 語音', () => service('discord', 'toggle_mute')],
-  ['discord-toggle_deafen', 'Discord 拒聽', '拒聽', 'headphones', 'blue', 'Discord 語音', () => service('discord', 'toggle_deafen')],
-  ['discord-toggle_voice_mode', '切換按鍵發話', '發話模式', 'message-square', 'blue', 'Discord 語音', () => service('discord', 'toggle_voice_mode')],
-  ['streamlabs-switch_scene', '換場景', '換場景', 'video', 'green', 'Streamlabs', () => service('streamlabs', 'switch_scene', { scene: '' }), true],
-  ['streamlabs-toggle_stream', '開始或停止直播', '直播', 'radio', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_stream')],
-  ['streamlabs-toggle_record', '開始或停止錄影', '錄影', 'circle-dot', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_record')],
-  ['streamlabs-toggle_source_mute', '某個聲音來源靜音', '來源靜音', 'mic-off', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true],
-  ['launch_app', '打開程式', '打開程式', 'app-window', 'blue', '電腦操作', () => ({ type: 'launch_app', program: '', args: [] }), true],
-  ['set_brightness', '電腦螢幕亮度', '螢幕亮度', 'sun', 'amber', '電腦操作', () => ({ type: 'set_brightness', level: 50 }), true],
-  ['brighter', '電腦螢幕亮一點', '亮一點', 'sun', 'amber', '電腦操作', () => ({ type: 'step_brightness', step: 10 })],
-  ['dimmer', '電腦螢幕暗一點', '暗一點', 'sun', 'white', '電腦操作', () => ({ type: 'step_brightness', step: -10 })],
-  ['type_text', '打出常用文字', '常用文字', 'keyboard', 'violet', '電腦操作', () => ({ type: 'type_text', text: '' }), true],
-  ['timer', '倒數計時或番茄鐘', '計時器', 'history', 'amber', '更多', () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
-  ['stopwatch', '碼表', '碼表', 'timer', 'cyan', '更多', () => ({ type: 'timer', seconds: 5, mode: 'stopwatch', flash_seconds: 1 })],
-  ['page-next', '下一頁', '下一頁', 'chevron-right', 'amber', '分頁', () => ({ type: 'key_page', go: 'next' })],
-  ['page-prev', '上一頁', '上一頁', 'chevron-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'previous' })],
-  ['page-first', '回第一頁', '第一頁', 'chevrons-left', 'amber', '分頁', () => ({ type: 'key_page', go: 'first' })],
-  ['swap-output', '喇叭和耳機來回換', '喇叭耳機', 'arrow-left-right', 'cyan', '聲音', () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
-  ['alternate', '兩個動作輪流做', '輪流', 'repeat', 'amber', '更多', () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true],
-  ['screens-off', '關掉裝置的螢幕和燈', '關螢幕', 'moon', 'violet', '更多', () => ({ type: 'screens_off' })]
+  ['play', T('播放或暫停'), Tk('播放'), 'play', 'green', T('音樂'), () => media('PlayPause')],
+  ['next', T('下一首'), Tk('下一首'), 'skip-forward', 'green', T('音樂'), () => media('NextTrack')],
+  ['prev', T('上一首'), Tk('上一首'), 'skip-back', 'green', T('音樂'), () => media('PrevTrack')],
+  ['stop', T('停止播放'), Tk('停止'), 'music-stop', 'green', T('音樂'), () => media('Stop')],
+  ['mute', T('電腦靜音'), Tk('靜音'), 'volume-x', 'cyan', T('聲音'), () => media('VolumeMute')],
+  ['mic', T('麥克風靜音'), Tk('麥克風'), 'mic', 'red', T('聲音'), () => audio('DefaultInput', 'ToggleMute')],
+  ['louder', T('大聲一點'), Tk('大聲'), 'volume-2', 'cyan', T('聲音'), () => audio('DefaultOutput', { StepPercent: 5 })],
+  ['quieter', T('小聲一點'), Tk('小聲'), 'volume-1', 'cyan', T('聲音'), () => audio('DefaultOutput', { StepPercent: -5 })],
+  ['volume', T('調整指定的音量'), Tk('音量'), 'volume-2', 'cyan', T('聲音'), () => audio('DefaultOutput', { SetPercent: 50 }), true],
+  ['output', T('換耳機或喇叭'), Tk('換聲音'), 'headphones', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwitchDefaultOutput: '' }), true],
+  ['web', T('打開網站'), Tk('網站'), 'globe', 'blue', T('電腦操作'), () => ({ type: 'open_url', url: '' }), true],
+  ['copy', T('複製'), Tk('複製'), 'copy', 'violet', T('電腦操作'), () => hotkey('Ctrl', 'C')],
+  ['paste', T('貼上'), Tk('貼上'), 'clipboard-paste', 'violet', T('電腦操作'), () => hotkey('Ctrl', 'V')],
+  ['undo', T('復原上一步'), Tk('復原'), 'undo-2', 'violet', T('電腦操作'), () => hotkey('Ctrl', 'Z')],
+  ['shot', T('螢幕截圖'), Tk('截圖'), 'camera', 'violet', T('電腦操作'), () => hotkey('Win', 'Shift', 'S')],
+  ['keyboard', T('自己指定快捷鍵'), Tk('快捷鍵'), 'keyboard', 'violet', T('電腦操作'), () => hotkey(), true],
+  ['page', T('換一整組按鍵'), Tk('換組'), 'layers', 'amber', T('更多'), () => ({ type: 'switch_profile', profile_id: '' }), true],
+  ['sequence', T('一次做好幾件事'), Tk('連續動作'), 'list-ordered', 'amber', T('更多'), null],
+  ['obs-start_stream', T('開始直播'), Tk('開始直播'), 'radio', 'red', T('OBS 直播'), () => service('obs', 'start_stream')],
+  ['obs-stop_stream', T('停止直播'), Tk('停止直播'), 'radio', 'white', T('OBS 直播'), () => service('obs', 'stop_stream')],
+  ['obs-start_record', T('開始錄影'), Tk('開始錄影'), 'circle-dot', 'red', T('OBS 直播'), () => service('obs', 'start_record')],
+  ['obs-stop_record', T('停止錄影'), Tk('停止錄影'), 'circle-dot', 'white', T('OBS 直播'), () => service('obs', 'stop_record')],
+  ['obs-save_replay_buffer', T('儲存剛才的重播'), Tk('存重播'), 'history', 'pink', T('OBS 直播'), () => service('obs', 'save_replay_buffer')],
+  ['obs-set_program_scene', T('換場景'), Tk('換場景'), 'video', 'pink', T('OBS 直播'), () => service('obs', 'set_program_scene', { scene: '' }), true],
+  ['obs-toggle_input_mute', T('某個聲音來源靜音'), Tk('來源靜音'), 'mic-off', 'pink', T('OBS 直播'), () => service('obs', 'toggle_input_mute', { input: '' }), true],
+  ['discord-toggle_mute', T('Discord 麥克風靜音'), Tk('DC 靜音'), 'mic', 'blue', T('Discord 語音'), () => service('discord', 'toggle_mute')],
+  ['discord-toggle_deafen', T('Discord 拒聽'), Tk('拒聽'), 'headphones', 'blue', T('Discord 語音'), () => service('discord', 'toggle_deafen')],
+  ['discord-toggle_voice_mode', T('切換按鍵發話'), Tk('發話模式'), 'message-square', 'blue', T('Discord 語音'), () => service('discord', 'toggle_voice_mode')],
+  ['streamlabs-switch_scene', T('換場景'), Tk('換場景'), 'video', 'green', 'Streamlabs', () => service('streamlabs', 'switch_scene', { scene: '' }), true],
+  ['streamlabs-toggle_stream', T('開始或停止直播'), Tk('直播'), 'radio', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_stream')],
+  ['streamlabs-toggle_record', T('開始或停止錄影'), Tk('錄影'), 'circle-dot', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_record')],
+  ['streamlabs-toggle_source_mute', T('某個聲音來源靜音'), Tk('來源靜音'), 'mic-off', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true],
+  ['launch_app', T('打開程式'), Tk('打開程式'), 'app-window', 'blue', T('電腦操作'), () => ({ type: 'launch_app', program: '', args: [] }), true],
+  ['set_brightness', T('電腦螢幕亮度'), Tk('螢幕亮度'), 'sun', 'amber', T('電腦操作'), () => ({ type: 'set_brightness', level: 50 }), true],
+  ['brighter', T('電腦螢幕亮一點'), Tk('亮一點'), 'sun', 'amber', T('電腦操作'), () => ({ type: 'step_brightness', step: 10 })],
+  ['dimmer', T('電腦螢幕暗一點'), Tk('暗一點'), 'sun', 'white', T('電腦操作'), () => ({ type: 'step_brightness', step: -10 })],
+  ['type_text', T('打出常用文字'), Tk('常用文字'), 'keyboard', 'violet', T('電腦操作'), () => ({ type: 'type_text', text: '' }), true],
+  ['timer', T('倒數計時或番茄鐘'), Tk('計時器'), 'history', 'amber', T('更多'), () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
+  ['stopwatch', T('碼表'), Tk('碼表'), 'timer', 'cyan', T('更多'), () => ({ type: 'timer', seconds: 5, mode: 'stopwatch', flash_seconds: 1 })],
+  ['page-next', T('下一頁'), Tk('下一頁'), 'chevron-right', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'next' })],
+  ['page-prev', T('上一頁'), Tk('上一頁'), 'chevron-left', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'previous' })],
+  ['page-first', T('回第一頁'), Tk('第一頁'), 'chevrons-left', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'first' })],
+  ['swap-output', T('喇叭和耳機來回換'), Tk('喇叭耳機'), 'arrow-left-right', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
+  ['alternate', T('兩個動作輪流做'), Tk('輪流'), 'repeat', 'amber', T('更多'), () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true],
+  ['screens-off', T('關掉裝置的螢幕和燈'), Tk('關螢幕'), 'moon', 'violet', T('更多'), () => ({ type: 'screens_off' })]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
-export const UNKNOWN = { id: 'other', name: '其他動作', icon: 'zap', color: 'white' };
+export const UNKNOWN = { id: 'other', name: T('其他動作'), icon: 'zap', color: 'white' };
 
 /** The block that an action of a saved profile belongs to. */
 export function blockOf(action) {
@@ -189,52 +190,53 @@ export function movedLevel(bindings, way) {
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-const FACES = [['clock', '時鐘'], ['volume', '目前音量'], ['now_playing', '正在播的歌名和封面'], ['temperatures', 'CPU 和 GPU 溫度'], ['cpu_temperature', 'CPU 溫度'], ['gpu_temperature', 'GPU 溫度'], ['cpu_load', 'CPU 使用率'], ['gpu_load', 'GPU 使用率'], ['memory', '記憶體用量'], ['download', '下載速度'], ['upload', '上傳速度'], ['date', '日期'], ['weather', '天氣'], ['claude', 'Claude Code 在做什麼'], ['codex', 'Codex 在做什麼'], ['claude_session', 'Claude 額度：5 小時剩餘'], ['claude_week', 'Claude 額度：本週剩餘'], ['claude_usage', 'Claude 額度：兩個一起'], ['claude_reset', 'Claude 額度：重置時間'], ['codex_session', 'Codex 額度：5 小時剩餘'], ['codex_week', 'Codex 額度：本週剩餘'], ['codex_usage', 'Codex 額度：兩個一起'], ['codex_reset', 'Codex 額度：重置時間'], ['antigravity_session', '反重力額度：5 小時剩餘'], ['antigravity_week', '反重力額度：本週剩餘'], ['antigravity_usage', '反重力額度：兩個一起'], ['antigravity_reset', '反重力額度：重置時間'], ['disk_free', '硬碟剩餘空間'], ['page_number', '第幾頁']];
+const FACES = [['clock', T('時鐘')], ['volume', T('目前音量')], ['now_playing', T('正在播的歌名和封面')], ['temperatures', T('CPU 和 GPU 溫度')], ['cpu_temperature', T('CPU 溫度')], ['gpu_temperature', T('GPU 溫度')], ['cpu_load', T('CPU 使用率')], ['gpu_load', T('GPU 使用率')], ['memory', T('記憶體用量')], ['download', T('下載速度')], ['upload', T('上傳速度')], ['date', T('日期')], ['weather', T('天氣')], ['claude', T('Claude Code 在做什麼')], ['codex', T('Codex 在做什麼')], ['claude_session', T('Claude 額度：5 小時剩餘')], ['claude_week', T('Claude 額度：本週剩餘')], ['claude_usage', T('Claude 額度：兩個一起')], ['claude_reset', T('Claude 額度：重置時間')], ['codex_session', T('Codex 額度：5 小時剩餘')], ['codex_week', T('Codex 額度：本週剩餘')], ['codex_usage', T('Codex 額度：兩個一起')], ['codex_reset', T('Codex 額度：重置時間')], ['antigravity_session', T('反重力額度：5 小時剩餘')], ['antigravity_week', T('反重力額度：本週剩餘')], ['antigravity_usage', T('反重力額度：兩個一起')], ['antigravity_reset', T('反重力額度：重置時間')], ['disk_free', T('硬碟剩餘空間')], ['page_number', T('第幾頁')]];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
 /** Where most users are: name, latitude, longitude. Everything else is looked up. */
-export const PLACES = [['基隆市', 25.13, 121.74], ['臺北市', 25.04, 121.56], ['新北市', 25.01, 121.46], ['桃園市', 24.99, 121.3], ['新竹市', 24.8, 120.97], ['新竹縣', 24.84, 121.01], ['苗栗縣', 24.56, 120.82], ['臺中市', 24.15, 120.67], ['彰化縣', 24.08, 120.54], ['南投縣', 23.91, 120.68], ['雲林縣', 23.71, 120.54], ['嘉義市', 23.48, 120.45], ['嘉義縣', 23.46, 120.25], ['臺南市', 22.99, 120.21], ['高雄市', 22.63, 120.3], ['屏東縣', 22.67, 120.49], ['宜蘭縣', 24.76, 121.75], ['花蓮縣', 23.99, 121.6], ['臺東縣', 22.76, 121.14], ['澎湖縣', 23.57, 119.58], ['金門縣', 24.43, 118.32], ['連江縣（馬祖）', 26.16, 119.95]].map(([name, latitude, longitude]) => ({ name, latitude, longitude }));
+export const PLACES = [[T('基隆市'), 25.13, 121.74], [T('臺北市'), 25.04, 121.56], [T('新北市'), 25.01, 121.46], [T('桃園市'), 24.99, 121.3], [T('新竹市'), 24.8, 120.97], [T('新竹縣'), 24.84, 121.01], [T('苗栗縣'), 24.56, 120.82], [T('臺中市'), 24.15, 120.67], [T('彰化縣'), 24.08, 120.54], [T('南投縣'), 23.91, 120.68], [T('雲林縣'), 23.71, 120.54], [T('嘉義市'), 23.48, 120.45], [T('嘉義縣'), 23.46, 120.25], [T('臺南市'), 22.99, 120.21], [T('高雄市'), 22.63, 120.3], [T('屏東縣'), 22.67, 120.49], [T('宜蘭縣'), 24.76, 121.75], [T('花蓮縣'), 23.99, 121.6], [T('臺東縣'), 22.76, 121.14], [T('澎湖縣'), 23.57, 119.58], [T('金門縣'), 24.43, 118.32], [T('連江縣（馬祖）'), 26.16, 119.95]].map(([name, latitude, longitude]) => ({ name, latitude, longitude }));
 /** The same in groups, for choosing one of them. */
-export const FACE_GROUPS = [['時間和天氣', ['clock', 'date', 'weather']], ['電腦狀態', ['cpu_temperature', 'gpu_temperature', 'temperatures', 'cpu_load', 'gpu_load', 'memory', 'disk_free', 'download', 'upload']], ['AI 狀態', ['claude', 'codex']], ['AI 額度', ['claude', 'codex', 'antigravity'].flatMap(name => ['session', 'week', 'usage', 'reset'].map(what => `${name}_${what}`))], ['聲音和其他', ['volume', 'now_playing', 'page_number']]];
+export const FACE_GROUPS = [[T('時間和天氣'), ['clock', 'date', 'weather']], [T('電腦狀態'), ['cpu_temperature', 'gpu_temperature', 'temperatures', 'cpu_load', 'gpu_load', 'memory', 'disk_free', 'download', 'upload']], [T('AI 狀態'), ['claude', 'codex']], [T('AI 額度'), ['claude', 'codex', 'antigravity'].flatMap(name => ['session', 'week', 'usage', 'reset'].map(what => `${name}_${what}`))], [T('聲音和其他'), ['volume', 'now_playing', 'page_number']]];
 export const DIAL_FACES = FACES.filter(([face]) => face !== 'page_number');
 export const KEY_FACES = FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
 /** Bytes a second as gauges.rs writes them: thousands, or tenths of a million. */
 export function speedReading(up, bytes) {
   const kilo = bytes === null || bytes < 999500, tenths = Math.floor((bytes + 50000) / 100000);
-  return { word: `${up ? '上傳' : '下載'} ${kilo ? 'KB' : 'MB'}/s`, text: bytes === null ? '--' : kilo ? String(Math.floor((bytes + 500) / 1000)) : tenths < 1000 ? (tenths / 10).toFixed(1) : String(Math.floor((tenths + 5) / 10)), level: 0, color: 'cyan', ink: up ? 'amber' : 'cyan' };
+  return { word: up ? kilo ? T('上傳 KB/s') : T('上傳 MB/s') : kilo ? T('下載 KB/s') : T('下載 MB/s'), text: bytes === null ? '--' : kilo ? String(Math.floor((bytes + 500) / 1000)) : tenths < 1000 ? (tenths / 10).toFixed(1) : String(Math.floor((tenths + 5) / 10)), level: 0, color: 'cyan', ink: up ? 'amber' : 'cyan' };
 }
 const heat = degrees => degrees === null ? 'soft' : degrees >= 90 ? 'red' : degrees >= 80 ? 'amber' : 'green';
 /** The picture of a number as the engine draws it (gauges.rs), for `dialFace` in deck.js. `level`: a number or null. */
-export const levelReading = (word, level, muted = false) => ({ word: muted ? '靜音' : word, text: level === null ? '--' : `${level}%`, level: level ?? 0, color: muted ? 'red' : 'cyan' });
+export const levelReading = (word, level, muted = false) => ({ word: muted ? T('靜音') : word, text: level === null ? '--' : `${level}%`, level: level ?? 0, color: muted ? 'red' : 'cyan' });
 /** What is left, in percent or null: amber when that is little, red when it is nearly nothing. The same as `left` in gauges.rs. */
 const leftReading = (left, unit) => ({ text: left === null ? '--' : `${left}${unit}`, level: left ?? 0, color: left !== null && left <= 10 ? 'red' : left !== null && left <= 30 ? 'amber' : 'cyan', ink: left !== null && left <= 10 ? 'red' : undefined });
+const WEEKDAYS = [T('星期日'), T('星期一'), T('星期二'), T('星期三'), T('星期四'), T('星期五'), T('星期六')];
 /** `known`: { volume: { percent, muted }, readings, nowPlaying }, as the engine tells them. */
 export function readingOf(face, { volume, readings, nowPlaying }, now = new Date()) {
-  if (face === 'clock') return { day: `星期${'日一二三四五六'[now.getDay()]}`, time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, date: `${now.getMonth() + 1}/${now.getDate()}` };
-  if (face === 'date') return { text: `${now.getMonth() + 1}/${now.getDate()}`, word: `星期${'日一二三四五六'[now.getDay()]}`, bare: true };
-  if (face === 'volume') return levelReading('音量', volume?.percent ?? null, !!volume?.muted);
+  if (face === 'clock') return { day: WEEKDAYS[now.getDay()], time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, date: `${now.getMonth() + 1}/${now.getDate()}` };
+  if (face === 'date') return { text: `${now.getMonth() + 1}/${now.getDate()}`, word: WEEKDAYS[now.getDay()], bare: true };
+  if (face === 'volume') return levelReading(T('音量'), volume?.percent ?? null, !!volume?.muted);
   // Without a track the dial keeps the icon of its action.
   if (face === 'now_playing') return nowPlaying?.available ? { nowPlaying: true } : undefined;
   const get = name => readings?.[name] ?? null, degrees = name => ({ text: get(name) === null ? '--' : `${get(name)}°`, color: heat(get(name)) });
   if (face === 'download' || face === 'upload') return speedReading(face === 'upload', get(face));
   const account = face.match(/^(claude|codex|antigravity)_(session|week|usage|reset)$/);
   if (account) {
-    const { usage } = readings || {}, name = { claude: 'Claude', codex: 'Codex', antigravity: '反重力' }[account[1]], of = which => leftReading(usage?.[which]?.left ?? null, '%');
-    if (account[2] === 'reset') return { resetsAt: [['5 小時', 'session'], ['本週', 'week']].map(([word, which]) => ({ word, text: usage?.[which]?.resets ?? '--' })), word: name };
-    if (account[2] === 'usage') return { both: [{ word: '5 小時', ...of('session') }, { word: '本週', ...of('week') }], word: name, resets: usage?.session?.resets };
-    return { limit: true, word: name, below: account[2] === 'week' ? '本週剩餘' : '5 小時剩餘', ...of(account[2]), resets: usage?.[account[2]]?.resets };
+    const { usage } = readings || {}, name = { claude: 'Claude', codex: 'Codex', antigravity: T('反重力') }[account[1]], of = which => leftReading(usage?.[which]?.left ?? null, '%');
+    if (account[2] === 'reset') return { resetsAt: [[T('5 小時'), 'session'], [T('本週'), 'week']].map(([word, which]) => ({ word, text: usage?.[which]?.resets ?? '--' })), word: name };
+    if (account[2] === 'usage') return { both: [{ word: T('5 小時'), ...of('session') }, { word: T('本週'), ...of('week') }], word: name, resets: usage?.session?.resets };
+    return { limit: true, word: name, below: account[2] === 'week' ? T('本週剩餘') : T('5 小時剩餘'), ...of(account[2]), resets: usage?.[account[2]]?.resets };
   }
-  if (face === 'disk_free') { const { free_gb = null, free_percent = null } = readings?.disk || {}; return { word: '硬碟剩餘 GB', ...leftReading(free_percent, ''), text: free_gb === null ? '--' : String(free_gb) }; }
+  if (face === 'disk_free') { const { free_gb = null, free_percent = null } = readings?.disk || {}; return { word: T('硬碟剩餘 GB'), ...leftReading(free_percent, ''), text: free_gb === null ? '--' : String(free_gb) }; }
   if (face === 'claude' || face === 'codex') {
-    const { doing = 'closed', count = 0 } = readings?.agent || {}, [text, color] = { waiting: ['等您確認', 'amber'], busy: ['執行中', 'cyan'], done: ['已完成', 'green'], idle: ['閒置', 'soft'] }[doing] || ['沒在執行', 'soft'];
-    return { word: face === 'claude' ? 'Claude' : 'Codex', text, level: 100, color, ink: color, calling: doing === 'waiting', note: count > 1 && ['waiting', 'busy', 'done'].includes(doing) ? `${count} 個對話` : '' };
+    const { doing = 'closed', count = 0 } = readings?.agent || {}, [text, color] = { waiting: [T('等您確認'), 'amber'], busy: [T('執行中'), 'cyan'], done: [T('已完成'), 'green'], idle: [T('閒置'), 'soft'] }[doing] || [T('沒在執行'), 'soft'];
+    return { word: face === 'claude' ? 'Claude' : 'Codex', text, level: 100, color, ink: color, calling: doing === 'waiting', note: count > 1 && ['waiting', 'busy', 'done'].includes(doing) ? T('{0} 個對話', count) : '' };
   }
   if (face === 'weather') {
     const { weather } = readings || {};
     if (weather?.sky) return { word: weather.sky, text: `${weather.now}°`, note: `${weather.low}/${weather.high}°`, bare: true, tone: { 晴: 'amber', 毛毛雨: 'cyan', 下雨: 'cyan', 下雪: 'ink', 雷雨: 'red' }[weather.sky] };
-    return { word: weather === 'no_place' ? '還沒選城市' : '天氣', text: '--', bare: true };
+    return { word: weather === 'no_place' ? T('還沒選城市') : T('天氣'), text: '--', bare: true };
   }
   if (face === 'temperatures') return { two: [{ word: 'CPU', ...degrees('cpu_temperature') }, { word: 'GPU', ...degrees('gpu_temperature') }] };
-  const word = { cpu_temperature: 'CPU 溫度', gpu_temperature: 'GPU 溫度', cpu_load: 'CPU 使用率', gpu_load: 'GPU 使用率', memory: '記憶體' }[face];
+  const word = { cpu_temperature: T('CPU 溫度'), gpu_temperature: T('GPU 溫度'), cpu_load: T('CPU 使用率'), gpu_load: T('GPU 使用率'), memory: T('記憶體') }[face];
   return /_temperature$/.test(face) ? { word, level: get(face) ?? 0, ...degrees(face) } : levelReading(word, get(face));
 }
 /** A volume or a brightness goes where a fader is. The same as `slid` in hub-flow. */
@@ -242,9 +244,9 @@ export const slides = action => !!action && (action.type === 'audio' && action.o
 /** The lights that can have a colour, including the base, knobs and faders. The same as `Light::all_exist` in hub-flow. */
 export const HAS_LIGHTS = ['M0064', 'M003K', 'M005S'];
 /** A knob or roller for the volume: right or up is louder, left or down is quieter, pressing mutes. */
-export const volumeWays = model => baseWays(model).map(way => way === 'press' ? { gesture: way, label: '靜音', action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? '音量' : '小聲', action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
+export const volumeWays = model => baseWays(model).map(way => way === 'press' ? { gesture: way, label: Tk('靜音'), action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? Tk('音量') : Tk('小聲'), action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
 /** The same for how bright the screens of the computer are. Pressing keeps what it does. */
-export const brightnessWays = () => TURN.map(way => ({ gesture: way, label: way === 'increase' ? '亮度' : '暗一點', action: { type: 'step_brightness', step: way === 'increase' ? 10 : -10 } }));
+export const brightnessWays = () => TURN.map(way => ({ gesture: way, label: way === 'increase' ? Tk('亮度') : Tk('暗一點'), action: { type: 'step_brightness', step: way === 'increase' ? 10 : -10 } }));
 /** The first page of the set that a page belongs to, and all pages of it. The same as `set_of` and `pages_of` in hub-flow. */
 export const setOf = (config, id) => config.profiles.find(p => p.id === id)?.page_of || id;
 export const pagesOf = (config, id) => { const set = setOf(config, id); return [...config.profiles.filter(p => p.id === set), ...config.profiles.filter(p => p.page_of === set)]; };
@@ -258,48 +260,48 @@ export function sharePages(config, id) {
     for (const name of ['lights', 'dial', 'marquee_speed', 'resting', 'back_to_first']) if (from[name] === undefined) delete p[name]; else p[name] = structuredClone(from[name]);
   }
 }
-export const pageName = page => !page ? '不存在的一組' : page.name === 'Default' ? '我的日常' : page.name;
+export const pageName = page => !page ? T('不存在的一組') : page.name === 'Default' ? T('我的日常') : page.name;
 const host = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 function targetName(target) {
   if (target.NamedApp !== undefined) return target.NamedApp;
   if (target.NamedEndpoint !== undefined) return target.NamedEndpoint;
-  return { DefaultOutput: '電腦', DefaultInput: '麥克風', ForegroundApp: '目前視窗的程式' }[target] || '聲音';
+  return { DefaultOutput: T('電腦'), DefaultInput: T('麥克風'), ForegroundApp: T('目前視窗的程式') }[target] || T('聲音');
 }
 /** What the programs of this computer are called, by what starts them. The page fills it. */
 export const programs = new Map();
 export const programName = program => programs.get(program) || (/^shell:/i.test(program) ? '' : program.replace(/^.*[\\/]/, '').replace(/\.(exe|lnk)$/i, ''));
-export const waitText = ms => ms < 1000 ? `等 ${ms} 毫秒` : `等 ${ms / 1000} 秒`;
+export const waitText = ms => ms < 1000 ? T('等 {0} 毫秒', ms) : T('等 {0} 秒', ms / 1000);
 /** One action in plain words. `model`: where it is, because a fader decides about the level itself. */
 export function describe(action, config, model) {
   const block = blockOf(action);
-  if (action.steps) return `連續做 ${action.steps.filter(step => step.action || step.input || step.snippet !== undefined).length} 件事${action.repeat === 0 ? '，一直重複到再按一次' : action.repeat > 1 ? `，重複 ${action.repeat} 次` : ''}`;
-  if (model === 'M005S' && slides(action)) return `${action.type === 'audio' ? `${targetName(action.target)}音量` : '電腦螢幕亮度'}跟著推桿，推到哪裡就是多少`;
+  if (action.steps) return T('連續做 {0} 件事{1}', action.steps.filter(step => step.action || step.input || step.snippet !== undefined).length, action.repeat === 0 ? T('，一直重複到再按一次') : action.repeat > 1 ? T('，重複 {0} 次', action.repeat) : '');
+  if (model === 'M005S' && slides(action)) return T('{0}跟著推桿，推到哪裡就是多少', action.type === 'audio' ? T('{0}音量', targetName(action.target)) : T('電腦螢幕亮度'));
   switch (action.type) {
-    case 'hotkey': return block.id === 'keyboard' ? `按 ${action.keys.join(' + ')}` : block.name;
+    case 'hotkey': return block.id === 'keyboard' ? T('按 {0}', action.keys.join(' + ')) : block.name;
     case 'audio': {
       const who = targetName(action.target), { op } = action;
-      if (op === 'ToggleMute') return `${who}靜音或恢復`;
-      if (op.SwapDefaultOutput) return `聲音在「${op.SwapDefaultOutput.map(name => name || '還沒選').join('」和「')}」之間換`;
-      if (op.SwitchDefaultOutput !== undefined) return `聲音改從「${op.SwitchDefaultOutput}」出來`;
-      return op.SetPercent !== undefined ? `${who}音量調到 ${op.SetPercent}%` : `${who}音量${op.StepPercent < 0 ? '調小' : '調大'} ${Math.abs(op.StepPercent)}%`;
+      if (op === 'ToggleMute') return T('{0}靜音或恢復', who);
+      if (op.SwapDefaultOutput) return T('聲音在「{0}」之間換', op.SwapDefaultOutput.map(name => name || T('還沒選')).join(T('」和「')));
+      if (op.SwitchDefaultOutput !== undefined) return T('聲音改從「{0}」出來', op.SwitchDefaultOutput);
+      return op.SetPercent !== undefined ? T('{0}音量調到 {1}%', who, op.SetPercent) : op.StepPercent < 0 ? T('{0}音量調小 {1}%', who, Math.abs(op.StepPercent)) : T('{0}音量調大 {1}%', who, Math.abs(op.StepPercent));
     }
-    case 'alternate': return `輪流：${describe(action.first, config, model)}；${describe(action.second, config, model)}`;
-    case 'open_url': return `打開 ${host(action.url)}`;
-    case 'switch_profile': return `換到「${pageName(config.profiles.find(p => p.id === action.profile_id))}」`;
-    case 'launch_app': return action.program ? `打開 ${programName(action.program) || '選好的程式'}` : '打開程式';
-    case 'set_brightness': return `電腦螢幕亮度調到 ${action.level}%`;
-    case 'screens_off': return '關掉裝置的螢幕和燈，碰任何一顆就回來';
-    case 'step_brightness': return `電腦螢幕${action.step < 0 ? '調暗' : '調亮'} ${Math.abs(action.step)}%`;
-    case 'type_text': return action.text ? `打出「${[...action.text].slice(0, 18).join('')}${action.text.length > 18 ? '…' : ''}」` : '打出常用文字';
+    case 'alternate': return T('輪流：{0}；{1}', describe(action.first, config, model), describe(action.second, config, model));
+    case 'open_url': return T('打開 {0}', host(action.url));
+    case 'switch_profile': return T('換到「{0}」', pageName(config.profiles.find(p => p.id === action.profile_id)));
+    case 'launch_app': return action.program ? T('打開 {0}', programName(action.program) || T('選好的程式')) : T('打開程式');
+    case 'set_brightness': return T('電腦螢幕亮度調到 {0}%', action.level);
+    case 'screens_off': return T('關掉裝置的螢幕和燈，碰任何一顆就回來');
+    case 'step_brightness': return action.step < 0 ? T('電腦螢幕調暗 {0}%', Math.abs(action.step)) : T('電腦螢幕調亮 {0}%', Math.abs(action.step));
+    case 'type_text': return action.text ? T('打出「{0}{1}」', [...action.text].slice(0, 18).join(''), action.text.length > 18 ? '…' : '') : T('打出常用文字');
     case 'timer': {
-      if (action.mode === 'stopwatch') return '碼表：按一下開始或暫停，長按歸零';
+      if (action.mode === 'stopwatch') return T('碼表：按一下開始或暫停，長按歸零');
       const m = Math.floor((action.seconds || 0) / 60), s = (action.seconds || 0) % 60;
-      const span = m > 0 && s === 0 ? `${m} 分鐘` : `${m} 分 ${s} 秒`;
-      return `${action.mode === 'pomodoro' ? '番茄鐘' : '倒數計時'} ${span}（時間到閃燈）`;
+      const span = m > 0 && s === 0 ? T('{0} 分鐘', m) : T('{0} 分 {1} 秒', m, s);
+      return T('{0} {1}（時間到閃燈）', action.mode === 'pomodoro' ? T('番茄鐘') : T('倒數計時'), span);
     }
     case 'external_plugin': {
       const field = NAME_FIELDS[block.id]?.[0], app = SERVICES[action.plugin_id] || action.plugin_id;
-      return `${app}：${block === UNKNOWN ? action.action : block.name.replace(/^Discord /, '')}${field ? `「${action.payload?.[field] || '還沒填'}」` : ''}`;
+      return `${app}${T('：')}${block === UNKNOWN ? action.action : block.name.replace(/^Discord /, '')}${field ? T('「{0}」', action.payload?.[field] || T('還沒填')) : ''}`;
     }
     default: return block.name;
   }
@@ -314,7 +316,7 @@ export function labelFor(action, config) {
   if (action.type === 'launch_app') return cut(programName(action.program) || block.short);
   if (action.type === 'type_text') return cut(action.text?.trim() || block.short);
   if (action.type === 'timer' && action.mode === 'stopwatch') return block.short;
-  if (action.type === 'timer') return action.mode === 'pomodoro' ? '番茄鐘' : `${Math.max(1, Math.round((action.seconds || 60) / 60))}分計時`;
+  if (action.type === 'timer') return action.mode === 'pomodoro' ? Tk('番茄鐘') : Tk('{0}分計時', Math.max(1, Math.round((action.seconds || 60) / 60)));
   if (action.type === 'hotkey' && block.id === 'keyboard') return cut(action.keys.join('+'));
   const field = NAME_FIELDS[block.id]?.[0];
   return field && action.payload[field] ? cut(action.payload[field]) : block.short || block.name;
@@ -323,31 +325,31 @@ export function labelFor(action, config) {
 const KEY_NAMES = /^(L|R)?(CTRL|SHIFT|ALT|WIN)$|^(CONTROL|SUPER|META|ENTER|RETURN|ESC|ESCAPE|SPACE|TAB|BACKSPACE|DELETE|DEL|INSERT|INS|HOME|END|PAGEUP|PGUP|PAGEDOWN|PGDN|LEFT|UP|RIGHT|DOWN|PRINTSCREEN|PRTSC|MEDIA_(PLAY_PAUSE|NEXT|PREV|STOP)|VOLUME_(MUTE|DOWN|UP)|CAPSLOCK|NUM([0-9]|ADD|SUBTRACT|MULTIPLY|DIVIDE|DECIMAL)|[A-Z0-9;=,./`[\]\\'-]|F([1-9]|1[0-9]|2[0-4]))$/i;
 /** Why an action cannot be saved yet, or an empty string. */
 export function problem(action, config) {
-  if (action.type === 'alternate') { const first = problem(action.first, config), second = problem(action.second, config); return first ? `第一次：${first}` : second ? `第二次：${second}` : ''; }
+  if (action.type === 'alternate') { const first = problem(action.first, config), second = problem(action.second, config); return first ? T('第一次：{0}', first) : second ? T('第二次：{0}', second) : ''; }
   if (action.type === 'open_url') {
     try { const { protocol, hostname } = new URL(action.url); if (/^https?:$/.test(protocol) && (hostname.includes('.') || hostname === 'localhost')) return ''; } catch { /* below */ }
-    return '這不像網址。網址通常長得像 www.youtube.com';
+    return T('這不像網址。網址通常長得像 www.youtube.com');
   }
   if (action.type === 'hotkey') {
-    if (!action.keys.length) return '還沒指定按鍵。可以按「直接按鍵盤」。';
+    if (!action.keys.length) return T('還沒指定按鍵。可以按「直接按鍵盤」。');
     const bad = action.keys.find(key => !KEY_NAMES.test(key));
-    return bad ? `不認得「${bad}」這個鍵。可以用英文字母、數字、F1 到 F24、Ctrl、Alt、Shift、Win、方向鍵和常用符號。` : '';
+    return bad ? T('不認得「{0}」這個鍵。可以用英文字母、數字、F1 到 F24、Ctrl、Alt、Shift、Win、方向鍵和常用符號。', bad) : '';
   }
-  if (action.type === 'launch_app') return action.program.trim() ? '' : '請先選一個程式。';
+  if (action.type === 'launch_app') return action.program.trim() ? '' : T('請先選一個程式。');
   if (action.type === 'type_text') {
-    if (!action.text?.trim()) return '請輸入要打出的常用文字。';
-    if ([...action.text].length > 500) return '常用文字最多 500 個字。';
+    if (!action.text?.trim()) return T('請輸入要打出的常用文字。');
+    if ([...action.text].length > 500) return T('常用文字最多 500 個字。');
     return '';
   }
-  if (action.type === 'timer') return action.seconds >= 5 && action.seconds <= 86400 ? '' : '計時時間請設在 5 秒到 24 小時之間。';
-  if (action.type === 'switch_profile') return config.profiles.some(p => p.id === action.profile_id) ? '' : '請選一組要換過去的按鍵。';
+  if (action.type === 'timer') return action.seconds >= 5 && action.seconds <= 86400 ? '' : T('計時時間請設在 5 秒到 24 小時之間。');
+  if (action.type === 'switch_profile') return config.profiles.some(p => p.id === action.profile_id) ? '' : T('請選一組要換過去的按鍵。');
   if (action.type === 'audio') {
-    if (action.op.SwapDefaultOutput) { const [one, two] = action.op.SwapDefaultOutput; return !one || !two ? '請選兩個喇叭或耳機。' : one === two ? '兩個要選不一樣的。' : ''; }
-    if (action.op.SwitchDefaultOutput === '') return '請選一個耳機或喇叭。';
-    if (action.target.NamedApp !== undefined && (!action.target.NamedApp || /[\\/:*?"<>|]/.test(action.target.NamedApp))) return '請只填程式的檔名，例如 Spotify.exe，不要填完整路徑。';
+    if (action.op.SwapDefaultOutput) { const [one, two] = action.op.SwapDefaultOutput; return !one || !two ? T('請選兩個喇叭或耳機。') : one === two ? T('兩個要選不一樣的。') : ''; }
+    if (action.op.SwitchDefaultOutput === '') return T('請選一個耳機或喇叭。');
+    if (action.target.NamedApp !== undefined && (!action.target.NamedApp || /[\\/:*?"<>|]/.test(action.target.NamedApp))) return T('請只填程式的檔名，例如 Spotify.exe，不要填完整路徑。');
   }
   const name = NAME_FIELDS[blockOf(action)?.id];
-  return name && !String(action.payload[name[0]] || '').trim() ? `請填寫${name[1]}。` : '';
+  return name && !String(action.payload[name[0]] || '').trim() ? T('請填寫{0}。', name[1]) : '';
 }
 
 /* ---------- trying: a computer that exists only in this page ---------- */
@@ -358,39 +360,39 @@ export function simulate(action, pc, config, at) {
   const say = text => { pc.note = text; return { text }; };
   switch (action.type) {
     case 'media':
-      if (action.command === 'VolumeMute') { pc.muted['電腦'] = !pc.muted['電腦']; return { text: pc.muted['電腦'] ? '電腦靜音了' : '聲音回來了' }; }
-      if (action.command === 'PlayPause') { pc.playing = !pc.playing; return { text: pc.playing ? '開始播放' : '音樂暫停' }; }
-      if (action.command === 'Stop') { pc.playing = false; return { text: '停止播放' }; }
-      return say(action.command === 'NextTrack' ? '會跳到下一首' : '會回到上一首');
+      if (action.command === 'VolumeMute') { pc.muted[T('電腦')] = !pc.muted[T('電腦')]; return { text: pc.muted[T('電腦')] ? T('電腦靜音了') : T('聲音回來了') }; }
+      if (action.command === 'PlayPause') { pc.playing = !pc.playing; return { text: pc.playing ? T('開始播放') : T('音樂暫停') }; }
+      if (action.command === 'Stop') { pc.playing = false; return { text: T('停止播放') }; }
+      return say(action.command === 'NextTrack' ? T('會跳到下一首') : T('會回到上一首'));
     case 'audio': {
       const who = targetName(action.target), { op } = action;
-      if (op.SwapDefaultOutput) { const [one, two] = op.SwapDefaultOutput; pc.output = pc.output === one ? two : one; return { text: `聲音改從「${pc.output}」出來` }; }
-      if (op.SwitchDefaultOutput !== undefined) { pc.output = op.SwitchDefaultOutput; return { text: `聲音改從「${pc.output}」出來` }; }
-      if (op === 'ToggleMute') { pc.muted[who] = !pc.muted[who]; pc.volumes[who] ??= 50; return { text: pc.muted[who] ? `${who}靜音了` : `${who}恢復了` }; }
+      if (op.SwapDefaultOutput) { const [one, two] = op.SwapDefaultOutput; pc.output = pc.output === one ? two : one; return { text: T('聲音改從「{0}」出來', pc.output) }; }
+      if (op.SwitchDefaultOutput !== undefined) { pc.output = op.SwitchDefaultOutput; return { text: T('聲音改從「{0}」出來', pc.output) }; }
+      if (op === 'ToggleMute') { pc.muted[who] = !pc.muted[who]; pc.volumes[who] ??= 50; return { text: pc.muted[who] ? T('{0}靜音了', who) : T('{0}恢復了', who) }; }
       const now = pc.volumes[who] ?? 50;
       pc.volumes[who] = Math.max(0, Math.min(100, op.SetPercent ?? now + op.StepPercent));
-      return { text: `${who}音量 ${pc.volumes[who]}%` };
+      return { text: T('{0}音量 {1}%', who, pc.volumes[who]) };
     }
     case 'switch_profile': {
       const page = config.profiles.find(p => p.id === action.profile_id);
-      return page ? { text: `整組按鍵換到「${pageName(page)}」`, page: page.id } : { text: '找不到要換過去的那一組', stop: true };
+      return page ? { text: T('整組按鍵換到「{0}」', pageName(page)), page: page.id } : { text: T('找不到要換過去的那一組'), stop: true };
     }
     case 'key_page': {
       const pages = pagesOf(config, pc.page), now = pages.findIndex(p => p.id === pc.page), next = action.go === 'first' ? 0 : (now + (action.go === 'next' ? 1 : pages.length - 1)) % pages.length;
-      return pages.length > 1 ? { text: `第 ${next + 1} 頁，共 ${pages.length} 頁`, page: pages[next].id } : { text: '這一組只有一頁' };
+      return pages.length > 1 ? { text: T('第 {0} 頁，共 {1} 頁', next + 1, pages.length), page: pages[next].id } : { text: T('這一組只有一頁') };
     }
     case 'external_plugin': {
       const { action: name, payload = {} } = action, app = SERVICES[action.plugin_id];
-      if (name === 'start_stream' || name === 'stop_stream' || name === 'toggle_stream') { pc.live = name === 'toggle_stream' ? !pc.live : name === 'start_stream'; return { text: pc.live ? '開始直播' : '停止直播' }; }
-      if (name === 'start_record' || name === 'stop_record' || name === 'toggle_record') { pc.record = name === 'toggle_record' ? !pc.record : name === 'start_record'; return { text: pc.record ? '開始錄影' : '停止錄影' }; }
-      if (payload.scene) { pc.scene = payload.scene; return { text: `${app} 換到場景「${pc.scene}」` }; }
-      return say(`會${app ? `請 ${describe(action, config).replace('：', ' ')}` : '執行外掛動作'}`);
+      if (name === 'start_stream' || name === 'stop_stream' || name === 'toggle_stream') { pc.live = name === 'toggle_stream' ? !pc.live : name === 'start_stream'; return { text: pc.live ? T('開始直播') : T('停止直播') }; }
+      if (name === 'start_record' || name === 'stop_record' || name === 'toggle_record') { pc.record = name === 'toggle_record' ? !pc.record : name === 'start_record'; return { text: pc.record ? T('開始錄影') : T('停止錄影') }; }
+      if (payload.scene) { pc.scene = payload.scene; return { text: T('{0} 換到場景「{1}」', app, pc.scene) }; }
+      return say(T('會{0}', app ? T('請 {0}', describe(action, config).replace(T('：'), ' ')) : T('執行外掛動作')));
     }
     case 'set_brightness': case 'step_brightness': {
-      pc.volumes['螢幕亮度'] = Math.max(5, Math.min(100, action.level ?? (pc.volumes['螢幕亮度'] ?? 50) + action.step));
-      return { text: `螢幕亮度 ${pc.volumes['螢幕亮度']}%` };
+      pc.volumes[T('螢幕亮度')] = Math.max(5, Math.min(100, action.level ?? (pc.volumes[T('螢幕亮度')] ?? 50) + action.step));
+      return { text: T('螢幕亮度 {0}%', pc.volumes[T('螢幕亮度')]) };
     }
-    default: return say(`會${describe(action, config)}`);
+    default: return say(T('會{0}', describe(action, config)));
   }
 }
 
@@ -399,35 +401,35 @@ const K = (id, label) => ({ label: label || ACTIONS[id].short, action: ACTIONS[i
 const web = (label, url, icon) => ({ label, action: { type: 'open_url', url }, ...icon ? { style: { icon } } : {} });
 const H = (label, icon, ...keys) => ({ label, action: hotkey(...keys), style: { icon } });
 export const SETS = [
-  { name: '日常', hint: '音樂、音量、截圖和常用網站', keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('copy'), K('paste'), K('undo'), web('YouTube', 'https://www.youtube.com'), web('Gmail', 'https://mail.google.com'), K('prev'), K('play'), K('next')] },
-  { name: '直播', hint: '用 OBS 開播、錄影、存重播', keys: [K('obs-start_stream'), K('obs-stop_stream'), K('obs-start_record'), K('obs-stop_record'), K('obs-save_replay_buffer'), K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('prev'), K('play'), K('next')] },
-  { name: '開會', hint: '麥克風、音量、行事曆和信箱', keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), web('行事曆', 'https://calendar.google.com'), web('信箱', 'https://mail.google.com'), K('copy'), K('paste'), { label: '換視窗', action: hotkey('Alt', 'Tab') }] },
-  { name: '剪輯影片', hint: 'Premiere 和達文西共用的快速鍵：播放、入出點、標記', keys: [H('倒著播', 'rewind', 'J'), H('停', 'pause', 'K'), H('快轉', 'fast-forward', 'L'), H('入點', 'log-in', 'I'), H('出點', 'log-out', 'O'), H('上一格', 'skip-back', 'Left'), H('播放', 'play', 'Space'), H('下一格', 'step-forward', 'Right'), H('標記', 'flag', 'M'), H('刪除', 'trash-2', 'Delete'), H('復原', 'undo-2', 'Ctrl', 'Z'), H('重做', 'redo-2', 'Ctrl', 'Shift', 'Z'), K('copy'), K('paste'), H('存檔', 'save', 'Ctrl', 'S')] },
-  { name: '寫程式', hint: 'VS Code 快速鍵，最後兩顆顯示 Claude 和 Codex 在做什麼', faces: [{ slot: 13, face: 'claude' }, { slot: 14, face: 'codex' }], keys: [H('找檔案', 'file-search', 'Ctrl', 'P'), H('全部指令', 'command', 'Ctrl', 'Shift', 'P'), H('全部搜尋', 'search', 'Ctrl', 'Shift', 'F'), H('終端機', 'square-terminal', 'Ctrl', '`'), H('存檔', 'save', 'Ctrl', 'S'), H('執行', 'bug', 'F5'), H('停止', 'square', 'Shift', 'F5'), H('下一步', 'step-forward', 'F10'), H('註解', 'hash', 'Ctrl', '/'), H('排整齊', 'align-left', 'Shift', 'Alt', 'F'), K('undo'), K('copy'), K('paste')] },
-  { name: '簡報', hint: 'PowerPoint 快速鍵：換頁、黑畫面、雷射筆和碼表', keys: [H('上一張', 'arrow-left', 'PageUp'), H('下一張', 'arrow-right', 'PageDown'), H('從頭播', 'presentation', 'F5'), H('從這張播', 'circle-play', 'Shift', 'F5'), H('結束', 'x', 'Esc'), H('黑畫面', 'moon', 'B'), H('白畫面', 'sun', 'W'), H('雷射筆', 'pointer', 'Ctrl', 'L'), H('畫筆', 'pen-line', 'Ctrl', 'P'), H('清掉筆跡', 'eraser', 'E'), K('stopwatch'), K('mic'), K('mute'), K('quieter'), K('louder')] },
-  { name: '看影片', hint: '播放、快轉、全螢幕、字幕和常用影音網站', keys: [H('倒退', 'rewind', 'Left'), K('play'), H('快轉', 'fast-forward', 'Right'), H('全螢幕', 'maximize', 'F'), H('離開全螢幕', 'minimize', 'Esc'), K('prev'), K('next'), H('字幕', 'captions', 'C'), K('dimmer'), K('brighter'), K('mute'), K('quieter'), K('louder'), web('YouTube', 'https://www.youtube.com', 'tv'), web('Netflix', 'https://www.netflix.com', 'film')] }
+  { name: Tk('日常'), hint: T('音樂、音量、截圖和常用網站'), keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('copy'), K('paste'), K('undo'), web('YouTube', 'https://www.youtube.com'), web('Gmail', 'https://mail.google.com'), K('prev'), K('play'), K('next')] },
+  { name: Tk('直播'), hint: T('用 OBS 開播、錄影、存重播'), keys: [K('obs-start_stream'), K('obs-stop_stream'), K('obs-start_record'), K('obs-stop_record'), K('obs-save_replay_buffer'), K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('prev'), K('play'), K('next')] },
+  { name: Tk('開會'), hint: T('麥克風、音量、行事曆和信箱'), keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), web(Tk('行事曆'), 'https://calendar.google.com'), web(Tk('信箱'), 'https://mail.google.com'), K('copy'), K('paste'), { label: Tk('換視窗'), action: hotkey('Alt', 'Tab') }] },
+  { name: Tk('剪輯影片'), hint: T('Premiere 和達文西共用的快速鍵：播放、入出點、標記'), keys: [H(Tk('倒著播'), 'rewind', 'J'), H(Tk('停'), 'pause', 'K'), H(Tk('快轉'), 'fast-forward', 'L'), H(Tk('入點'), 'log-in', 'I'), H(Tk('出點'), 'log-out', 'O'), H(Tk('上一格'), 'skip-back', 'Left'), H(Tk('播放'), 'play', 'Space'), H(Tk('下一格'), 'step-forward', 'Right'), H(Tk('標記'), 'flag', 'M'), H(Tk('刪除'), 'trash-2', 'Delete'), H(Tk('復原'), 'undo-2', 'Ctrl', 'Z'), H(Tk('重做'), 'redo-2', 'Ctrl', 'Shift', 'Z'), K('copy'), K('paste'), H(Tk('存檔'), 'save', 'Ctrl', 'S')] },
+  { name: Tk('寫程式'), hint: T('VS Code 快速鍵，最後兩顆顯示 Claude 和 Codex 在做什麼'), faces: [{ slot: 13, face: 'claude' }, { slot: 14, face: 'codex' }], keys: [H(Tk('找檔案'), 'file-search', 'Ctrl', 'P'), H(Tk('全部指令'), 'command', 'Ctrl', 'Shift', 'P'), H(Tk('全部搜尋'), 'search', 'Ctrl', 'Shift', 'F'), H(Tk('終端機'), 'square-terminal', 'Ctrl', '`'), H(Tk('存檔'), 'save', 'Ctrl', 'S'), H(Tk('執行'), 'bug', 'F5'), H(Tk('停止'), 'square', 'Shift', 'F5'), H(Tk('下一步'), 'step-forward', 'F10'), H(Tk('註解'), 'hash', 'Ctrl', '/'), H(Tk('排整齊'), 'align-left', 'Shift', 'Alt', 'F'), K('undo'), K('copy'), K('paste')] },
+  { name: Tk('簡報'), hint: T('PowerPoint 快速鍵：換頁、黑畫面、雷射筆和碼表'), keys: [H(Tk('上一張'), 'arrow-left', 'PageUp'), H(Tk('下一張'), 'arrow-right', 'PageDown'), H(Tk('從頭播'), 'presentation', 'F5'), H(Tk('從這張播'), 'circle-play', 'Shift', 'F5'), H(Tk('結束'), 'x', 'Esc'), H(Tk('黑畫面'), 'moon', 'B'), H(Tk('白畫面'), 'sun', 'W'), H(Tk('雷射筆'), 'pointer', 'Ctrl', 'L'), H(Tk('畫筆'), 'pen-line', 'Ctrl', 'P'), H(Tk('清掉筆跡'), 'eraser', 'E'), K('stopwatch'), K('mic'), K('mute'), K('quieter'), K('louder')] },
+  { name: Tk('看影片'), hint: T('播放、快轉、全螢幕、字幕和常用影音網站'), keys: [H(Tk('倒退'), 'rewind', 'Left'), K('play'), H(Tk('快轉'), 'fast-forward', 'Right'), H(Tk('全螢幕'), 'maximize', 'F'), H(Tk('離開全螢幕'), 'minimize', 'Esc'), K('prev'), K('next'), H(Tk('字幕'), 'captions', 'C'), K('dimmer'), K('brighter'), K('mute'), K('quieter'), K('louder'), web('YouTube', 'https://www.youtube.com', 'tv'), web('Netflix', 'https://www.netflix.com', 'film')] }
 ];
 /** What a key that shows this value does when it is pressed, unless the user has chosen something: it opens where there is more about it. `orca`: what starts Orca, if it is installed. */
 export function faceAction(face, orca) {
-  if (/^(cpu|gpu)_|^(memory|download|upload)$/.test(face)) return { label: '工作管理員', action: hotkey('Ctrl', 'Shift', 'Esc') };
-  if (/^(claude|codex|antigravity)/.test(face)) return orca ? { label: '打開 Orca', action: { type: 'launch_app', program: orca, args: [] } } : null;
-  return { disk_free: { label: '檔案總管', action: hotkey('Win', 'E') }, volume: K('mute'), date: web('行事曆', 'https://calendar.google.com'), weather: web('氣象署', 'https://www.cwa.gov.tw/') }[face] || null;
+  if (/^(cpu|gpu)_|^(memory|download|upload)$/.test(face)) return { label: Tk('工作管理員'), action: hotkey('Ctrl', 'Shift', 'Esc') };
+  if (/^(claude|codex|antigravity)/.test(face)) return orca ? { label: Tk('打開 Orca'), action: { type: 'launch_app', program: orca, args: [] } } : null;
+  return { disk_free: { label: Tk('檔案總管'), action: hotkey('Win', 'E') }, volume: K('mute'), date: web(Tk('行事曆'), 'https://calendar.google.com'), weather: web(Tk('氣象署'), 'https://www.cwa.gov.tw/') }[face] || null;
 }
 /* ---------- quick panels: all 15 keys at once, some of which show a value ---------- */
 const say = (label, text) => ({ label, action: { type: 'type_text', text } }), ORCA = 'orca';
 const SOUND = [K('mute'), K('quieter'), K('louder')];
 /** A cell is a value, a key, or the program Orca. */
 export const PANELS = [
-  { name: '開發', hint: 'AI 額度、AI 狀態、電腦使用率，和 VS Code 常用鍵', cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'clock', 'claude', 'codex', 'cpu_load', 'gpu_load', 'memory', H('終端機', 'square-terminal', 'Ctrl', '`'), H('全部搜尋', 'search', 'Ctrl', 'Shift', 'F'), H('執行', 'bug', 'F5'), H('存檔', 'save', 'Ctrl', 'S'), K('undo')] },
-  { name: 'AI 工作台', hint: '三家 AI 的額度和狀態、打開 Orca、常用提示詞', cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage', 'claude', 'codex', ORCA, K('mic'), K('shot'), say('先講計畫', '請先說明你打算怎麼做，等我同意再動手。'), say('檢查一遍', '請把剛才的修改從頭檢查一遍，列出問題和風險。'), say('講重點', '請用白話、簡短的繁體中文告訴我目前進度和下一步。'), K('copy'), K('paste')] },
-  { name: '電腦監控', hint: '溫度、使用率、網速、硬碟和天氣', cells: ['cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'download', 'upload', 'disk_free', 'clock', 'weather', H('工作管理員', 'monitor', 'Ctrl', 'Shift', 'Esc'), K('shot'), ...SOUND] },
-  { name: '上班', hint: '日期、天氣、行事曆、信箱、番茄鐘和開會用的鍵', cells: ['date', 'clock', 'weather', web('行事曆', 'https://calendar.google.com', 'calendar'), web('信箱', 'https://mail.google.com', 'mail'), K('copy'), K('paste'), K('shot'), H('換視窗', 'app-window', 'Alt', 'Tab'), H('顯示桌面', 'monitor', 'Win', 'D'), K('timer', '番茄鐘'), K('mic'), ...SOUND] },
-  { name: '遊戲', hint: '溫度、使用率、聲音、截圖、音樂和碼表', cells: ['cpu_temperature', 'gpu_temperature', 'cpu_load', 'gpu_load', 'clock', K('mic'), ...SOUND, K('swap-output'), K('shot'), K('prev'), K('play'), K('next'), K('stopwatch')] },
-  { name: '資訊看板', hint: '15 顆全部拿來看：時間、天氣、電腦和 AI 額度', cells: ['clock', 'date', 'weather', 'volume', 'disk_free', 'cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage'] }
+  { name: Tk('開發'), hint: T('AI 額度、AI 狀態、電腦使用率，和 VS Code 常用鍵'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'clock', 'claude', 'codex', 'cpu_load', 'gpu_load', 'memory', H(Tk('終端機'), 'square-terminal', 'Ctrl', '`'), H(Tk('全部搜尋'), 'search', 'Ctrl', 'Shift', 'F'), H(Tk('執行'), 'bug', 'F5'), H(Tk('存檔'), 'save', 'Ctrl', 'S'), K('undo')] },
+  { name: Tk('AI 工作台'), hint: T('三家 AI 的額度和狀態、打開 Orca、常用提示詞'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage', 'claude', 'codex', ORCA, K('mic'), K('shot'), say(Tk('先講計畫'), T('請先說明你打算怎麼做，等我同意再動手。')), say(Tk('檢查一遍'), T('請把剛才的修改從頭檢查一遍，列出問題和風險。')), say(Tk('講重點'), T('請用白話、簡短的繁體中文告訴我目前進度和下一步。')), K('copy'), K('paste')] },
+  { name: Tk('電腦監控'), hint: T('溫度、使用率、網速、硬碟和天氣'), cells: ['cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'download', 'upload', 'disk_free', 'clock', 'weather', H(Tk('工作管理員'), 'monitor', 'Ctrl', 'Shift', 'Esc'), K('shot'), ...SOUND] },
+  { name: Tk('上班'), hint: T('日期、天氣、行事曆、信箱、番茄鐘和開會用的鍵'), cells: ['date', 'clock', 'weather', web(Tk('行事曆'), 'https://calendar.google.com', 'calendar'), web(Tk('信箱'), 'https://mail.google.com', 'mail'), K('copy'), K('paste'), K('shot'), H(Tk('換視窗'), 'app-window', 'Alt', 'Tab'), H(Tk('顯示桌面'), 'monitor', 'Win', 'D'), K('timer', Tk('番茄鐘')), K('mic'), ...SOUND] },
+  { name: Tk('遊戲'), hint: T('溫度、使用率、聲音、截圖、音樂和碼表'), cells: ['cpu_temperature', 'gpu_temperature', 'cpu_load', 'gpu_load', 'clock', K('mic'), ...SOUND, K('swap-output'), K('shot'), K('prev'), K('play'), K('next'), K('stopwatch')] },
+  { name: Tk('資訊看板'), hint: T('15 顆全部拿來看：時間、天氣、電腦和 AI 額度'), cells: ['clock', 'date', 'weather', 'volume', 'disk_free', 'cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage'] }
 ];
 /** The keys and the values of a quick panel, as a page has them. */
 export function panelKeys({ cells }, orca) {
-  const key = cell => cell === ORCA ? { label: '打開 Orca', style: { icon: 'bot' }, action: { type: 'launch_app', program: orca || '', args: [] } } : typeof cell === 'string' ? faceAction(cell, orca) : cell;
+  const key = cell => cell === ORCA ? { label: Tk('打開 Orca'), style: { icon: 'bot' }, action: { type: 'launch_app', program: orca || '', args: [] } } : typeof cell === 'string' ? faceAction(cell, orca) : cell;
   return { bindings: cells.flatMap((cell, control_index) => { const own = key(cell); return own ? [{ model: 'M4315', control_index, ...structuredClone(own), awaiting_import_consent: false }] : []; }), key_faces: cells.flatMap((cell, slot) => typeof cell === 'string' && cell !== ORCA ? [{ slot, face: cell }] : []) };
 }
 export const faceName = face => FACES.find(([kind]) => kind === face)?.[1] || '';

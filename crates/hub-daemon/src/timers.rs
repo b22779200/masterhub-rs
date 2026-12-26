@@ -70,21 +70,21 @@ impl TimerEngine {
             match entry.phase {
                 TimerPhase::Flashing => {
                     self.entries.remove(&key);
-                    return "計時提醒已關閉".to_string();
+                    return hub_lang::tr("計時提醒已關閉").to_string();
                 }
                 TimerPhase::Running => {
                     entry.advance(now);
                     if entry.phase == TimerPhase::Running {
                         entry.phase = TimerPhase::Paused;
-                        return entry.tell("計時已暫停");
+                        return entry.tell("計時已暫停（{0}）", "計時已暫停（剩餘 {0}）");
                     }
                     self.entries.remove(&key);
-                    return "計時提醒已關閉".to_string();
+                    return hub_lang::tr("計時提醒已關閉").to_string();
                 }
                 TimerPhase::Paused => {
                     entry.phase = TimerPhase::Running;
                     entry.last_tick = now;
-                    return entry.tell("計時繼續");
+                    return entry.tell("計時繼續（{0}）", "計時繼續（剩餘 {0}）");
                 }
             }
         }
@@ -107,13 +107,13 @@ impl TimerEngine {
             },
         );
         if mode == TimerMode::Stopwatch {
-            return "碼表開始了".to_string();
+            return hub_lang::tr("碼表開始了").to_string();
         }
         let label = match mode {
-            TimerMode::Countdown | TimerMode::Stopwatch => "倒數計時",
-            TimerMode::Pomodoro => "番茄鐘專注",
+            TimerMode::Countdown | TimerMode::Stopwatch => "倒數計時已開始（{0}）",
+            TimerMode::Pomodoro => "番茄鐘專注已開始（{0}）",
         };
-        format!("{label}已開始（{}）", format_mmss(remaining_ms))
+        hub_lang::fill(label, &[&format_mmss(remaining_ms)])
     }
 
     pub fn reset(&mut self, key: &TimerKey) {
@@ -168,7 +168,7 @@ impl TimerEngine {
         let entry = self.entries.get(&key)?;
         let alerting = entry.phase == TimerPhase::Flashing;
         let text = if alerting {
-            "時間到".to_string()
+            hub_lang::tr("時間到").to_string()
         } else {
             entry.shown()
         };
@@ -230,7 +230,7 @@ impl TimerEngine {
                     },
                     "remaining_seconds": entry.remaining_ms.div_ceil(1000),
                     "display": if entry.phase == TimerPhase::Flashing {
-                        "時間到".to_string()
+                        hub_lang::tr("時間到").to_string()
                     } else {
                         entry.shown()
                     },
@@ -253,12 +253,12 @@ impl Entry {
             _ => format_mmss(self.remaining_ms),
         }
     }
-    fn tell(&self, what: &str) -> String {
-        let left = match self.mode {
-            TimerMode::Stopwatch => "",
-            _ => "剩餘 ",
+    fn tell(&self, shown: &'static str, left: &'static str) -> String {
+        let text = match self.mode {
+            TimerMode::Stopwatch => shown,
+            _ => left,
         };
-        format!("{what}（{left}{}）", self.shown())
+        hub_lang::fill(text, &[&self.shown()])
     }
     fn advance(&mut self, now: Instant) {
         if self.phase != TimerPhase::Running {

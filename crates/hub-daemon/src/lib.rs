@@ -9,6 +9,7 @@ mod display;
 mod foreground_watcher;
 mod gauges;
 mod history;
+mod language;
 mod lights;
 mod native_hid_loop;
 mod now_playing;

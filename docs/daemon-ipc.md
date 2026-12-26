@@ -39,6 +39,9 @@ hub-daemon --serve --mode native --config work/profiles.json
 | --- | --- |
 | `GET /api/health` | `version`、`mode`、`dispatch_mode`、`active_profile_id`、`native_input_available` 與 `official_software`（呼叫官方軟體唯讀探測器） |
 | `GET /api/devices` | `{"devices":[...],"modules":[...]}`；見下方「裝置清單」 |
+| `GET /api/language` | `{chosen, system, languages:[{code,name}], texts}`；`chosen` 是 `auto` 或使用者選的語言，`texts` 是目前語言的全部文字，沒翻到的已補上英文 |
+| `GET /api/language/<code>` | 某一種語言的 `texts`，只看不選；沒有這種語言時回傳 `404` |
+| `PUT /api/language` | `{"language":"de"}` 或 `{"language":"auto"}`。立刻換掉引擎、系統匣與裝置圖的語言，程式自己取的按鍵名稱一起換，使用者取的不動；存在設定檔旁的 `language.json` |
 | `GET /api/config` | 完整 `AppConfig` |
 | `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |
 | `GET /api/config/export` | 呼叫 `hub_profiles::export_verified_clean()`，回傳 `{config, cleaned_count}`，不改動正在使用的設定；下載時只取 `config` |

@@ -4,7 +4,7 @@ use crate::describe::{control_exists, position};
 use crate::refs::map_actions;
 use crate::risk::{assess, RiskyAction};
 use crate::schema::read_profiles;
-use crate::text::{plain, LocalizedText};
+use crate::text::{plain, LocalizedText, Tongue};
 use crate::ImportError;
 use hub_actions::ActionKind;
 use hub_flow::{Binding, BindingAction, Light, Profile};
@@ -12,6 +12,7 @@ use hub_integrations::IntegrationAction;
 use hub_macros::MacroError;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
+use std::fmt::Display;
 
 /// 256 KiB, the same as the daemon accepts in one request.
 pub const DEFAULT_MAX_IMPORT_BYTES: usize = 256 * 1024;
@@ -166,73 +167,77 @@ impl ImportReviewReport {
 
     /// The whole review as plain text, one line for each key or risky step.
     pub fn summary(&self) -> LocalizedText {
+        LocalizedText::each(|tongue| self.lines(tongue).join("\n"))
+    }
+
+    fn lines(&self, tongue: Tongue) -> Vec<String> {
         let safe = self.safe_everyday_count;
+        let mut lines = vec![tongue.say(
+            "{0} 個按鍵：安全、可直接使用。",
+            "{0} keys: safe, ready to use.",
+            &[&safe],
+        )];
         let risky = self.requires_consent_items.len();
-        let mut zh_tw = vec![format!("{safe} 個按鍵：安全、可直接使用。")];
-        let mut en = vec![format!("{safe} keys: safe, ready to use.")];
         if risky > 0 {
-            zh_tw.push(format!(
-                "{risky} 個按鍵需要您同意，因為會啟動程式或操作其他軟體："
-            ));
-            en.push(format!(
-                "{risky} keys need your consent, because they start programs or control other \
-                 software:"
+            lines.push(tongue.say(
+                "{0} 個按鍵需要您同意，因為會啟動程式或操作其他軟體：",
+                "{0} keys need your consent, because they start programs or control other software:",
+                &[&risky],
             ));
         }
         for item in &self.requires_consent_items {
+            let place = item.place.line(tongue);
             for risk in &item.risks {
-                let (step_zh, step_en) = risk.step.map_or_else(Default::default, |step| {
-                    (format!("（第 {step} 步）"), format!(" (step {step})"))
+                let place = match risk.step {
+                    Some(step) => {
+                        tongue.say("{0}（第 {1} 步）", "{0} (step {1})", &[&place, &step])
+                    }
+                    None => place.clone(),
+                };
+                let action = tongue.of(&risk.action);
+                lines.push(if risk.target.is_empty() {
+                    tongue.say("- {0}：{1}", "- {0}: {1}", &[&place, &action])
+                } else {
+                    let values: [&dyn Display; 3] = [&place, &action, &risk.target];
+                    tongue.say("- {0}：{1}：{2}", "- {0}: {1}: {2}", &values)
                 });
-                let (mut target_zh, mut target_en) = (String::new(), String::new());
-                if !risk.target.is_empty() {
-                    target_zh = format!("：{}", risk.target);
-                    target_en = format!(": {}", risk.target);
-                }
-                zh_tw.push(format!(
-                    "- {}{step_zh}：{}{target_zh}",
-                    item.place.line().zh_tw,
-                    risk.action.zh_tw
-                ));
-                en.push(format!(
-                    "- {}{step_en}: {}{target_en}",
-                    item.place.line().en,
-                    risk.action.en
-                ));
             }
         }
         if !self.ignored_items.is_empty() {
-            let ignored = self.ignored_items.len();
-            zh_tw.push(format!("{ignored} 個按鍵無法使用，不會匯入："));
-            en.push(format!("{ignored} keys cannot be used and are left out:"));
+            lines.push(tongue.say(
+                "{0} 個按鍵無法使用，不會匯入：",
+                "{0} keys cannot be used and are left out:",
+                &[&self.ignored_items.len()],
+            ));
         }
         for item in &self.ignored_items {
-            let (reason_zh, reason_en) = match item.reason {
-                IgnoredReason::UnknownControl => ("沒有這個按鍵", "there is no such control"),
-                IgnoredReason::DuplicateControl => ("同一個按鍵重複設定", "set more than once"),
+            let reason = match item.reason {
+                IgnoredReason::UnknownControl => {
+                    tongue.say("沒有這個按鍵", "there is no such control", &[])
+                }
+                IgnoredReason::DuplicateControl => {
+                    tongue.say("同一個按鍵重複設定", "set more than once", &[])
+                }
             };
-            zh_tw.push(format!("- {}：{reason_zh}", item.place.line().zh_tw));
-            en.push(format!("- {}: {reason_en}", item.place.line().en));
+            let place = item.place.line(tongue);
+            lines.push(tongue.say("- {0}：{1}", "- {0}: {1}", &[&place, &reason]));
         }
-        LocalizedText::new(zh_tw.join("\n"), en.join("\n"))
+        lines
     }
 }
 
 impl Place {
-    fn line(&self) -> LocalizedText {
-        let Self {
-            profile_name,
-            position,
-            label,
-        } = self;
-        let (mut label_zh, mut label_en) = (String::new(), String::new());
-        if !label.is_empty() {
-            label_zh = format!("「{label}」");
-            label_en = format!(" \"{label}\"");
+    fn line(&self, tongue: Tongue) -> String {
+        let (name, position) = (&self.profile_name, tongue.of(&self.position));
+        if self.label.is_empty() {
+            let en = "Page \"{0}\", {1}";
+            return tongue.say("設定頁「{0}」{1}", en, &[name, &position]);
         }
-        LocalizedText::new(
-            format!("設定頁「{profile_name}」{}{label_zh}", position.zh_tw),
-            format!("Page \"{profile_name}\", {}{label_en}", position.en),
+        let en = "Page \"{0}\", {1} \"{2}\"";
+        tongue.say(
+            "設定頁「{0}」{1}「{2}」",
+            en,
+            &[name, &position, &self.label],
         )
     }
 }

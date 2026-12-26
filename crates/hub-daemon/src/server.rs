@@ -7,6 +7,7 @@ use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::gauges::Gauges;
 use crate::history::History;
+use crate::language::{self, Language};
 use crate::native_hid_loop::NativeHidLoop;
 use crate::now_playing::NowPlayingReader;
 use crate::obs_connection::{ObsConnection, ObsSender};
@@ -63,12 +64,12 @@ impl DaemonBackend {
     /// `None` for an action that belongs to Windows and not to another app.
     fn run_in_app(&self, action: &ActionKind) -> Option<Result<ActionOutcome, ActionError>> {
         let app = connected_app(action)?;
-        let failed = |text: String| ActionError::ExecutionFailed(text);
+        let failed = |text: String| ActionError::Told(text);
         let action = match IntegrationAction::from_action_kind(action) {
             Ok(action) => action,
-            Err(_) => return Some(Err(failed(format!("無法辨識 {app} 動作")))),
+            Err(_) => return Some(Err(failed(hub_lang::fill("無法辨識 {0} 動作", &[&app])))),
         };
-        let missing = || Err(failed(format!("{app} 尚未設定")));
+        let missing = || Err(failed(hub_lang::fill("{0} 尚未設定", &[&app])));
         Some(match &action {
             IntegrationAction::Obs(_) => match &self.obs {
                 Some(obs) => obs.run(action),
@@ -104,7 +105,7 @@ impl ActionBackend for DaemonBackend {
             backlight.switch_off();
             return Ok(ActionOutcome {
                 executed: true,
-                summary: "裝置的螢幕和燈關了，碰一下就回來".into(),
+                summary: hub_lang::tr("裝置的螢幕和燈關了，碰一下就回來").into(),
             });
         }
         if let ActionKind::Timer {
@@ -144,14 +145,14 @@ impl ActionBackend for DaemonBackend {
                 .map_err(|_| ActionError::ExecutionFailed(format!("invalid {app} action")))?;
             return Ok(ActionOutcome {
                 executed: true,
-                summary: format!("已模擬派送 {app} 動作"),
+                summary: hub_lang::fill("已模擬派送 {0} 動作", &[&app]),
             });
         }
         Ok(ActionOutcome {
             executed: true,
             summary: match action {
-                ActionKind::Hotkey { .. } => "快捷鍵已模擬",
-                ActionKind::Media { .. } => "媒體控制已模擬",
+                ActionKind::Hotkey { .. } => hub_lang::tr("快捷鍵已模擬"),
+                ActionKind::Media { .. } => hub_lang::tr("媒體控制已模擬"),
                 ActionKind::Audio {
                     op: AudioOp::SwitchDefaultOutput(name),
                     ..
@@ -164,9 +165,9 @@ impl ActionBackend for DaemonBackend {
                     let name = if self.swapped { first } else { second };
                     return Ok(simulated_switch(name));
                 }
-                ActionKind::Audio { .. } => "音量調整已模擬",
-                ActionKind::OpenUrl { .. } => "開啟網頁已模擬",
-                _ => "動作已模擬",
+                ActionKind::Audio { .. } => hub_lang::tr("音量調整已模擬"),
+                ActionKind::OpenUrl { .. } => hub_lang::tr("開啟網頁已模擬"),
+                _ => hub_lang::tr("動作已模擬"),
             }
             .into(),
         })
@@ -200,7 +201,7 @@ fn connected_modules(devices: &[DeviceDescriptor]) -> Value {
 fn simulated_switch(name: &str) -> ActionOutcome {
     ActionOutcome {
         executed: true,
-        summary: format!("已模擬切換預設輸出到「{name}」"),
+        summary: hub_lang::fill("已模擬切換預設輸出到「{0}」", &[&name]),
     }
 }
 
@@ -250,6 +251,8 @@ pub struct UserServices {
     pub hid: HidFactory,
     /// Whether native mode may ask this computer for its temperatures, screens and programs.
     pub computer: bool,
+    /// The language of this computer, such as `de-AT`.
+    pub language: Option<String>,
 }
 
 impl UserServices {
@@ -262,6 +265,7 @@ impl UserServices {
             volume: audio_devices::volume_of_this_computer(),
             hid: hid_of_this_computer(),
             computer: true,
+            language: language::of_this_computer(),
         }
     }
 
@@ -276,6 +280,7 @@ impl UserServices {
             volume: Box::new(|| None),
             hid: no_hid(),
             computer: false,
+            language: None,
         }
     }
 }
@@ -308,6 +313,7 @@ pub struct Server {
     timers: SharedTimers,
     now_playing: Arc<NowPlayingReader>,
     computer: bool,
+    language: Language,
     converter: Converter,
     tray: TrayController,
     paused: bool,
@@ -348,6 +354,8 @@ impl Server {
     ) -> io::Result<Self> {
         // Windows starts programs in a folder of its own choice, so autostart needs all of it.
         let path = path::absolute(path)?;
+        // Before anything has something to say.
+        let language = Language::open(&path, services.language);
         let autostart = Autostart::new(services.autostart, &path);
         let secrets = SharedStore::new(services.secrets);
         let obs = ObsConnection::new(
@@ -503,6 +511,7 @@ impl Server {
             timers,
             now_playing,
             computer: services.computer,
+            language,
             converter,
             tray: TrayController::new(TrayState::default()),
             paused: false,
@@ -702,7 +711,7 @@ impl Server {
         let request = match read_request(stream) {
             Ok(request) => request,
             Err((status, message)) => {
-                let body = json!({"error":message}).to_string();
+                let body = json!({"error":hub_lang::tr(message)}).to_string();
                 let kind = "application/json";
                 respond(stream, status, kind, body.as_bytes(), None, false)?;
                 hang_up(stream);
@@ -766,7 +775,7 @@ impl Server {
         };
         let (status, body) = match result {
             Ok(value) => (200, value),
-            Err((status, error)) => (status, json!({"error":error})),
+            Err((status, error)) => (status, json!({"error":hub_lang::tr(error)})),
         };
         respond(
             stream,
@@ -791,6 +800,11 @@ impl Server {
             }
             ("GET", "/api/integrations/obs/status") => return self.obs.status(),
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
+            ("GET", "/api/language") => return Ok(self.language.describe()),
+            ("PUT", "/api/language") => return self.choose_language(&req.body),
+            ("GET", path) if path.starts_with(LANGUAGE) => {
+                return language::texts(&path[LANGUAGE.len()..])
+            }
             ("GET", "/api/autostart/status") => return self.autostart.status(),
             ("PUT", "/api/autostart") => return self.autostart.configure(&req.body),
             ("GET", "/api/audio/endpoints") => {
@@ -1151,7 +1165,7 @@ impl Server {
     fn apps(&self) -> Value {
         if !self.native {
             let sample = |name: &str, id: &str| json!({"name": name, "program": format!("shell:AppsFolder\\{id}")});
-            return json!({"apps": [sample("小算盤（模擬）", "sample.calculator"), sample("記事本（模擬）", "sample.notepad")]});
+            return json!({"apps": [sample(hub_lang::tr("小算盤（模擬）"), "sample.calculator"), sample(hub_lang::tr("記事本（模擬）"), "sample.notepad")]});
         }
         let apps = if self.computer {
             hub_win32::apps::installed()
@@ -1305,6 +1319,21 @@ impl Server {
         Ok(())
     }
 
+    /// The names that the program gave the keys go along, and the pictures with them.
+    fn choose_language(&mut self, raw: &[u8]) -> ApiResult {
+        let before = self.language.put(raw)?;
+        if before != hub_lang::current() {
+            let mut config = self.config.clone();
+            if language::rename(&mut config, before) {
+                self.replace_all(config)?;
+            }
+            if let Some(pictures) = &self.pictures {
+                pictures.send_again();
+            }
+        }
+        Ok(self.language.describe())
+    }
+
     /// The panels that show pictures, and whether they got them.
     fn panels(&self) -> Value {
         self.pictures.as_ref().map_or(json!([]), Pictures::panels)
@@ -1322,7 +1351,7 @@ impl Server {
         if self.native {
             // A module never says whether it shows a picture.
             result["verified"] = json!(false);
-            result["message"] = json!("已送出，請看裝置確認");
+            result["message"] = json!(hub_lang::tr("已送出，請看裝置確認"));
         }
         Ok(result)
     }
@@ -1374,7 +1403,7 @@ impl Server {
             seed.hash_one((self.next_review, 1))
         );
         let response = json!({"review_id":review_id, "report":pending.report(),
-            "summary":pending.report().summary().zh_tw, "expires_in_seconds":600});
+            "summary":pending.report().summary().text, "expires_in_seconds":600});
         self.pending_imports
             .insert(review_id, (Instant::now(), pending));
         Ok(response)
@@ -1487,16 +1516,20 @@ impl Server {
                 .filter(|p| p.page_of.is_none())
                 .map(|p| TrayProfile {
                     id: p.id.clone(),
-                    name: p.name.clone(),
+                    // What the page calls it, too.
+                    name: match p.name.as_str() {
+                        "Default" => hub_lang::tr("我的日常").to_owned(),
+                        name => name.to_owned(),
+                    },
                 })
                 .collect(),
             active_profile_id: self.config.set_of(&active).to_owned(),
-            ..TrayState::default()
+            language: hub_lang::current(),
         });
         let view = self.tray.view();
         let s = view.summary;
         Ok(
-            json!({"summary":{"language":"zh-TW", "modules_detected":s.modules_detected,
+            json!({"summary":{"language":hub_lang::current(), "modules_detected":s.modules_detected,
             "official_software_running":s.official_software_running,"paused":s.paused,
             "profile_count":s.profile_count,"is_shutting_down":s.is_shutting_down},
             "menu":view.menu.items.iter().map(menu_json).collect::<Vec<_>>(),
@@ -1883,6 +1916,9 @@ fn validate_bindings(
     Ok(())
 }
 
+/// The texts of one language.
+const LANGUAGE: &str = "/api/language/";
+
 /// Where a film that the browser cannot play is handed over.
 const PIECES: &str = "/api/wall/source/";
 
@@ -1890,7 +1926,7 @@ const PIECES: &str = "/api/wall/source/";
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     const SCRIPT: &str = "text/javascript; charset=utf-8";
     const WEBP: &str = "image/webp";
-    Some(match path {
+    Some(match path.split_once('?').map_or(path, |(path, _)| path) {
         "/" | "/index.html" => (
             "text/html; charset=utf-8",
             include_bytes!("../../../app/index.html"),
@@ -1899,6 +1935,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/css; charset=utf-8",
             include_bytes!("../../../app/app.css"),
         ),
+        "/lang.js" => (SCRIPT, include_bytes!("../../../app/lang.js")),
         "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
         "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
@@ -2143,19 +2180,22 @@ impl ServeOptions {
 }
 
 fn claim_instance(name: &str) -> Result<SingleInstanceGuard, &'static str> {
-    SingleInstanceGuard::acquire_named(name).map_err(|error| match error {
-        InstanceError::AlreadyRunning => {
-            "MasterHub 已經在執行，這次不再多開一份，以免兩份程式同時控制裝置。\
+    SingleInstanceGuard::acquire_named(name).map_err(|error| {
+        hub_lang::tr(match error {
+            InstanceError::AlreadyRunning => {
+                "MasterHub 已經在執行，這次不再多開一份，以免兩份程式同時控制裝置。\
              請使用原本那一份；想重新啟動，請先結束它。"
-        }
-        InstanceError::InvalidName | InstanceError::Unavailable => {
-            "無法確認 MasterHub 是否已經在執行，為了保護裝置先不啟動。請重新登入電腦後再試。"
-        }
+            }
+            InstanceError::InvalidName | InstanceError::Unavailable => {
+                "無法確認 MasterHub 是否已經在執行，為了保護裝置先不啟動。請重新登入電腦後再試。"
+            }
+        })
     })
 }
 
 pub fn serve_args(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let options = ServeOptions::parse(args)?;
+    let _ = Language::open(&options.path, language::of_this_computer());
     // Before anything opens a device or a file, and until everything is closed again.
     let _instance = if options.allow_multiple_instances {
         None

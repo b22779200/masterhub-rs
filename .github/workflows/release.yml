@@ -17,6 +17,7 @@ jobs:
         with:
           components: rustfmt, clippy
       - run: python3 scripts/check-public-safety.py
+      - run: python3 scripts/check-languages.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-fail-fast

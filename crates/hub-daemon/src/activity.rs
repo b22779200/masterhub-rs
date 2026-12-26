@@ -89,23 +89,24 @@ fn remember<B: ActionBackend>(
     let result = if taken { Ok(None) } else { run(dispatcher) };
     // What the user stopped, or what does nothing for now, is no failure.
     let failed = match &result {
-        Ok(Some(outcome)) => !outcome.executed && !outcome.summary.ends_with("（已停止）"),
+        Ok(Some(outcome)) => !outcome.executed && !dispatcher.was_stopped(),
         Ok(None) => false,
         Err(_) => true,
     };
     let (text, ok) = match &result {
-        _ if taken => ("回到按鍵圖示了，再按一次才會執行".into(), true),
+        _ if taken => (
+            hub_lang::tr("回到按鍵圖示了，再按一次才會執行").into(),
+            true,
+        ),
         Ok(Some(outcome)) => (outcome.summary.clone(), outcome.executed),
-        Ok(None) if label.is_none() => ("這顆還沒設定".into(), true),
-        Ok(None) => ("目前不執行動作".into(), false),
+        Ok(None) if label.is_none() => (hub_lang::tr("這顆還沒設定").into(), true),
+        Ok(None) => (hub_lang::tr("目前不執行動作").into(), false),
         Err(FlowError::Action(ActionError::ConsentRequired(_))) => {
-            ("匯入的設定還沒允許，沒有執行".into(), false)
+            (hub_lang::tr("匯入的設定還沒允許，沒有執行").into(), false)
         }
         // Only texts that are meant for people; the others can name parts of the system.
-        Err(FlowError::Action(ActionError::ExecutionFailed(text))) if !text.is_ascii() => {
-            (text.clone(), false)
-        }
-        Err(_) => ("沒有成功".into(), false),
+        Err(FlowError::Action(ActionError::Told(text))) => (text.clone(), false),
+        Err(_) => (hub_lang::tr("沒有成功").into(), false),
     };
     let mut log = activity.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(after) = &log.after {

@@ -5,6 +5,7 @@ members = [
     "crates/hub-cmh",
     "crates/hub-display",
     "crates/hub-hal",
+    "crates/hub-lang",
     "crates/hub-probe",
     "crates/hub-integrations",
     "crates/hub-plugins",

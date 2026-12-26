@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+hub-lang = { path = "../hub-lang" }
 hub-actions = { path = "../hub-actions" }
 hub-hal = { path = "../hub-hal" }
 hub-tray = { path = "../hub-tray" }
@@ -28,6 +29,7 @@ windows = { version = "0.61", features = [
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_NetworkManagement_IpHelper",

@@ -177,6 +177,7 @@ dependencies = [
 name = "hub-actions"
 version = "0.1.0-preview.1"
 dependencies = [
+ "hub-lang",
  "serde",
  "serde_json",
  "thiserror",
@@ -220,6 +221,7 @@ dependencies = [
  "hub-flow",
  "hub-hal",
  "hub-integrations",
+ "hub-lang",
  "hub-macros",
  "hub-modules",
  "hub-plugins",
@@ -249,6 +251,7 @@ version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-hal",
+ "hub-lang",
  "hub-macros",
  "hub-modules",
  "serde",
@@ -275,6 +278,13 @@ dependencies = [
  "sha2",
  "thiserror",
  "windows",
+]
+
+[[package]]
+name = "hub-lang"
+version = "0.1.0-preview.1"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -326,6 +336,7 @@ dependencies = [
  "hub-flow",
  "hub-hal",
  "hub-integrations",
+ "hub-lang",
  "hub-macros",
  "hub-modules",
  "serde",
@@ -336,6 +347,9 @@ dependencies = [
 [[package]]
 name = "hub-tray"
 version = "0.1.0-preview.1"
+dependencies = [
+ "hub-lang",
+]
 
 [[package]]
 name = "hub-win32"
@@ -343,6 +357,7 @@ version = "0.1.0-preview.1"
 dependencies = [
  "hub-actions",
  "hub-hal",
+ "hub-lang",
  "hub-tray",
  "serde",
  "serde_json",

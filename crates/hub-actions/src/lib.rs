@@ -15,6 +15,9 @@ pub enum ActionError {
     ConsentRequired(String),
     #[error("action execution failed: {0}")]
     ExecutionFailed(String),
+    /// The same with a text that is meant for people, in their language.
+    #[error("{0}")]
+    Told(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,8 +264,8 @@ pub trait ActionBackend: Send {
     fn release_held_keys(&mut self, keys: &[String]);
     /// A single movement of a key or of the mouse.
     fn input(&mut self, _step: &InputStep) -> Result<(), ActionError> {
-        Err(ActionError::ExecutionFailed(
-            "這裡不能按住按鍵或動滑鼠".into(),
+        Err(ActionError::Told(
+            hub_lang::tr("這裡不能按住按鍵或動滑鼠").into(),
         ))
     }
 }

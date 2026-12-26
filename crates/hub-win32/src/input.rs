@@ -26,13 +26,16 @@ pub fn perform(step: &InputStep) -> Result<(), ActionError> {
         if sent as usize == inputs.len() {
             return Ok(());
         }
-        Err(ActionError::ExecutionFailed(
-            "Windows 擋下了這個按鍵或滑鼠動作（前面的視窗可能是用系統管理員身分開的）".into(),
+        Err(ActionError::Told(
+            hub_lang::tr(
+                "Windows 擋下了這個按鍵或滑鼠動作（前面的視窗可能是用系統管理員身分開的）",
+            )
+            .into(),
         ))
     }
     let key = |name: &str, up: bool| {
         let vk = crate::keys::key_name_to_vk(name)
-            .ok_or_else(|| ActionError::ExecutionFailed(format!("不認得「{name}」這個鍵")))?;
+            .ok_or_else(|| ActionError::Told(hub_lang::fill("不認得「{0}」這個鍵", &[&name])))?;
         // Games look at the place of the key and not at its meaning.
         // SAFETY: a look into a table.
         let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } as u16;
@@ -87,7 +90,7 @@ pub fn perform(step: &InputStep) -> Result<(), ActionError> {
         let Some([x, y]) = *at else { return Ok(()) };
         // SAFETY: plain numbers; Windows keeps the pointer on the screens.
         unsafe { SetCursorPos(x, y) }
-            .map_err(|_| ActionError::ExecutionFailed("滑鼠移不過去".into()))
+            .map_err(|_| ActionError::Told(hub_lang::tr("滑鼠移不過去").into()))
     };
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
     match step {
@@ -136,5 +139,7 @@ pub fn pointer() -> Option<(i32, i32)> {
 pub fn count_real_pixels() {}
 #[cfg(not(windows))]
 pub fn perform(_: &InputStep) -> Result<(), ActionError> {
-    Err(ActionError::ExecutionFailed("這裡不能操作鍵盤滑鼠".into()))
+    Err(ActionError::Told(
+        hub_lang::tr("這裡不能操作鍵盤滑鼠").into(),
+    ))
 }

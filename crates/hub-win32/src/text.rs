@@ -1,9 +1,21 @@
 //! Native Windows GDI UTF-16 text rasterizer for hardware key & dial screens.
 //!
 //! Renders crisp anti-aliased Traditional Chinese, Japanese, Korean, and Latin text
-//! directly onto RGBA8 image buffers using Microsoft JhengHei UI — zero extra crates.
+//! directly onto RGBA8 image buffers in the font of the language in use — zero extra crates.
 
-/// Measures the pixel width of a single-line UTF-16 string in Microsoft JhengHei UI.
+/// The font of Windows with the letters of the language in use. For what it does not have, Windows
+/// takes another one by itself.
+#[cfg(windows)]
+pub fn font_name() -> &'static str {
+    match hub_lang::current() {
+        "zh-Hant" => "Microsoft JhengHei UI",
+        "zh-Hans" => "Microsoft YaHei UI",
+        "ja" => "Yu Gothic UI",
+        _ => "Segoe UI",
+    }
+}
+
+/// Measures the pixel width of a single-line UTF-16 string in [`font_name`].
 #[cfg(windows)]
 pub fn measure_text_width(text: &str, font_px: i32, bold: bool) -> i32 {
     use windows::core::PCWSTR;
@@ -18,7 +30,7 @@ pub fn measure_text_width(text: &str, font_px: i32, bold: bool) -> i32 {
         return 0;
     }
     let wide: Vec<u16> = text.encode_utf16().collect();
-    let face: Vec<u16> = "Microsoft JhengHei UI\0".encode_utf16().collect();
+    let face: Vec<u16> = font_name().encode_utf16().chain([0]).collect();
     unsafe {
         let hdc = CreateCompatibleDC(None);
         if hdc.is_invalid() {
@@ -103,7 +115,7 @@ pub fn draw_text_rgba_scrolled(
     }
 
     let mut wide: Vec<u16> = text.encode_utf16().collect();
-    let face: Vec<u16> = "Microsoft JhengHei UI\0".encode_utf16().collect();
+    let face: Vec<u16> = font_name().encode_utf16().chain([0]).collect();
 
     unsafe {
         let hdc = CreateCompatibleDC(None);

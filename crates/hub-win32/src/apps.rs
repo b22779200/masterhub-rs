@@ -186,7 +186,7 @@ pub fn open(program: &str, args: &[String]) -> Result<(), ActionError> {
     use windows::core::{w, HSTRING, PCWSTR};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let failed = |text: &str| ActionError::ExecutionFailed(text.into());
+    let failed = |text: &'static str| ActionError::Told(hub_lang::tr(text).into());
     let program = program.trim().trim_matches('"').to_owned();
     let path = std::path::Path::new(&program).to_owned();
     if !program.starts_with(FOLDER) && path.is_absolute() && !path.exists() {

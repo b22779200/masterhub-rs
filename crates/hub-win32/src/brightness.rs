@@ -43,9 +43,9 @@ pub fn change(change: Change) -> Result<String, ActionError> {
         None
     };
     let level: u8 = first.ok_or_else(|| {
-        ActionError::ExecutionFailed("這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕".into())
+        ActionError::Told(hub_lang::tr("這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕").into())
     })?;
-    Ok(format!("電腦螢幕亮度 {level}%"))
+    Ok(hub_lang::fill("電腦螢幕亮度 {0}%", &[&level]))
 }
 
 #[cfg(windows)]

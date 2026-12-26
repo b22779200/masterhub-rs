@@ -723,6 +723,8 @@ pub struct FlowDispatcher<B: ActionBackend> {
     fallback: String,
     automatic: bool,
     last_steps: Vec<StepReport>,
+    /// The user has stopped what ran last.
+    stopped: bool,
     backend: B,
     held_hotkeys: HashMap<ControlId, Vec<String>>,
     /// When a fader that does something once was last moved, and what came of it.
@@ -746,6 +748,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             fallback,
             automatic: false,
             last_steps: Vec::new(),
+            stopped: false,
             backend,
             held_hotkeys: HashMap::new(),
             slides: HashMap::new(),
@@ -847,7 +850,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         let name = page.face(model, index).map(|b| b.label.clone());
         Some(ActionOutcome {
             executed: true,
-            summary: format!("旋鈕現在是「{}」", name.unwrap_or_default()),
+            summary: hub_lang::fill("旋鈕現在是「{0}」", &[&name.unwrap_or_default()]),
         })
     }
 
@@ -887,6 +890,11 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     /// A handle for input/UI watchers; usable while a sequence blocks this thread.
     pub fn playback_control(&self) -> PlaybackControl {
         self.control.clone()
+    }
+
+    /// Whether the user has stopped what ran last, which is no failure.
+    pub fn was_stopped(&self) -> bool {
+        self.stopped
     }
 
     pub fn last_steps(&self) -> &[StepReport] {
@@ -953,6 +961,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         gesture: Gesture,
     ) -> Result<Option<ActionOutcome>, FlowError> {
         self.last_steps.clear();
+        self.stopped = false;
         let Some(cancel) = self.control.begin(&control.device_id) else {
             return Ok(None);
         };
@@ -966,6 +975,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
         event: &ControlEvent,
     ) -> Result<Option<ActionOutcome>, FlowError> {
         self.last_steps.clear();
+        self.stopped = false;
         let mut slide = None;
         let (control, hold) = match event {
             ControlEvent::DeviceDisconnected { device_id } => {
@@ -983,7 +993,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                 if let Some(name) = self.control.stop_playing_of(cid) {
                     return Ok(Some(ActionOutcome {
                         executed: true,
-                        summary: format!("「{name}」停下來了"),
+                        summary: hub_lang::fill("「{0}」停下來了", &[&name]),
                     }));
                 }
                 (cid, true)
@@ -1133,8 +1143,9 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             }
             BindingAction::Sequence(sequence) => {
                 self.release_all_held();
-                let sequence = (sequence.with_parts(&self.config.snippets))
-                    .map_err(|_| ActionError::ExecutionFailed("這個組合用到的片段不見了".into()))?;
+                let sequence = (sequence.with_parts(&self.config.snippets)).map_err(|_| {
+                    ActionError::Told(hub_lang::tr("這個組合用到的片段不見了").into())
+                })?;
                 if let (Some(player), false) = (&self.player, sequence.is_short()) {
                     let name = if label.is_empty() {
                         sequence.name()
@@ -1144,9 +1155,9 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                     let summary = match self.control.start_playing(control, name) {
                         Some(token) => {
                             player(sequence.clone(), token);
-                            format!("「{name}」開始了，再按一次就停")
+                            hub_lang::fill("「{0}」開始了，再按一次就停", &[&name])
                         }
-                        None => format!("「{name}」還在執行"),
+                        None => hub_lang::fill("「{0}」還在執行", &[&name]),
                     };
                     return Ok(Some(ActionOutcome {
                         executed: true,
@@ -1175,7 +1186,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                         self.last_steps.push(StepReport {
                             index,
                             executed: true,
-                            summary: format!("已等待 {ms} 毫秒"),
+                            summary: hub_lang::fill("已等待 {0} 毫秒", &[&ms]),
                         });
                     }
                 }
@@ -1184,21 +1195,22 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                         self.last_steps.push(StepReport {
                             index,
                             executed: false,
-                            summary: "未執行（已中止）".into(),
+                            summary: hub_lang::tr("未執行（已中止）").into(),
                         });
                     }
                 }
                 self.last_steps.sort_by_key(|s| s.index);
                 let status = match summary.status {
-                    RunStatus::Completed => "全部完成",
-                    RunStatus::Cancelled(_) => "已停止",
-                    RunStatus::Failed { .. } => "動作未完成，已停止",
+                    RunStatus::Completed => hub_lang::tr("全部完成"),
+                    RunStatus::Cancelled(_) => hub_lang::tr("已停止"),
+                    RunStatus::Failed { .. } => hub_lang::tr("動作未完成，已停止"),
                 };
+                self.stopped = matches!(summary.status, RunStatus::Cancelled(_));
                 Ok(Some(ActionOutcome {
                     executed: summary.status == RunStatus::Completed,
-                    summary: format!(
-                        "已完成 {} / {} 個步驟（{}）",
-                        summary.completed_steps, summary.total_steps, status
+                    summary: hub_lang::fill(
+                        "已完成 {0} / {1} 個步驟（{2}）",
+                        &[&summary.completed_steps, &summary.total_steps, &status],
                     ),
                 }))
             }

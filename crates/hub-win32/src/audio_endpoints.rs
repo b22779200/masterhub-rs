@@ -54,7 +54,8 @@ fn other_output<'a>(
 ) -> Result<&'a AudioEndpoint, ActionError> {
     let first_in_use = match_endpoint(outputs, first).is_ok_and(|e| Some(e.id.as_str()) == in_use);
     let name = if first_in_use { second } else { first };
-    match_endpoint(outputs, name).map_err(|_| failure(&format!("找不到「{name}」，可能沒有接上")))
+    match_endpoint(outputs, name)
+        .map_err(|_| ActionError::Told(hub_lang::fill("找不到「{0}」，可能沒有接上", &[&name])))
 }
 
 fn failure(message: &str) -> ActionError {
@@ -316,7 +317,7 @@ pub(crate) mod native {
             .collect();
         let name = &other_output(&outputs, default_output().as_deref(), first, second)?.name;
         switch_default_output(name)?;
-        Ok(format!("聲音改從「{name}」出來"))
+        Ok(hub_lang::fill("聲音改從「{0}」出來", &[&name]))
     }
 
     pub(crate) fn switch_default_output(name: &str) -> Result<String, ActionError> {

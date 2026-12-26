@@ -76,7 +76,7 @@ impl Weather {
         })
     }
     pub fn json(self) -> Value {
-        json!({"sky": self.sky.name(), "now": self.now, "low": self.low, "high": self.high})
+        json!({"sky": hub_lang::tr(self.sky.name()), "now": self.now, "low": self.low, "high": self.high})
     }
 }
 
@@ -206,16 +206,16 @@ impl WeatherReader {
             return Err((400, "請填城市名稱"));
         }
         if self.simulated {
-            let place =
-                json!({"name": name, "area": "虛擬體驗", "latitude": 25.0, "longitude": 121.5});
+            let place = json!({"name": name, "area": hub_lang::tr("虛擬體驗"), "latitude": 25.0, "longitude": 121.5});
             return Ok(json!({"places": [place]}));
         }
         if !self.computer {
             return Err((422, "這裡不能連網"));
         }
         let address = format!(
-            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=6&language=zh",
-            encoded(&name)
+            "https://geocoding-api.open-meteo.com/v1/search?name={}&count=6&language={}",
+            encoded(&name),
+            hub_lang::current().split('-').next().unwrap_or("en")
         );
         let text = hub_win32::web::fetch(&address, Duration::from_secs(6));
         let text = text.ok_or((502, "連不上天氣服務，請確認網路後再試"))?;

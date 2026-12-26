@@ -25,18 +25,18 @@ impl ObsSender {
         let (send, receive) = mpsc::sync_channel(1);
         self.0
             .try_send(Command::Run(action, Instant::now(), send))
-            .map_err(|_| ActionError::ExecutionFailed("OBS 正忙碌，請稍後再試".into()))?;
+            .map_err(|_| ActionError::Told(hub_lang::tr("OBS 正忙碌，請稍後再試").into()))?;
         if receive
             .recv_timeout(Duration::from_secs(4))
             .unwrap_or(false)
         {
             Ok(ActionOutcome {
                 executed: true,
-                summary: "已完成 OBS 操作".into(),
+                summary: hub_lang::tr("已完成 OBS 操作").into(),
             })
         } else {
-            Err(ActionError::ExecutionFailed(
-                "OBS 尚未連線或未完成操作，請確認連線設定".into(),
+            Err(ActionError::Told(
+                hub_lang::tr("OBS 尚未連線或未完成操作，請確認連線設定").into(),
             ))
         }
     }
@@ -114,7 +114,7 @@ impl ObsConnection {
                     let diagnostics = runner.diagnostics();
                     publish(&shared, generation, json!({
                         "state":diagnostics.state,
-                        "last_error":diagnostics.last_error.map(|_| "無法連接 OBS，請確認 OBS 已開啟、連接埠與密碼正確")
+                        "last_error":diagnostics.last_error.map(|_| hub_lang::tr("無法連接 OBS，請確認 OBS 已開啟、連接埠與密碼正確"))
                     }));
                 }
             }
@@ -236,7 +236,7 @@ impl ObsConnection {
             .0
             .try_send(Command::Configure(self.generation, port, next))
             .map_err(|_| {
-                publish(&self.status, self.generation, json!({"state":"disconnected", "last_error":"設定已保存，連線忙碌中，請稍後再按保存"}));
+                publish(&self.status, self.generation, json!({"state":"disconnected", "last_error":hub_lang::tr("設定已保存，連線忙碌中，請稍後再按保存")}));
                 (503, "設定已保存，連線忙碌中，請稍後再按保存")
             })?;
         self.status()

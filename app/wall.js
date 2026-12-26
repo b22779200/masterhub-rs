@@ -1,6 +1,7 @@
 // One picture or film across all fifteen key screens: opens it, cuts it to size and turns it into the
 // finished tiles that the engine plays. Everything happens in this page; only films that the browser cannot
 // play go to the engine first, which has Windows make an MP4 of them.
+import { T } from './lang.js';
 import { openPicture, toBase64 } from './pictures.js';
 
 // The keys as a picture sees them: 72 pixels each, and between them what the gaps of the panel hide.
@@ -57,7 +58,7 @@ export async function openWall(file, turns, convert) {
   if (file.type.startsWith('video/') || FILM.test(file.name)) {
     try { return finish(await fromVideo(file)); } catch { /* perhaps Windows can */ }
     const mp4 = await convert(file);
-    try { return finish(await fromVideo(mp4), { converted: true }); } catch { throw Error('影片轉好了，但瀏覽器還是播不了。請先用別的程式轉成 MP4（H.264）再試。'); }
+    try { return finish(await fromVideo(mp4), { converted: true }); } catch { throw Error(T('影片轉好了，但瀏覽器還是播不了。請先用別的程式轉成 MP4（H.264）再試。')); }
   }
   const still = await openPicture(file);
   if (still.moves && 'ImageDecoder' in window) { try { return finish(await fromAnimation(file)); } catch { /* the first picture is better than none */ } }

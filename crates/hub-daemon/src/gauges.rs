@@ -471,7 +471,16 @@ fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
 
 const SIDE: u32 = 240;
 /// White on black: digits of two sizes, and below them the words, four in a row.
-static GLYPHS: &[u8] = include_bytes!("../assets/dial-glyphs.png");
+/// One sheet for each language.
+fn glyphs(language: &str) -> &'static [u8] {
+    match language {
+        "en" => include_bytes!("../assets/dial-glyphs.en.png"),
+        "zh-Hans" => include_bytes!("../assets/dial-glyphs.zh-Hans.png"),
+        "ja" => include_bytes!("../assets/dial-glyphs.ja.png"),
+        "de" => include_bytes!("../assets/dial-glyphs.de.png"),
+        _ => include_bytes!("../assets/dial-glyphs.png"),
+    }
+}
 const SHEET: (u32, u32) = (960, 568);
 const LARGE: (u32, u32) = (60, 96);
 const SMALL: (u32, u32) = (26, 40);
@@ -501,9 +510,12 @@ type Cut = (u32, u32, u32, u32);
 
 impl Pen {
     pub fn new() -> Option<Self> {
+        Self::speaking(hub_lang::current())
+    }
+    fn speaking(language: &str) -> Option<Self> {
         let (w, h) = SHEET;
         let target = DisplayTarget::new(w, h, ColorFormat::Rgba8, ByteOrder::LittleEndian).ok()?;
-        let sheet = decode_png(GLYPHS).ok()?;
+        let sheet = decode_png(glyphs(language)).ok()?;
         let sheet = render(&sheet, &target, FitMode::CenterCrop, [0; 3]);
         Some(Self { sheet })
     }
@@ -831,7 +843,7 @@ impl Pen {
             &mut rgba,
             SIDE,
             SIDE,
-            status_text,
+            hub_lang::tr(status_text),
             34,
             true,
             [244, 241, 236],
@@ -949,6 +961,11 @@ impl Sketch<'_> {
     }
     fn word(&mut self, word: u32, y: u32, color: [u8; 3]) {
         let cut = self.word_cut(word);
+        // Long words are made smaller, so that they stay inside the ring of the round screen.
+        const MOST: u32 = 150;
+        if cut.2 > MOST {
+            return self.enlarge(cut, MOST as f32 / cut.2 as f32, y + 2, color);
+        }
         self.stamp(cut, SIDE / 2 - cut.2 / 2, y, color);
     }
     /// A part of the sheet, enlarged and in the middle.
@@ -1125,11 +1142,11 @@ mod tests {
     }
 
     /// To look at what was drawn.
-    fn sample(kind: &str, number: usize, frame: &RenderedFrame) {
+    fn sample(kind: &str, language: &str, number: usize, frame: &RenderedFrame) {
         let Some(folder) = std::env::var_os("MASTERHUB_DIAL_SAMPLES") else {
             return;
         };
-        let path = std::path::Path::new(&folder).join(format!("{kind}-{number:02}.png"));
+        let path = std::path::Path::new(&folder).join(format!("{kind}-{language}-{number:02}.png"));
         let file = std::fs::File::create(path).unwrap();
         let mut encoder = png::Encoder::new(file, SIDE, SIDE);
         encoder.set_color(png::ColorType::Rgba);
@@ -1144,7 +1161,6 @@ mod tests {
 
     #[test]
     fn every_value_has_a_picture_of_its_own_that_fits_the_round_screen() {
-        let pen = Pen::new().unwrap();
         let clock = |minute, weekday| {
             Reading::Clock(Clock {
                 month: 12,
@@ -1166,21 +1182,24 @@ mod tests {
             unreachable!()
         };
         all.push(Reading::Date(today));
-        let mut seen = std::collections::HashSet::new();
-        for reading in all {
-            let image = pen.draw(&reading).unwrap();
-            let target =
-                DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
-            let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
-            for (at, pixel) in frame.bytes().chunks(4).enumerate() {
-                let (x, y) = (at as f32 % 240.0 - 119.5, (at / 240) as f32 - 119.5);
-                assert!(
-                    x.hypot(y) < 118.0 || pixel[..3] == PAPER,
-                    "{reading:?} at {x} {y}"
-                );
+        for (language, _) in hub_lang::all() {
+            let pen = Pen::speaking(language).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            for reading in &all {
+                let image = pen.draw(reading).unwrap();
+                let target =
+                    DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
+                let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
+                for (at, pixel) in frame.bytes().chunks(4).enumerate() {
+                    let (x, y) = (at as f32 % 240.0 - 119.5, (at / 240) as f32 - 119.5);
+                    assert!(
+                        x.hypot(y) < 118.0 || pixel[..3] == PAPER,
+                        "{language}: {reading:?} at {x} {y}"
+                    );
+                }
+                sample("dial", language, seen.len(), &frame);
+                assert!(seen.insert(frame.key()), "{language}: {reading:?}");
             }
-            sample("dial", seen.len(), &frame);
-            assert!(seen.insert(frame.key()), "{reading:?}");
         }
     }
 
@@ -1233,7 +1252,6 @@ mod tests {
 
     #[test]
     fn a_key_has_room_for_every_value() {
-        let pen = Pen::new().unwrap();
         let speeds = [0, 999_499, 999_500, 12_340_000, 99_960_000, 1_250_000_000];
         let texts = speeds.map(|n| Speed::of(n).text());
         assert_eq!(texts, ["0", "999", "1.0", "12.3", "100", "1250"]);
@@ -1253,25 +1271,28 @@ mod tests {
             all.push(Reading::Traffic(true, Some(Speed::of(speed))));
         }
         all.extend(agents());
-        let mut seen = std::collections::HashSet::new();
-        for reading in all {
-            let image = pen.draw_key(&reading).unwrap();
-            let target =
-                DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
-            let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
-            for (at, pixel) in frame.bytes().chunks(4).enumerate() {
-                let x = at % SIDE as usize;
-                assert!(
-                    (4..236).contains(&x)
-                        || pixel[..3] == PAPER
-                        || matches!(reading, Reading::Calling(..)),
-                    "{reading:?} at {x}"
-                );
+        for (language, _) in hub_lang::all() {
+            let pen = Pen::speaking(language).unwrap();
+            let mut seen = std::collections::HashSet::new();
+            for reading in &all {
+                let image = pen.draw_key(reading).unwrap();
+                let target =
+                    DisplayTarget::new(SIDE, SIDE, ColorFormat::Rgba8, ByteOrder::LittleEndian);
+                let frame = render(&image, &target.unwrap(), FitMode::CenterCrop, [0; 3]);
+                for (at, pixel) in frame.bytes().chunks(4).enumerate() {
+                    let x = at % SIDE as usize;
+                    assert!(
+                        (4..236).contains(&x)
+                            || pixel[..3] == PAPER
+                            || matches!(reading, Reading::Calling(..)),
+                        "{language}: {reading:?} at {x}"
+                    );
+                }
+                sample("key", language, seen.len(), &frame);
+                assert!(seen.insert(frame.key()), "{language}: {reading:?}");
             }
-            sample("key", seen.len(), &frame);
-            assert!(seen.insert(frame.key()), "{reading:?}");
+            assert!(pen.draw_key(&Reading::Temperatures(None, None)).is_none());
         }
-        assert!(pen.draw_key(&Reading::Temperatures(None, None)).is_none());
     }
 
     #[test]

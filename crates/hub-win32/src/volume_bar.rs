@@ -99,8 +99,12 @@ pub(crate) fn change(
     if speaker.muted()? != was_muted {
         speaker.set_muted(was_muted)?;
     }
-    let muted = if was_muted { "（目前靜音）" } else { "" };
-    Ok((format!("電腦音量 {goal}%{muted}"), answered))
+    let text = if was_muted {
+        "電腦音量 {0}%（目前靜音）"
+    } else {
+        "電腦音量 {0}%"
+    };
+    Ok((hub_lang::fill(text, &[&goal]), answered))
 }
 
 fn toggle_mute(
@@ -126,7 +130,7 @@ fn toggle_mute(
     } else {
         "電腦靜音了"
     };
-    Ok((text.into(), answered))
+    Ok((hub_lang::tr(text).into(), answered))
 }
 
 fn wait_until<S: Speaker>(

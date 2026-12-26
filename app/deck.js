@@ -1,6 +1,7 @@
 // Draws the base and its modules, and keeps where they sit. The module pictures are HubDeck's
 // (MIT, see THIRD_PARTY_NOTICES.md). Colours and positions go in SVG attributes: the page's content security
 // policy allows no inline styles.
+import { T } from './lang.js';
 import { ICONS } from './icons.js';
 import { MODULES, KNOB_PLACES, cid, blockOf, nameOn } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
@@ -35,17 +36,24 @@ function glyph(name, color) {
   const body = parts.replace(/<(rect|circle|ellipse|polygon) /g, `<$1 fill="url(#g-${color})" `).replace(/<path d="([^"]*[zZ])"/g, `<path fill="url(#g-${color})" d="$1"`);
   return `<g fill="none" stroke="${COLORS[color][0]}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</g>`;
 }
+const wideLetter = c => c.charCodeAt(0) > 0x2e7f, lettersWide = text => [...text].reduce((n, c) => n + (wideLetter(c) ? 1 : .58), 0);
+/** The whole text if it is not wider than `most` Chinese letters; if it is, `kept` of it. */
+function cutText(text, most, kept) {
+  if (lettersWide(text) <= most) return text;
+  let shown = ''; for (const c of text) { if (lettersWide(shown + c) > kept) break; shown += c; }
+  return `${shown.trim()}…`;
+}
 /** What of a name fits on a key, and how big. */
 export function labelOnFace(label) {
-  const units = [...label].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
-  return { shown: units > 8 ? `${[...label].slice(0, 7).join('')}…` : label, size: Math.min(13, 62 / Math.max(1, Math.min(units, 8))).toFixed(1) };
+  const units = lettersWide(label);
+  return { shown: cutText(label, 8, 7), size: Math.min(13, 62 / Math.max(1, Math.min(units, 8))).toFixed(1) };
 }
 /** Where the name of a key goes, on 72 × 72: its lines from top to bottom, and how big. `style`: what the user has chosen (`FaceStyle` in hub-flow). */
 export function nameLayout(label, style) {
-  const { size, place } = style || {}, width = text => [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .58), 0);
+  const { size, place } = style || {}, width = lettersWide;
   if (place === 'only') {
-    // As many lines as make it biggest.
-    const letters = [...label].slice(0, 16), most = { small: 13, large: 30 }[size] || 21, split = n => { const total = width(letters.join('')), lines = ['']; let used = 0; for (const c of letters) { if (used >= total * lines.length / n - .01 && lines.length < n) lines.push(''); lines[lines.length - 1] += c; used += width(c); } return lines.map(line => line.trim()).filter(Boolean); };
+    // As many lines as make it biggest. Words stay whole; Chinese and Japanese can end a line anywhere.
+    const letters = [...label].slice(0, 16).join('').match(/[^\s\u2e80-\uffff]+\s*|[\s\S]/gu) || [], most = { small: 13, large: 30 }[size] || 21, split = n => { const total = width(letters.join('')), lines = ['']; let used = 0; for (const c of letters) { if (used >= total * lines.length / n - .01 && lines.length < n) lines.push(''); lines[lines.length - 1] += c; used += width(c); } return lines.map(line => line.trim()).filter(Boolean); };
     const best = [1, 2, 3].map(n => { const lines = split(n); return { lines, size: Math.min(most, 64 / Math.max(1, ...lines.map(width)), 62 / 1.18 / Math.max(1, lines.length)) }; }).reduce((a, b) => b.size > a.size + .5 ? b : a);
     return { size: best.size.toFixed(1), lines: best.lines.map((text, i) => ({ text, y: +(36 + best.size * (.36 + (i - (best.lines.length - 1) / 2) * 1.18)).toFixed(1) })) };
   }
@@ -70,7 +78,7 @@ export function face(binding, pc, picture, timer, shown) {
   if (timer) {
     const tone = timer.phase === 'flashing' ? 'red' : timer.phase === 'paused' ? 'white' : 'amber';
     const accent = timer.phase === 'flashing' ? '#ff5d55' : timer.phase === 'paused' ? '#ffa92e' : '#ffb057';
-    const sub = timer.phase === 'flashing' ? '時間到' : timer.phase === 'paused' ? '已暫停' : timer.phase === 'counting' ? '計時中' : '倒數中';
+    const sub = timer.phase === 'flashing' ? T('時間到') : timer.phase === 'paused' ? T('已暫停') : timer.phase === 'counting' ? T('計時中') : T('倒數中');
     const mark = timer.phase === 'paused'
       ? `<rect x="31" y="9" width="3.5" height="9" rx="1" fill="${accent}"/><rect x="37.5" y="9" width="3.5" height="9" rx="1" fill="${accent}"/>`
       : `<circle cx="36" cy="13.5" r="3.8" fill="${accent}"/>`;
@@ -83,8 +91,8 @@ export function face(binding, pc, picture, timer, shown) {
   if (ICONS[style?.icon]) name = style.icon; if (style?.back) color = 'white';
   if (pc) {
     if (block.id === 'play' && pc.playing) { name = 'pause'; on = true; }
-    if (block.id === 'mute' && pc.muted['電腦']) { color = 'red'; on = true; }
-    if (block.id === 'mic' && pc.muted['麥克風']) { name = 'mic-off'; color = 'white'; on = true; }
+    if (block.id === 'mute' && pc.muted[T('電腦')]) { color = 'red'; on = true; }
+    if (block.id === 'mic' && pc.muted[T('麥克風')]) { name = 'mic-off'; color = 'white'; on = true; }
     if (/-(start|toggle)_stream$/.test(block.id) && pc.live || /-(start|toggle)_record$/.test(block.id) && pc.record) on = true;
     if (action.payload?.scene && action.payload.scene === pc.scene) on = true;
   }
@@ -104,9 +112,9 @@ export function dialFace(reading) {
   } else if (reading.calling && reading.lit) {
     inside = `<circle cx="120" cy="120" r="117" fill="${TONES.amber}"/>` + text(120, 142, 168 / reading.text.length, reading.text, '#111015') + text(120, 199, 26, reading.word, '#111015') + (reading.note ? text(120, 74, 26, reading.note, '#111015') : '');
   } else if (reading.resetsAt) {
-    inside = text(120, 55, 26, reading.word, TONES.soft) + reading.resetsAt.map((one, i) => text(26, 106 + i * 52, 26, one.word, TONES.soft, 'start') + text(214, 110 + i * 52, 37, one.text, undefined, 'end')).join('') + text(120, 205, 26, '重置', TONES.soft);
+    inside = text(120, 55, 26, reading.word, TONES.soft) + reading.resetsAt.map((one, i) => text(26, 106 + i * 52, 26, one.word, TONES.soft, 'start') + text(214, 110 + i * 52, 37, one.text, undefined, 'end')).join('') + text(120, 205, 26, T('重置'), TONES.soft);
   } else if (reading.limit || reading.both) {
-    const resets = y => reading.resets ? text(128, y + 25, 24, reading.resets, TONES.soft, 'end') + text(136, y + 23, 21, '重置', TONES.soft, 'start') : '', bar = (y, level, color) => `<rect x="26" y="${y}" width="188" height="8" fill="#33313c"/><rect x="26" y="${y}" width="${1.88 * level}" height="8" fill="${TONES[color]}"/>`;
+    const resets = y => reading.resets ? text(128, y + 25, 24, reading.resets, TONES.soft, 'end') + text(136, y + 23, 21, T('重置'), TONES.soft, 'start') : '', bar = (y, level, color) => `<rect x="26" y="${y}" width="188" height="8" fill="#33313c"/><rect x="26" y="${y}" width="${1.88 * level}" height="8" fill="${TONES[color]}"/>`;
     inside = reading.limit ? arc(100, '#33313c') + (reading.level > 0 ? arc(reading.level, TONES[reading.color]) : '') + text(120, 61, 26, reading.word, TONES.soft) + text(120, 136, 76, reading.text, TONES[reading.ink]) + text(120, 173, 26, reading.below) + resets(186)
       : text(120, 45, 26, reading.word, TONES.soft) + reading.both.map((one, i) => { const y = 54 + i * 60; return text(26, y + 39, 26, one.word, TONES.soft, 'start') + text(214, y + 43, 37, one.text, TONES[one.ink], 'end') + bar(y + 53, one.level, one.color); }).join('') + resets(178);
   } else {
@@ -261,7 +269,7 @@ const outside = model => { const image = picture(FILES[model], MODULES[model].w 
 /** Turns what is drawn upright into its place. */
 export const facing = (model, turn) => { const { w, h } = MODULES[model]; return { 0: '', 90: `translate(${h * 100} 0) rotate(90)`, 180: `translate(${w * 100} ${h * 100}) rotate(180)`, 270: `translate(0 ${w * 100}) rotate(270)` }[turn]; };
 const still = (model, turn) => `<g transform="${facing(model, turn)}">${outside(model)}${model === 'M005S' ? range(5).map(i => `<g transform="translate(${31 + i * 72} 82)">${picture('fadercap-0', 50, 36)}</g>`).join('') : ''}</g>`;
-const caption = (x, y, text, color = '#e9e6ee', size = 13) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" class="cap" fill="${color}">${esc([...text].length > 7 ? `${[...text].slice(0, 6).join('')}…` : text)}</text>`;
+const caption = (x, y, text, color = '#e9e6ee', size = 13) => `<text x="${x}" y="${y}" text-anchor="middle" font-size="${size}" class="cap" fill="${color}">${esc(cutText(text, 7, 6))}</text>`;
 function hits(model) {
   const hit = (index, shape) => `<g class="hit" data-c="${cid(model, index)}" tabindex="0" role="button">${shape('ring')}${shape('area')}</g>`;
   if (model === 'M4315') return range(15).map(i => { const [x, y] = KEY(i); return hit(i, c => `<rect class="${c}" x="${x - 3}" y="${y - 3}" width="59" height="59" rx="13"/>`); }).join('');
@@ -270,23 +278,23 @@ function hits(model) {
   if (model === 'M032LE') return [45, 217].map((x, i) => hit(i, c => `<rect class="${c}" x="${x - 5}" y="25" width="148" height="50" rx="10"/>`)).join('');
   return range(5).map(i => hit(i, c => `<rect class="${c}" x="${28 + i * 72}" y="18" width="56" height="164" rx="12"/>`)).join('');
 }
-const TURNS = { 0: '正的', 90: '向右轉了 90 度', 180: '倒過來', 270: '向左轉了 90 度' };
+const TURNS = { 0: T('正的'), 90: T('向右轉了 90 度'), 180: T('倒過來'), 270: T('向左轉了 90 度') };
 export const turnName = turn => TURNS[turn];
 function hold(model, turn) {
   const { name } = MODULES[model], { w, h } = sizeOf(model, turn), x = w * 100 - 24, y = h * 100 - 24;
-  return `<g class="hold" data-hold="${model}" tabindex="0" role="button" aria-label="${name}，${TURNS[turn]}。按 Enter 或方向鍵選新位置，按 R 轉方向，按 Delete 拿下來"><rect x="7" y="7" width="${w * 100 - 14}" height="${h * 100 - 14}" rx="17"/><text x="${w * 50}" y="${h * 50 + 6}">${name}</text></g><g class="takeoff" data-off="${model}" role="button" tabindex="0" aria-label="把${name}拿下來"><circle cx="${x}" cy="24" r="15"/><path transform="translate(${x - 10} 14) scale(.83)" d="M18 6 6 18M6 6l12 12"/></g><g class="turner" data-turn="${model}" role="button" tabindex="0" aria-label="把${name}轉方向"><circle cx="${x}" cy="${y}" r="15"/><g transform="translate(${x - 10} ${y - 10}) scale(.83)">${ICONS['rotate-cw']}</g></g>`;
+  return `<g class="hold" data-hold="${model}" tabindex="0" role="button" aria-label="${T('{0}，{1}。按 Enter 或方向鍵選新位置，按 R 轉方向，按 Delete 拿下來', name, TURNS[turn])}"><rect x="7" y="7" width="${w * 100 - 14}" height="${h * 100 - 14}" rx="17"/><text x="${w * 50}" y="${h * 50 + 6}">${name}</text></g><g class="takeoff" data-off="${model}" role="button" tabindex="0" aria-label="${T('把{0}拿下來', name)}"><circle cx="${x}" cy="24" r="15"/><path transform="translate(${x - 10} 14) scale(.83)" d="M18 6 6 18M6 6l12 12"/></g><g class="turner" data-turn="${model}" role="button" tabindex="0" aria-label="${T('把{0}轉方向', name)}"><circle cx="${x}" cy="${y}" r="15"/><g transform="translate(${x - 10} ${y - 10}) scale(.83)">${ICONS['rotate-cw']}</g></g>`;
 }
 // The state is written out and has a shape of its own, so that it does not depend on colour.
-export const STATES = { on: ['✓', '已接上'], preview: ['◌', '只是預覽'], simulated: ['✓', '模擬的'], unknown: ['?', '無法確認'] };
-const tag = state => { const [sign, text] = STATES[state], width = [...text].length * 12.5 + 30; return `<g class="tag ${state}" transform="translate(12 1)"><g><rect width="${width}" height="21" rx="10.5"/><text x="${width / 2}" y="15.2">${sign} ${text}</text></g></g>`; };
+export const STATES = { on: ['✓', T('已接上')], preview: ['◌', T('只是預覽')], simulated: ['✓', T('模擬中')], unknown: ['?', T('無法確認')] };
+const tag = state => { const [sign, text] = STATES[state], width = lettersWide(text) * 12.5 + 30; return `<g class="tag ${state}" transform="translate(12 1)"><g><rect width="${width}" height="21" rx="10.5"/><text x="${width / 2}" y="15.2">${sign} ${text}</text></g></g>`; };
 /** The base with what is on it. `stateOf` names the state of a module; `arranging` swaps the controls for handles; `placing`: a module looks for a place. */
 export function drawBase(layout, stateOf, arranging, placing) {
   const [cols, rows] = grid(layout), [w, h] = [cols * 100, rows * 100];
   const rim = (d, rx, more) => `<rect x="${-d}" y="${-d}" width="${w + 2 * d}" height="${h + 2 * d}" rx="${rx}" ${more}/>`;
   const cells = range(cols * rows).map(i => `<rect class="cell" x="${(i % cols) * 100 + 8}" y="${Math.floor(i / cols) * 100 + 8}" width="84" height="84" rx="12"/>`).join('');
-  return `<svg id="deck" class="${arranging ? 'arranging' : ''}" viewBox="-46 -38 ${w + 92} ${h + 78}" role="group" aria-label="${arranging ? '排模組位置' : '你的裝置'}">
+  return `<svg id="deck" class="${arranging ? 'arranging' : ''}" viewBox="-46 -38 ${w + 92} ${h + 78}" role="group" aria-label="${arranging ? T('排模組位置') : T('你的裝置')}">
 ${rim(20, 30, 'class="glow" filter="url(#f-glow)"')}${rim(20, 30, 'fill="url(#board)" filter="url(#f-shadow)"')}${rim(18.5, 28.5, 'class="rim"')}${rim(7, 19, 'fill="#060608"')}${cells}
-${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y, turn] = layout.at[model], { w: mw, h: mh } = sizeOf(model, turn), state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="body" transform="${facing(model, turn)}"><g class="art"><g class="under"></g>${outside(model)}<g class="over"></g></g>${arranging ? '' : hits(model)}</g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${mw * 100 - 10}" height="${mh * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model, turn) : ''}${tag(state)}</g>`; }).join('')}<g id="places"></g><g id="landing"></g>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="幫${MODULES[placing].name}選位置。用方向鍵移動，按 R 轉方向，按 Enter 放下，按 Esc 取消"/>` : ''}</svg>`;
+${Object.keys(MODULES).filter(m => layout.shown.includes(m)).map(model => { const [x, y, turn] = layout.at[model], { w: mw, h: mh } = sizeOf(model, turn), state = stateOf(model); return `<g class="mod ${state}" id="m-${model}" data-model="${model}" transform="translate(${x * 100} ${y * 100})"><g class="body" transform="${facing(model, turn)}"><g class="art"><g class="under"></g>${outside(model)}<g class="over"></g></g>${arranging ? '' : hits(model)}</g>${state === 'preview' ? `<rect class="outline" x="5" y="5" width="${mw * 100 - 10}" height="${mh * 100 - 10}" rx="17"/>` : ''}${arranging ? hold(model, turn) : ''}${tag(state)}</g>`; }).join('')}<g id="places"></g><g id="landing"></g>${placing ? `<rect id="placer" width="${w}" height="${h}" tabindex="0" role="application" aria-label="${T('幫{0}選位置。用方向鍵移動，按 R 轉方向，按 Enter 放下，按 Esc 取消', MODULES[placing].name)}"/>` : ''}</svg>`;
 }
 /** Lights up every place where the contacts meet, as a dot where the middle of the module goes. */
 export const drawPlaces = (layout, model, turn) => placesFor(layout, model, turn).map(at => { const { w, h } = sizeOf(model, turn), taken = inTheWay(layout, model, at).length; return `<circle class="spot ${taken ? 'taken' : ''}" cx="${(at[0] + w / 2) * 100}" cy="${(at[1] + h / 2) * 100}" r="${taken ? 9 : 13}"/>`; }).join('');
@@ -301,7 +309,7 @@ export const moduleThumb = (model, turn = 0) => { const { w, h } = sizeOf(model,
 /** Redraws only what changes. `view`: { find, pc, turns, faders, pictureOf, lightOf, editing, turnOf, reading }. `lightOf` gives a colour or the rainbow, `reading` what the dial shows by itself. */
 export function paint(root, view) {
   const put = (model, part, html) => { const e = root.querySelector(`#m-${model} .${part}`); if (e && e.drawn !== html) { e.innerHTML = html; e.drawn = html; } };
-  const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : view.editing ? '還沒設定' : '';
+  const light = b => COLORS[b ? blockOf(b.action).color : 'white'], text = b => b ? b.label || blockOf(b.action).name : view.editing ? T('還沒設定') : '';
   const spin = id => (view.turns[id] || 0) * 14;
   // `html` is drawn around 0, 0 and stays upright; x, y are on the upright module.
   const upright = (model, x, y, html) => `<g transform="translate(${x} ${y}) rotate(${-view.turnOf(model)})">${html}</g>`;

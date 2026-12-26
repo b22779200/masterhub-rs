@@ -235,12 +235,12 @@ mod windows_side {
                         CLIP_DEFAULT_PRECIS,
                         CLEARTYPE_QUALITY,
                         0,
-                        w!("Microsoft JhengHei UI"),
+                        &windows::core::HSTRING::from(crate::text::font_name()),
                     );
                     let before = SelectObject(device, font.into());
                     SetBkMode(device, TRANSPARENT);
                     SetTextColor(device, COLORREF(0x00FFFFFF));
-                    let mut text: Vec<u16> = "● 正在錄製　按 Ctrl + F12 或點這裡停止"
+                    let mut text: Vec<u16> = hub_lang::tr("● 正在錄製　按 Ctrl + F12 或點這裡停止")
                         .encode_utf16()
                         .collect();
                     let how = DT_CENTER | DT_VCENTER | DT_SINGLELINE;
@@ -276,7 +276,7 @@ mod windows_side {
             let window = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 CLASS,
-                w!("MasterHub 正在錄製"),
+                &windows::core::HSTRING::from(hub_lang::tr("MasterHub 正在錄製")),
                 WS_POPUP,
                 left,
                 0,

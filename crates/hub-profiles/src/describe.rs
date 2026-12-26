@@ -7,6 +7,7 @@ use hub_integrations::{
     DiscordAction, IntegrationAction, ObsAction, StreamlabsAction, TwitchAction, Visibility,
     VoiceMode,
 };
+use std::fmt::Display;
 
 type Words = (&'static str, &'static str);
 
@@ -32,7 +33,7 @@ pub(crate) fn control_exists(binding: &Binding) -> bool {
 pub(crate) fn position(binding: &Binding) -> LocalizedText {
     let number = u16::from(binding.control_index) + 1;
     match controls(&binding.model) {
-        Some(((module_zh, module_en), (control_zh, control_en), _)) => {
+        Some((module, control, _)) => {
             let roller = binding.model == ModuleModel::M032LE;
             let (zh, en) = match binding.gesture {
                 None => ("", ""),
@@ -46,24 +47,26 @@ pub(crate) fn position(binding: &Binding) -> LocalizedText {
                 Some(Gesture::HoldIncrease) => ("（按住右轉）", ", held and turned right"),
                 Some(Gesture::HoldDecrease) => ("（按住左轉）", ", held and turned left"),
             };
-            let (use_zh, use_en) = match binding.mode {
-                0 => (String::new(), String::new()),
-                mode => (
-                    format!("（第 {} 種用途）", mode + 1),
-                    format!(", use {}", mode + 1),
-                ),
-            };
-            LocalizedText::new(
-                format!("{module_zh}的{control_zh} {number}{zh}{use_zh}"),
-                format!("{module_en}, {control_en} {number}{en}{use_en}"),
-            )
+            LocalizedText::each(|tongue| {
+                let word = |(zh, en): Words| tongue.say(zh, en, &[]);
+                let values: [&dyn Display; 3] = [&word(module), &word(control), &number];
+                let mut text = tongue.say("{0}的{1} {2}", "{0}, {1} {2}", &values);
+                if !zh.is_empty() {
+                    text += &word((zh, en));
+                }
+                if binding.mode > 0 {
+                    let mode = binding.mode + 1;
+                    text += &tongue.say("（第 {0} 種用途）", ", use {0}", &[&mode]);
+                }
+                text
+            })
         }
         None => {
             let model = plain(binding.model.as_code());
-            LocalizedText::new(
-                format!("模組「{model}」的控制項 {number}"),
-                format!("Module \"{model}\", control {number}"),
-            )
+            LocalizedText::each(|tongue| {
+                let en = "Module \"{0}\", control {1}";
+                tongue.say("模組「{0}」的控制項 {1}", en, &[&model, &number])
+            })
         }
     }
 }
