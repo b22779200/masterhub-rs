@@ -10,11 +10,11 @@
 | --- | --- | --- |
 | ![簡易畫面](screenshots/easy.jpg) | ![進階畫面](screenshots/advanced.jpg) | ![試按畫面](screenshots/try.jpg) |
 
-沒接上的模組也能放上來預覽：![預覽沒接上的模組](screenshots/preview.jpg)
+現在沒用到的模組也能先擺上來：![擺上五推桿](screenshots/preview.jpg)
 
-| 裁切自己的圖 | 剛才收到的操作 |
+| 裁切自己的圖 | 在畫面上試一次 |
 | --- | --- |
-| ![裁切畫面](screenshots/crop.jpg) | ![剛才收到的操作](screenshots/heard.jpg) |
+| ![裁切畫面](screenshots/crop.jpg) | ![在畫面上試一次](screenshots/heard.jpg) |
 
 | 拖拉時亮出可放的位置 | 模組轉方向 | 底座直放 |
 | --- | --- | --- |
