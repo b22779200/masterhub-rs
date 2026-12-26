@@ -4,10 +4,7 @@
 //! Claude Code keeps one small file for each running session with its `status` (the same as
 //! `claude agents --json`), and Codex a log of each conversation. Only the status and the times are
 //! kept; what was said is not looked at, stored or shown.
-//!
-//! How much of an account is left comes from Orca, if that is installed; nothing else tells it
-//! without signing in.
-use hub_win32::sensors::clock_at;
+use crate::accounts::{Accounts, Service};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -20,8 +17,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// How often the files are read, and how long after the last question.
 const PACE: Duration = Duration::from_secs(2);
 const PATIENCE: Duration = Duration::from_secs(8);
-/// The accounts change slowly, and asking starts a program.
-const USAGE_PACE: Duration = Duration::from_secs(300);
 /// Finished work is news for this long.
 const NEWS_MS: u64 = 10 * 60 * 1000;
 /// Work that has written nothing for this long has ended without saying so.
@@ -71,87 +66,22 @@ impl Agent {
     }
 }
 
-/// When a limit begins again: the time if that is within a day, otherwise the date.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Reset {
-    Time(u8, u8),
-    Date(u8, u8),
-}
-impl Reset {
-    fn of(moment: u64, now: u64) -> Option<Self> {
-        let left = moment.checked_sub(now)?;
-        let there = clock_at(moment)?;
-        Some(if left < 24 * 60 * 60 * 1000 {
-            Self::Time(there.hour, there.minute)
-        } else {
-            Self::Date(there.month, there.day)
-        })
-    }
-    pub fn text(self) -> String {
-        match self {
-            Self::Time(hour, minute) => format!("{hour:02}:{minute:02}"),
-            Self::Date(month, day) => format!("{month}/{day}"),
-        }
-    }
-}
-
-/// What is left of one limit of an account, in percent.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Limit {
-    pub left: u8,
-    pub resets: Option<Reset>,
-}
-impl Limit {
-    fn of(limit: &Value, now: u64) -> Option<Self> {
-        let used = limit["usedPercent"].as_f64()?;
-        let resets = limit["resetsAt"].as_f64().map(|at| at as u64);
-        Some(Self {
-            left: 100 - used.round().clamp(0.0, 100.0) as u8,
-            resets: resets.and_then(|at| Reset::of(at, now)),
-        })
-    }
-    fn json(self) -> Value {
-        json!({"left": self.left, "resets": self.resets.map(Reset::text)})
-    }
-}
-
-/// Both limits of an account: the one of five hours and the one of a week.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct Usage {
-    pub session: Option<Limit>,
-    pub week: Option<Limit>,
-}
-impl Usage {
-    fn of(limits: &Value, now: u64) -> Option<Self> {
-        let session = Limit::of(&limits["session"], now);
-        let week = Limit::of(&limits["weekly"], now);
-        (session.is_some() || week.is_some()).then_some(Self { session, week })
-    }
-    pub fn json(self) -> Value {
-        json!({"session": self.session.map(Limit::json), "week": self.week.map(Limit::json)})
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum About {
     Claude,
     Codex,
-    Usage,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct News {
     pub claude: Option<Agent>,
     pub codex: Option<Agent>,
-    pub claude_usage: Option<Usage>,
-    pub codex_usage: Option<Usage>,
-    pub antigravity_usage: Option<Usage>,
 }
 
 #[derive(Default)]
 struct Shared {
     /// When somebody asked for each of [`About`].
-    asked: [Option<Instant>; 3],
+    asked: [Option<Instant>; 2],
     news: News,
 }
 
@@ -163,7 +93,7 @@ pub(crate) struct Agents {
     thread: Option<JoinHandle<()>>,
 }
 impl Agents {
-    pub fn new(simulated: bool, computer: bool) -> Self {
+    pub fn new(simulated: bool, computer: bool, accounts: &Arc<Accounts>) -> Self {
         let mut agents = Self {
             shared: Arc::default(),
             simulated,
@@ -173,8 +103,9 @@ impl Agents {
         if !simulated && computer {
             let (stop, stopped) = mpsc::channel();
             let shared = Arc::clone(&agents.shared);
+            let accounts = Arc::clone(accounts);
             let name = std::thread::Builder::new().name("agents".into());
-            agents.thread = name.spawn(move || watch(&shared, &stopped)).ok();
+            agents.thread = name.spawn(move || watch(&shared, &accounts, &stopped)).ok();
             agents.stop = Some(stop);
         }
         agents
@@ -188,22 +119,9 @@ impl Agents {
     pub fn latest(&self, about: About) -> News {
         if self.simulated {
             let agent = |doing, count| Some(Agent { doing, count });
-            let usage = |session, week| {
-                let limit = |left, resets| {
-                    let resets = Some(resets);
-                    Some(Limit { left, resets })
-                };
-                Some(Usage {
-                    session: limit(session, Reset::Time(18, 30)),
-                    week: limit(week, Reset::Date(12, 31)),
-                })
-            };
             return News {
                 claude: agent(Doing::Busy, 2),
                 codex: agent(Doing::Done, 1),
-                claude_usage: usage(58, 71),
-                codex_usage: usage(96, 22),
-                antigravity_usage: usage(84, 7),
             };
         }
         let mut shared = lock(&self.shared);
@@ -224,9 +142,8 @@ fn lock(shared: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
+fn watch(shared: &Mutex<Shared>, accounts: &Accounts, stopped: &mpsc::Receiver<()>) {
     let mut logs = Logs::default();
-    let mut usage: Option<Instant> = None;
     let mut wait = Duration::ZERO;
     while stopped.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
         wait = Duration::from_millis(250);
@@ -234,47 +151,26 @@ fn watch(shared: &Mutex<Shared>, stopped: &mpsc::Receiver<()>) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let now = now.map_or(0, |now| now.as_millis() as u64);
         if asked[About::Claude as usize] {
-            let claude = claude_folder().map(|folder| {
-                claude(&folder.join("sessions"), now, |pid| {
-                    hub_win32::foreground::process_is_running(pid)
-                })
+            let folders = accounts.folders(Service::Claude);
+            let claude = claude(&folders, now, |pid| {
+                hub_win32::foreground::process_is_running(pid)
             });
-            lock(shared).news.claude = claude;
+            lock(shared).news.claude = Some(claude);
             wait = PACE;
         }
         if asked[About::Codex as usize] {
-            let codex = logs.look(&codex_folders(), now);
+            let codex = logs.look(&accounts.folders(Service::Codex), now);
             lock(shared).news.codex = Some(codex);
             wait = PACE;
-        }
-        if asked[About::Usage as usize] && usage.is_none_or(|at| at.elapsed() > USAGE_PACE) {
-            usage = Some(Instant::now());
-            let limits = ask_orca();
-            let limits = limits
-                .as_ref()
-                .map(|answer| &answer["result"]["rateLimits"]);
-            let mut shared = lock(shared);
-            let of = |name: &str| limits.and_then(|limits| Usage::of(&limits[name], now));
-            shared.news.claude_usage = of("claude");
-            shared.news.codex_usage = of("codex");
-            shared.news.antigravity_usage = of("antigravity");
         }
     }
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE").map(PathBuf::from)
-}
-
 /* ---------- Claude Code ---------- */
 
-fn claude_folder() -> Option<PathBuf> {
-    let own = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
-    own.or_else(|| Some(home()?.join(".claude")))
-}
-
-fn claude(folder: &Path, now: u64, is_running: impl Fn(u32) -> bool) -> Agent {
-    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+fn claude(folders: &[PathBuf], now: u64, is_running: impl Fn(u32) -> bool) -> Agent {
+    let inside = |folder: &PathBuf| fs::read_dir(folder.join("sessions"));
+    let files = folders.iter().flat_map(inside).flatten().flatten();
     let files = files.filter(|file| file.path().extension().is_some_and(|e| e == "json"));
     let session = |path: PathBuf| {
         let session: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
@@ -295,21 +191,6 @@ fn claude(folder: &Path, now: u64, is_running: impl Fn(u32) -> bool) -> Agent {
 }
 
 /* ---------- Codex ---------- */
-
-/// Its own folder, and those of the accounts that Orca keeps.
-fn codex_folders() -> Vec<PathBuf> {
-    let own = std::env::var_os("CODEX_HOME").map(PathBuf::from);
-    let usual = home().map(|home| home.join(".codex"));
-    let mut folders: Vec<_> = own.into_iter().chain(usual).collect();
-    if let Some(data) = std::env::var_os("APPDATA") {
-        let accounts = fs::read_dir(PathBuf::from(data).join("orca").join("codex-accounts"));
-        let accounts = accounts.into_iter().flatten().flatten();
-        folders.extend(accounts.map(|account| account.path().join("home")));
-    }
-    folders.sort();
-    folders.dedup();
-    folders
-}
 
 struct Log {
     /// Up to here it is read.
@@ -400,42 +281,6 @@ fn recent_logs(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/* ---------- accounts ---------- */
-
-#[cfg(windows)]
-fn ask_orca() -> Option<Value> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // Only from where it is installed, so that no other program with this name is started.
-    let programs = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Programs");
-    let orca = programs.join(r"orca\resources\bin\orca.exe");
-    let mut orca = std::process::Command::new(orca)
-        .args(["account", "list", "--json"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .ok()?;
-    let mut output = orca.stdout.take()?;
-    let (send, answer) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let _ = output.read_to_end(&mut text);
-        let _ = send.send(text);
-    });
-    let text = answer.recv_timeout(Duration::from_secs(20));
-    if text.is_err() {
-        let _ = orca.kill();
-    }
-    let _ = orca.wait();
-    serde_json::from_slice(&text.ok()?).ok()
-}
-#[cfg(not(windows))]
-fn ask_orca() -> Option<Value> {
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,9 +296,12 @@ mod tests {
 
     #[test]
     fn the_session_that_needs_the_user_comes_first() {
-        let folder = folder("claude");
+        let root = folder("claude");
+        let folder = root.join("sessions");
+        fs::create_dir_all(&folder).unwrap();
+        let folders = [root.clone(), root.join("not-there")];
         let now = 100_000_000;
-        let look = |running: fn(u32) -> bool| claude(&folder, now, running);
+        let look = |running: fn(u32) -> bool| claude(&folders, now, running);
         let agent = |doing, count| Agent { doing, count };
         assert_eq!(look(|_| true), agent(Doing::Closed, 0));
         let session = |pid: u32, status: &str, changed: u64| {
@@ -472,7 +320,7 @@ mod tests {
         session(5, "waiting", now);
         assert_eq!(look(|_| true), agent(Doing::Waiting, 1));
         assert_eq!(look(|pid| pid < 5), agent(Doing::Busy, 2), "5 has ended");
-        fs::remove_dir_all(folder).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -505,27 +353,5 @@ mod tests {
         let later = now + SILENCE_MS + 5000;
         assert_eq!(logs.look(&folders, later).doing, Doing::Closed);
         fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn both_limits_say_what_is_left_and_when_they_begin_again() {
-        const DAY: u64 = 24 * 60 * 60 * 1000;
-        let now = 1_798_000_000_000;
-        let limits = json!({"session": {"usedPercent": 26, "resetsAt": now + DAY / 8},
-            "weekly": {"usedPercent": 93.4, "resetsAt": now + 3 * DAY}});
-        let usage = Usage::of(&limits, now).unwrap();
-        let (session, week) = (usage.session.unwrap(), usage.week.unwrap());
-        assert_eq!((session.left, week.left), (74, 7));
-        // Only Windows is asked for the local time.
-        if cfg!(windows) {
-            assert!(matches!(session.resets, Some(Reset::Time(..))), "{usage:?}");
-            assert!(matches!(week.resets, Some(Reset::Date(..))), "{usage:?}");
-        }
-        let only = json!({"session": {"usedPercent": 140, "resetsAt": now - 1}, "weekly": null});
-        let left = |left| Limit { left, resets: None };
-        let only = Usage::of(&only, now).unwrap();
-        assert_eq!((only.session, only.week), (Some(left(0)), None));
-        assert_eq!(Usage::of(&json!({"session": null}), now), None);
-        assert_eq!(Reset::Time(9, 5).text(), "09:05");
     }
 }

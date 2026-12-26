@@ -2,7 +2,8 @@
 //!
 //! The engine draws it, because no page has to be open. Digits and words come from one picture that
 //! `scripts/draw-default-faces.mjs` makes.
-use crate::agents::{About, Agent, Agents, Doing, Limit, News, Reset, Usage};
+use crate::accounts::{Accounts, Limit, Reset, Service, Usage};
+use crate::agents::{About, Agent, Agents, Doing};
 use crate::audio_devices::VolumeReader;
 use crate::now_playing::png;
 use crate::pictures::{fit, KEY_SIDE};
@@ -164,11 +165,11 @@ fn account(face: DialFace) -> Option<(Word, Part)> {
         _ => return None,
     })
 }
-fn usage_of(news: News, account: Word) -> Option<Usage> {
+fn service_of(account: Word) -> Service {
     match account {
-        Word::Claude => news.claude_usage,
-        Word::Codex => news.codex_usage,
-        _ => news.antigravity_usage,
+        Word::Claude => Service::Claude,
+        Word::Codex => Service::Codex,
+        _ => Service::Antigravity,
     }
 }
 
@@ -223,6 +224,7 @@ pub(crate) struct Gauges {
     volume: Arc<VolumeReader>,
     agents: Agents,
     weather: Arc<WeatherReader>,
+    accounts: Arc<Accounts>,
     simulated: bool,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
@@ -234,11 +236,13 @@ impl Gauges {
         sensors: bool,
         volume: Arc<VolumeReader>,
         weather: Arc<WeatherReader>,
+        accounts: Arc<Accounts>,
     ) -> Self {
         let mut gauges = Self {
             shared: Arc::default(),
             volume,
-            agents: Agents::new(simulated, sensors),
+            agents: Agents::new(simulated, sensors, &accounts),
+            accounts,
             weather,
             simulated,
             stop: None,
@@ -299,7 +303,7 @@ impl Gauges {
 
     pub fn read(&self, face: DialFace) -> Reading {
         if let Some((name, part)) = account(face) {
-            let usage = usage_of(self.agents.latest(About::Usage), name);
+            let usage = self.accounts.latest(service_of(name));
             return match part {
                 Part::Both => Reading::Usage(name, usage),
                 Part::Resets => Reading::Resets(name, usage),
@@ -374,9 +378,8 @@ impl Gauges {
             DialFace::Codex => (self.agents.latest(About::Codex).codex).map(Agent::json),
             _ => None,
         };
-        let usage = account(face).and_then(|(name, _)| {
-            usage_of(self.agents.latest(About::Usage), name).map(Usage::json)
-        });
+        let usage = account(face)
+            .and_then(|(name, _)| self.accounts.latest(service_of(name)).map(Usage::json));
         let weather = (face == DialFace::Weather).then(|| match self.weather.latest() {
             Report::Known(weather) => weather.json(),
             Report::NoPlace => json!("no_place"),
@@ -1154,6 +1157,10 @@ mod tests {
         writer.write_image_data(frame.bytes()).unwrap();
     }
 
+    fn nobody() -> Arc<Accounts> {
+        let path = std::path::Path::new("not-there/profiles.json");
+        Arc::new(Accounts::open(path, true, false))
+    }
     fn nowhere() -> Arc<WeatherReader> {
         let nowhere = std::path::Path::new("nowhere/profiles.json");
         Arc::new(WeatherReader::open(nowhere, true, false))
@@ -1297,10 +1304,10 @@ mod tests {
 
     #[test]
     fn virtual_mode_and_tests_never_ask_this_computer() {
-        let gauges = Gauges::new(true, true, reader(Some((9, true))), nowhere());
+        let gauges = Gauges::new(true, true, reader(Some((9, true))), nowhere(), nobody());
         assert!(gauges.thread.is_none());
         assert_eq!(gauges.volume(), Reading::Percent(Word::Volume, Some(50)));
-        let gauges = Gauges::new(false, false, reader(Some((9, true))), nowhere());
+        let gauges = Gauges::new(false, false, reader(Some((9, true))), nowhere(), nobody());
         assert!(gauges.thread.is_none());
         assert_eq!(gauges.volume(), Reading::Percent(Word::Muted, Some(9)));
         let none = Reading::Degrees(Word::CpuTemperature, None);
