@@ -71,7 +71,7 @@ fn only_window(port: u16) -> Option<Result<SingleInstanceGuard, InstanceError>> 
 }
 
 pub fn run(engine: Engine) {
-    let Some(_only) = only_window(engine.port) else {
+    let Some(only) = only_window(engine.port) else {
         return;
     };
     if let Err(trouble) = first_time(engine).and_then(|()| engine.make_sure()) {
@@ -80,6 +80,10 @@ pub fn run(engine: Engine) {
         }
         std::process::exit(1);
     }
+    let Ok(_only) = only else {
+        // Without the lock nothing keeps a second window away, and `--quit` could not see this one.
+        return in_browser(engine.url());
+    };
     let mut events = EventLoopBuilder::<Said>::with_user_event();
     let events = events.build();
     let own = engine::base().map(|base| base.join("window"));
@@ -123,9 +127,14 @@ pub fn run(engine: Engine) {
     };
     // The engine ends, and the window with it, also while it still loads.
     let ends = events.create_proxy();
-    console_window::on_close(window.hwnd(), move || {
+    let hears = console_window::on_close(window.hwnd(), move || {
         let _ = ends.send_event(Said::Close);
     });
+    if !hears {
+        // It would stay open when the engine ends.
+        drop(window);
+        return in_browser(engine.url());
+    }
     let mut context = WebContext::new(own.map(|own| own.join("webview")));
     let proxy = events.create_proxy();
     let (url, linked) = (engine.url(), engine.url());

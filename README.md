@@ -9,7 +9,7 @@
 
 **Turn a Cooler Master MasterHUB into a desk console that shows what is left of your AI limits and how your computer is doing.**
 
-An unofficial open-source controller, written in Rust. No administrator rights, no account, and the keys keep working after you close the window. Without a device, you can try it with simulated modules.
+An unofficial open-source controller, written in Rust. No administrator rights, no account, and the keys can keep working after you close the window. Without a device, you can try it with simulated modules.
 
 **[Download the latest preview](https://github.com/b22779200/masterhub-rs/releases)** · [Start in 30 seconds](#start-in-30-seconds) · [User guide](docs/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
 
@@ -118,7 +118,7 @@ All six modules are supported. This was tried on real modules on 25 and 26 Decem
 
 > [!IMPORTANT]
 > - **The part that talks to the modules was rewritten afterwards**: preview 4 has new code for listing, reading and writing devices, and it has not been tested on hardware since. The table above is from before that.
-> - What previews 2 to 5 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
+> - What previews 2 to 6 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
 > - Discord and Streamlabs were tested only against simulated programs, not the real ones.
 > - Temperature and load of the graphics card work only with NVIDIA. A real sign-out or shutdown of Windows, and the brightness of a built-in laptop screen, are not confirmed either.
 >
