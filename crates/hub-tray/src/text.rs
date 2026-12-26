@@ -20,7 +20,7 @@ pub(crate) fn words(language: &str) -> Words {
         switch_profile: tr_in(language, "切換設定檔"),
         pause: tr_in(language, "暫停控制"),
         resume: tr_in(language, "恢復控制"),
-        quit: tr_in(language, "結束"),
+        quit: tr_in(language, "完全結束"),
         official_software: tr_in(language, "官方軟體也在執行，按鍵可能會重複反應"),
         shutting_down: tr_in(language, "正在結束…"),
     }

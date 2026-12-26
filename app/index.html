@@ -33,7 +33,7 @@
   <div id="bubble" aria-hidden="true"></div>
   <div id="playing" role="status" hidden></div>
   <p id="heard" role="status" hidden></p>
-  <footer><span id="picture-note"></span><span>關掉這個視窗也沒關係，按鍵照樣能用。</span></footer>
+  <footer><span id="picture-note"></span><span><span id="running"></span> <button data-do="quit" class="link"></button></span></footer>
 </main>
 <aside id="panel" aria-label="設定">
 <div id="dynamic"></div>
@@ -77,6 +77,7 @@
 <section data-view="computer" aria-labelledby="computer-title">
   <h2 id="computer-title" tabindex="-1">電腦與引擎</h2>
   <div class="card"><h3>開機自動啟動</h3><label class="check"><input id="autostart" type="checkbox" role="switch" aria-describedby="autostart-status">登入電腦後自動準備好按鍵</label><p id="autostart-status" role="status">正在確認目前狀態…</p></div>
+  <div class="card"><h3>視窗與背景執行</h3><p id="running-note" role="status"></p><label class="field">按下視窗的 X 時<select id="on-close"><option value="ask">先問我</option><option value="keep">縮到右下角繼續執行</option><option value="quit">完全結束</option></select></label><p>要再打開視窗，點兩下右下角的 MasterHub 圖示。</p><div class="row-buttons"><button data-do="quit"></button></div></div>
   <div class="card"><h3>編輯保護</h3><label class="check"><input id="preview" type="checkbox" role="switch">真的按下按鍵時，先不執行動作</label><p>適合一邊改設定、一邊按裝置確認位置。改完記得關掉。</p></div>
   <div class="card"><h3>和裝置的連線</h3><p id="tray-modules">正在確認模組…</p><p id="tray-official" role="status"></p><div class="row-buttons"><button id="reload">重新連線</button></div></div>
   <div class="card"><h3>引擎測試</h3><p id="test-note"></p><div class="row-buttons"><button id="test">送一次給虛擬引擎</button></div><p id="result" class="lines" role="status"></p></div>
@@ -101,6 +102,7 @@
 </div>
 
 <dialog id="import-dialog" aria-labelledby="import-title"><div class="dialog-head"><h2 id="import-title">安全匯入設定檔</h2><button id="import-close">關閉</button></div><p>先選擇設定檔，再決定哪些按鍵可以使用；原本的每一組都會保留。</p><label class="field">選擇設定檔<input id="import-file" type="file" accept=".json,application/json"></label><p id="import-status" role="status">尚未選擇設定檔。</p><section id="import-review" hidden><h3>請先確認這些按鍵</h3><p id="import-summary"></p><ul id="import-risks"></ul><p id="import-ignored"></p><p>以下兩個選項都會新增按鍵組，不會取代原本的設定。</p><div class="row-buttons"><button id="import-safe" class="main">僅匯入安全按鍵</button><button id="import-all">全部確認匯入</button></div></section></dialog>
+<dialog id="close-dialog" aria-labelledby="close-title"><h2 id="close-title">關掉視窗後要怎麼做？</h2><div class="choices"><button data-do="closing:keep" class="main"><b>縮到右下角繼續執行</b><small>按鍵照樣能用。要再打開，點兩下右下角的圖示。</small></button><button data-do="closing:quit"><b>完全結束</b><small>按鍵會停用，裝置回到自己的內建模式。</small></button></div><p>之後都會照這次的選擇。想改的時候，到「進階 → 電腦與引擎」。</p><div class="row-buttons"><button data-do="closing:">先不要關</button></div></dialog>
 <div id="ghost" aria-hidden="true" hidden></div>
 <div id="toast" role="status"></div>
 </body>

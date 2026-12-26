@@ -9,7 +9,7 @@
 
 **Turn a Cooler Master MasterHUB into a desk console that shows what is left of your AI limits and how your computer is doing.**
 
-An unofficial open-source controller, written in Rust. No installer, no administrator rights, no account, and the keys keep working after you close the browser. Without a device, you can try it in the browser with simulated modules.
+An unofficial open-source controller, written in Rust. No administrator rights, no account, and the keys can keep working after you close the window. Without a device, you can try it with simulated modules.
 
 **[Download the latest preview](https://github.com/b22779200/masterhub-rs/releases)** · [Start in 30 seconds](#start-in-30-seconds) · [User guide](docs/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
 
@@ -63,20 +63,20 @@ Virtual mode has all six modules built in. Choose "Try it" to press keys, turn k
 
 ## Start in 30 seconds
 
-1. Download `masterhub-rs-windows-x64.zip` from [Releases](https://github.com/b22779200/masterhub-rs/releases) and **extract all of it** to any folder.
-2. Double-click one of these files. The browser opens by itself after a few seconds:
-   - **`Start MasterHub.cmd`** if you have the device. Quit the official software first.
-   - **`Try without a device.cmd`** to use simulated modules.
+1. Quit the official software. Download `MasterHub-Setup-x64.exe` from [Releases](https://github.com/b22779200/masterhub-rs/releases) and double-click it. It installs for you only, and a newer version goes over the old one and keeps your settings.
+2. Open **MasterHub** from the Start menu. It has a window of its own.
 3. Click any key in the picture and choose an action. It is done when the page says "Saved automatically".
+
+**Without a device, or without installing:** download `masterhub-rs-windows-x64.zip` from the same page, **extract all of it** to any folder, and double-click **`Try without a device.cmd`** for simulated modules or **`Start MasterHub.cmd`** for the real ones.
 
 > [!WARNING]
 > Previews are **not digitally signed**, so Windows or a virus scanner may ask the first time. Download only from the Releases page above and compare the file with `SHA256SUMS.txt` on the same page. There is no need to turn off a virus scanner.
 >
 > ```powershell
-> Get-FileHash .\masterhub-rs-windows-x64.zip -Algorithm SHA256
+> Get-FileHash .\MasterHub-Setup-x64.exe -Algorithm SHA256
 > ```
 
-The program keeps running after you close the page. To end it, use the icon in the system tray; the screens then go back to their built-in mode.
+The first time you close the window, you choose whether MasterHub keeps running beside the clock or quits completely; after that it does the same every time. When it quits, the screens go back to their built-in mode.
 
 ## Everything else
 
@@ -97,7 +97,7 @@ The [user guide](docs/USER_GUIDE.en.md) explains all of it.
 
 ## Why you can leave it running
 
-- **Small**: no Electron and no embedded browser. The program is one file of about 7.1 MiB, and the ZIP is about 4.1 MiB (preview 5).
+- **Small**: no Electron. The background program is one file of about 7.1 MiB. The window is a separate one of about 1.6 MiB that uses the WebView2 of Windows and runs only while it is open. The installer is about 5.2 MiB.
 - **Cannot reach the firmware**: only pictures, screen brightness and lights that are not stored permanently can be sent to a module. There is no command for firmware updates, permanent memory or factory reset.
 - **Makes way for the official software**: while that runs, no module is touched.
 - **Stays on this computer**: the console accepts only local connections, and there is no telemetry. The only displays that need the internet are weather (after you choose a place) and AI limits (asked through the official programs).
@@ -118,7 +118,7 @@ All six modules are supported. This was tried on real modules on 25 and 26 Decem
 
 > [!IMPORTANT]
 > - **The part that talks to the modules was rewritten afterwards**: preview 4 has new code for listing, reading and writing devices, and it has not been tested on hardware since. The table above is from before that.
-> - What previews 2 to 5 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
+> - What previews 2 to 6 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
 > - Discord and Streamlabs were tested only against simulated programs, not the real ones.
 > - Temperature and load of the graphics card work only with NVIDIA. A real sign-out or shutdown of Windows, and the brightness of a built-in laptop screen, are not confirmed either.
 >
@@ -136,7 +136,7 @@ No, this is normal when the program takes over, and the icons appear within a fe
 <details>
 <summary><strong>Can I use it together with the official software?</strong></summary>
 
-No, use one at a time. Quit the official software before you start this program. To go back, choose "Quit" in the system tray first.
+No, use one at a time. Quit the official software before you start this program. To go back, choose "Quit completely" in the system tray first.
 
 </details>
 
@@ -148,9 +148,9 @@ AI limits need Claude Code, Codex CLI or Antigravity CLI to be installed and sig
 </details>
 
 <details>
-<summary><strong>The browser did not open, or the port is in use</strong></summary>
+<summary><strong>The window did not open, or the port is in use</strong></summary>
 
-Open `http://127.0.0.1:17890` yourself. If another program uses that port, choose a different one:
+Open `http://127.0.0.1:17890` in a browser; it shows the same. If another program uses the port, choose a different one with the extracted ZIP:
 
 ```powershell
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
@@ -163,7 +163,7 @@ This command uses simulated modules unless you add `-Mode native -Tray` for a re
 <details>
 <summary><strong>Where are my settings, and how do I remove everything?</strong></summary>
 
-Settings are in `%LOCALAPPDATA%\masterhub-rs`. To remove everything, clear saved passwords under "Connected services", switch off starting with Windows, quit from the system tray, and then delete the extracted folder and the settings folder.
+Settings are in `%LOCALAPPDATA%\masterhub-rs`. To remove everything, clear saved passwords under "Connected services", and remove *MasterHub (masterhub-rs)* under **Settings → Apps** in Windows. That keeps the settings folder; delete it yourself if you do not want it any more. Without the installer, switch off starting with Windows, quit completely, and delete the extracted folder.
 
 </details>
 
@@ -189,11 +189,12 @@ cargo test --workspace
 Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) first. Report security problems as described in [SECURITY.md](SECURITY.md).
 
 <details>
-<summary><strong>Architecture and the 17 crates</strong></summary>
+<summary><strong>Architecture and the 18 crates</strong></summary>
 
 ```mermaid
 flowchart LR
-    UI["app/ browser console"] <-->|HTTP/JSON, this computer only| Daemon["hub-daemon"]
+    Window["hub-window"] --> UI
+    UI["app/ console"] <-->|HTTP/JSON, this computer only| Daemon["hub-daemon"]
     Daemon --> Tray["hub-tray, hub-autostart"]
     Daemon --> Profiles["hub-profiles"]
     Daemon --> Flow["hub-flow, hub-macros"]
@@ -207,6 +208,7 @@ flowchart LR
 | Crate | What it does |
 | --- | --- |
 | `hub-daemon` | Background engine: local HTTP service, live pictures for keys and dial, wall playback |
+| `hub-window` | The window of the console; starts the engine if it does not run |
 | `hub-hal` | Device capabilities, the closed command list `DeviceCommand`, six simulated modules |
 | `hub-cmh` | Works the real modules through `cmh-sdk` and gives them back at the end |
 | `cmh-sdk` | [cmh-sdk](https://github.com/infinitygp/cmh-sdk) 0.1.1, now part of this repository, with listing, reading and writing rewritten ([review](docs/cmh-sdk-review.md)) |

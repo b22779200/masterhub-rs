@@ -161,6 +161,20 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn closing_the_window_is_asked_once_and_then_remembered() {
+    let mut f = Fixture::new(false);
+    let asked = json!({"on_close":"ask"});
+    assert_eq!(f.request("GET", "/api/window", Value::Null), (200, asked));
+    let keep = json!({"on_close":"keep"});
+    let answer = f.request("PUT", "/api/window", keep.clone());
+    assert_eq!(answer, (200, keep.clone()));
+    let wrong = f.request("PUT", "/api/window", json!({"on_close":"explode"}));
+    assert_eq!(wrong.0, 400);
+    assert_eq!(f.request("GET", "/api/window", Value::Null), (200, keep));
+    assert!(f.path.with_file_name("window.json").is_file());
+}
+
+#[test]
 fn tray_profiles_pause_resume_and_shutdown_use_live_state() {
     let mut f = Fixture::new(false);
     let (status, tray) = f.request("GET", "/api/tray/state", Value::Null);

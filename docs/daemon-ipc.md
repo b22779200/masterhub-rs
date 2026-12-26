@@ -42,6 +42,8 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/language` | `{chosen, system, languages:[{code,name}], texts}`；`chosen` 是 `auto` 或使用者選的語言，`texts` 是目前語言的全部文字，沒翻到的已補上英文 |
 | `GET /api/language/<code>` | 某一種語言的 `texts`，只看不選；沒有這種語言時回傳 `404` |
 | `PUT /api/language` | `{"language":"de"}` 或 `{"language":"auto"}`。立刻換掉引擎、系統匣與裝置圖的語言，程式自己取的按鍵名稱一起換，使用者取的不動；存在設定檔旁的 `language.json` |
+| `GET /api/window` | `{"on_close":"ask"}`：按下 MasterHub 視窗的 X 時要做什麼。`ask` 先問、`keep` 只關視窗、`quit` 連引擎一起結束 |
+| `PUT /api/window` | 同樣的內容，存在設定檔旁的 `window.json`；其他值回傳 `400` |
 | `GET /api/config` | 完整 `AppConfig` |
 | `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |
 | `GET /api/config/export` | 呼叫 `hub_profiles::export_verified_clean()`，回傳 `{config, cleaned_count}`，不改動正在使用的設定；下載時只取 `config` |
@@ -236,7 +238,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 「試按看看」只在頁面內模擬，期間只會讀取 `GET /api/devices`。頁面每 5 秒讀一次裝置清單，分頁在背景時停止；所有裝置欄位只在 `app.js` 的 `readDevices()` 解讀，缺少的欄位會用預設值。接上哪些模組以 `modules` 為準；沒有這個欄位時改由 `devices` 推測並標「無法確認」，讀取失敗時保留上次的結果，也標「無法確認」。`placement` 目前不採用。模組位置存在瀏覽器的 `localStorage`，不屬於設定檔。
 
-前端與 HTTP 之間僅透過 `app.js` 的 `api()` adapter 連接。未來 Tauri v2 可將視窗指向這個 loopback 頁面，或以打包資源搭配獨立 transport adapter；本次不帶入 Tauri 相依套件或安裝流程。若需獨立開發前端，可用任何本機靜態伺服器提供 `app/` 並將 `API_BASE` 指向 daemon 的 loopback URL。直接雙擊 `file://` 不受支援，因為不允許 `null` 來源。
+前端與 HTTP 之間僅透過 `app.js` 的 `api()` adapter 連接。`masterhub-window.exe`（`crates/hub-window`，使用 `wry` 與 Windows 內建的 WebView2）是另一個程式，只負責用自己的視窗顯示這個 loopback 頁面；引擎沒有執行時會先啟動它。視窗裡的頁面多一個 `window.masterhubWindow`：頁面用 `tell("busy" | "close" | "start")` 告訴視窗，視窗按下 X 時呼叫 `closing()`；2 秒沒有回應就直接關窗，引擎繼續執行。引擎結束時會關掉視窗。同一個連接埠只開一個視窗。沒有 WebView2 時改開瀏覽器。檔名不能是 `masterhub.exe`，那是原廠程式的名字，引擎看到它會停手。若需獨立開發前端，可用任何本機靜態伺服器提供 `app/` 並將 `API_BASE` 指向 daemon 的 loopback URL。直接雙擊 `file://` 不受支援，因為不允許 `null` 來源。
 
 HTTP 使用標準庫同步 `TcpListener`，單執行緒依序處理請求，不使用 async runtime。請求標頭上限 16 KiB、內容上限 256 KiB（圖片 90,000 bytes、外掛清單 64 KiB、待轉換影片每段 2 MiB）；每次讀寫有 2 秒逾時且整個讀取另有總時間限制，拒絕重複標頭與 transfer encoding，連線會保持開啟，供瀏覽器重複使用；60 秒沒有新請求，或請求帶有 `Connection: close` 就關閉，同時最多 64 條。還沒送出請求的連線不會擋住別人，送到一半的慢速請求仍可能短暫延遲其他連線。
 

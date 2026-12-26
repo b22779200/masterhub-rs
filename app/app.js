@@ -329,8 +329,9 @@ function refresh() {
   $('alert').textContent = alerts.join(' '); $('alert').hidden = !alerts.length;
   const none = connected && devicesKnown && !count && !layout.shown.length && !ui.placing && ui.view !== 'arrange';
   $('notice').hidden = connected && !none;
-  const notice = !connected ? (refresh.started ? `<h2>${T('背景引擎沒有在執行')}</h2><p>${T('按鍵現在不會有反應，你存好的設定都還在。請重新打開 MasterHub，這裡會自己接上。')}</p><button class="main" data-do="reconnect">${T('重新連線')}</button>` : `<h2>${T('正在連接…')}</h2>`) : `<h2>${T('還沒找到你的模組')}</h2><p>${T('把底座的 USB 線接上電腦，模組壓到底。這裡會自己更新。')}</p><button class="main" data-do="view:arrange">${T('先放模組上來預覽')}</button>`;
+  const notice = !connected ? (refresh.started ? `<h2>${T('背景引擎沒有在執行')}</h2><p>${T('按鍵現在不會有反應，你存好的設定都還在。請重新打開 MasterHub，這裡會自己接上。')}</p><button class="main" data-do="${ownWindow ? 'engine' : 'reconnect'}">${ownWindow ? T('重新啟動 MasterHub') : T('重新連線')}</button>` : `<h2>${T('正在連接…')}</h2>`) : `<h2>${T('還沒找到你的模組')}</h2><p>${T('把底座的 USB 線接上電腦，模組壓到底。這裡會自己更新。')}</p><button class="main" data-do="view:arrange">${T('先放模組上來預覽')}</button>`;
   if ($('notice').drawn !== notice) { $('notice').innerHTML = notice; $('notice').drawn = notice; }
+  showRunning();
   if (config) { renderPages(); buildDeck(); paintDeck(); }
 }
 function renderPages() {
@@ -1877,6 +1878,7 @@ async function connect() {
     $('about-version').textContent = T('版本 {0}，{1}', version, native ? T('實機探索模式') : T('虛擬體驗模式'));
     $('foreground-note').textContent = native ? T('這個功能只有虛擬體驗能用。實機模式會自己看你正在用哪個程式。') : T('假裝換到某個程式，看看會換成哪一組。');
     adopt(data); status(lost ? T('剛才最後一步沒有存到，請再做一次。') : T('設定已載入'), lost); lock(false);
+    ({ on_close: onClose } = await api('window')); showRunning();
     await Promise.all([refreshAudio(), refreshIntegrations(), refreshAutostart()]); renderPanel();
   } catch { connected = false; } finally { refresh.started = true; connect.running = false; refresh(); lock(false); }
 }
@@ -2075,6 +2077,38 @@ for (const [app, secret] of secrets) {
 }
 for (const app of ['discord', 'streamlabs']) $(`${app}-off`).onclick = () => { if (!busy && connected) saveConnection(app, { enabled: false }, T('未能停止連線，請重新連線後再試。')); };
 
+/* ---------- closing the window, and ending everything ---------- */
+// Only in the window of MasterHub, not in a browser.
+const ownWindow = window.masterhubWindow;
+let onClose = 'ask', sure = 0, insists = 0;
+const atMost = (work, ms) => Promise.race([work, new Promise(done => setTimeout(done, ms))]);
+function showRunning() {
+  const off = !connected, keeps = !ownWindow || onClose !== 'quit';
+  $('running').textContent = off ? '' : keeps ? T('正在背景執行，關掉視窗後按鍵照樣能用。') : T('按視窗的 X 會完全結束，按鍵也會停用。');
+  $('running-note').textContent = off ? T('背景引擎沒有在執行') : T('MasterHub 正在背景執行，按鍵可以用。');
+  $('on-close').value = onClose;
+  for (const button of document.querySelectorAll('[data-do=quit]')) { button.textContent = sure ? T('再按一次，確定完全結束') : T('完全結束'); button.hidden = off; }
+}
+async function setOnClose(choice) { ({ on_close: onClose } = await api('window', 'PUT', { on_close: choice })); showRunning(); }
+$('on-close').onchange = async () => { try { await setOnClose($('on-close').value); toast(T('已自動存好')); } catch (error) { showRunning(); toast(error.detail || error.message); } };
+async function endAll() {
+  await atMost(settled(), 3000);
+  try { await api('tray/command', 'POST', { command: 'shutdown' }); } catch (error) { if (!error.offline) return toast(error.detail || error.message); }
+  ownWindow?.tell('close'); connected = false; refresh();
+}
+if (ownWindow) ownWindow.closing = async () => {
+  ownWindow.tell('busy');
+  if ($('close-dialog').open) return;
+  if (!connected) return ownWindow.tell('close');
+  const unfinished = recording || cut?.busy || making;
+  if (unfinished && !insists) { insists = setTimeout(() => { insists = 0; }, 6000); return toast(T('還有東西沒做完。再按一次 X 就直接關掉。')); }
+  await atMost(settled(), 3000);
+  // Nobody would stop it any more.
+  if (recording) await atMost(api('record/stop', 'POST', {}).catch(() => {}), 1000);
+  if (onClose === 'ask' && !unfinished) return $('close-dialog').showModal();
+  if (onClose === 'quit') return endAll();
+  ownWindow.tell('close');
+};
 /* ---------- this computer ---------- */
 // Shows what Windows has, which can differ from what was asked for.
 function showAutostart(state) {
@@ -2228,7 +2262,9 @@ const DO = {
   room: () => { const model = ui.ask?.model || ui.placing, near = ui.ask?.at || place; ui.ask = null; putDown(model, freePlace(layout, model, near)); },
   exchange: () => { const { model, at } = ui.ask, { off } = exchange(layout, model, at, connectedModels()); if (ui.placing === model) ui.placing = null; layoutChanged(T('{0}放好了{1}', MODULES[model].name, off.length ? T('，{0}收在旁邊', names(off)) : '')); focusModule(model); },
   cancel: () => { if (ui.ask) { closeAsk(); if (ui.placing) $('placer')?.focus(); } else { ui.placing = null; refresh(); renderPanel(); } },
-  links: () => { ui.adv = true; goTo('links'); }, reconnect: connect, mode: setMode, page: selectPage, undo,
+  links: () => { ui.adv = true; goTo('links'); }, reconnect: connect, engine: () => { ownWindow.tell('start'); toast(T('正在啟動…')); }, mode: setMode,
+  quit: () => { if (!sure) { sure = setTimeout(() => { sure = 0; showRunning(); }, 4000); return showRunning(); } clearTimeout(sure); sure = 0; endAll(); },
+  closing: async choice => { $('close-dialog').close(); if (!choice) return; try { await setOnClose(choice); } catch { /* it is asked again next time */ } if (choice === 'quit') endAll(); else ownWindow.tell('close'); }, page: selectPage, undo,
   level: level => { ui.adv = level === 'adv'; if (!ui.adv && ['links', 'share', 'plugin', 'computer', 'later', 'about'].includes(ui.view)) ui.view = 'home'; if (!ui.adv && ui.step !== null) ui.step = null; refresh(); renderPanel(); },
   choose: id => choose(ACTIONS[id]), repick: () => { ui.picking = true; ui.query = ''; renderPanel(true); }, unpick: () => { ui.picking = false; ui.step = null; renderPanel(true); }, unpend: () => { ui.pending = null; renderPanel(true); },
   accept: () => { const { action, adding } = ui.pending, wrong = problem(action, config); if (wrong) return void ($('field-error').textContent = wrong); accept(action, adding); },
@@ -2286,7 +2322,7 @@ const DO = {
   base: way => { if (layout.standing !== (way === 'standing')) { turnBase(layout); layoutChanged(T('模組跟著底座一起轉了。{0}', knowsPlaces() ? '' : T('想全部擺正，按「回到預設」'))); } },
   layout: what => { layout = what === 'back' ? structuredClone(layoutBefore) : defaultLayout(layout.standing); if (detected) { followBase(layout, places, standing, connectedModels()); settle(layout, connectedModels()); } layoutChanged(what === 'back' ? T('已回到調整前的樣子') : knowsPlaces() ? T('已照實際的位置和方向擺好') : T('已回到預設的位置')); }
 };
-document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled || recording) return; const [name, ...rest] = button.dataset.do.split(':'); if (name !== 'reconnect' && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
+document.addEventListener('click', event => { const button = event.target.closest('[data-do]'); if (!button || button.disabled) return; const [name, ...rest] = button.dataset.do.split(':'); if (recording && name !== 'closing') return; if (!['reconnect', 'engine', 'closing', 'quit'].includes(name) && !config) return; if (['select', 'page', 'view'].includes(name)) DO[name](rest.join(':')); else DO[name](...rest); });
 document.addEventListener('input', event => {
   if (event.target.id === 'panel-name') ui.naming = event.target.value;
   if (event.target.id === 'find') { ui.query = event.target.value; filterTiles(); }

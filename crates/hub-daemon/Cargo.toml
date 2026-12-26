@@ -33,3 +33,6 @@ hub-cmh = { path = "../hub-cmh" }
 
 [target.'cfg(windows)'.dev-dependencies]
 hub-cmh = { path = "../hub-cmh", features = ["simulator"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }

@@ -6,6 +6,7 @@ pub mod audio_devices;
 pub mod autostart;
 mod backlight;
 mod backup;
+mod console_window;
 mod display;
 mod foreground_watcher;
 mod gauges;

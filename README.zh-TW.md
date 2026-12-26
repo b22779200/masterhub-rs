@@ -9,7 +9,7 @@
 
 **把 Cooler Master MasterHUB 變成會告訴你「AI 額度還剩多少、電腦現在怎麼樣」的控制桌。**
 
-非官方的開放原始碼控制程式，用 Rust 寫成。免安裝、不用系統管理員權限、不用註冊帳號，關掉瀏覽器按鍵照樣能用。還沒有裝置，也能在瀏覽器裡用模擬的模組試玩。
+非官方的開放原始碼控制程式，用 Rust 寫成。不用系統管理員權限、不用註冊帳號，關掉視窗後，按鍵可以繼續用。還沒有裝置，也能用模擬的模組試玩。
 
 **[下載最新預覽版](https://github.com/b22779200/masterhub-rs/releases)** · [30 秒開始](#30-秒開始) · [使用說明](docs/USER_GUIDE.md) · [更新紀錄](CHANGELOG.md)
 
@@ -63,20 +63,20 @@
 
 ## 30 秒開始
 
-1. 到 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 `masterhub-rs-windows-x64.zip`，**完整解壓縮**到任一資料夾。
-2. 雙擊其中一個檔案，幾秒後瀏覽器會自動打開：
-   - **`開始使用.cmd`**：有裝置。請先關掉原廠軟體。
-   - **`沒有裝置先試用.cmd`**：沒有裝置，用模擬的模組。
+1. 先關掉原廠軟體，到 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 `MasterHub-Setup-x64.exe`，雙擊安裝。只會裝給你自己；之後的新版直接蓋過舊版，設定會保留。
+2. 從開始功能表打開 **MasterHub**，它有自己的視窗。
 3. 點圖上任一顆按鍵，選一個動作，看到「已自動存好」就完成了。
+
+**沒有裝置，或不想安裝：** 在同一頁下載 `masterhub-rs-windows-x64.zip`，**完整解壓縮**到任一資料夾，再雙擊 **`沒有裝置先試用.cmd`**（模擬的模組）或 **`開始使用.cmd`**（真的裝置）。
 
 > [!WARNING]
 > 預覽版**沒有數位簽章**，Windows 或防毒軟體第一次可能會詢問。請只從上面的 Releases 下載，並用同一頁的 `SHA256SUMS.txt` 核對檔案；不需要關掉防毒。
 >
 > ```powershell
-> Get-FileHash .\masterhub-rs-windows-x64.zip -Algorithm SHA256
+> Get-FileHash .\MasterHub-Setup-x64.exe -Algorithm SHA256
 > ```
 
-關掉網頁後，程式仍在背景執行。要結束時，在右下角的系統匣圖示選「結束」，螢幕會還給裝置的內建模式。
+第一次關掉視窗時，會問你要縮到右下角繼續執行，還是完全結束，之後都照這次的選擇。完全結束後，螢幕會還給裝置的內建模式。
 
 ## 其他功能
 
@@ -97,7 +97,7 @@
 
 ## 為什麼可以放心一直開著
 
-- **輕巧**：沒有 Electron，也沒有內嵌瀏覽器。主程式一個檔案約 7.1 MiB，下載的 ZIP 約 4.1 MiB（預覽版 5）。
+- **輕巧**：沒有 Electron。背景程式一個檔案約 7.1 MiB；視窗是另一支約 1.6 MiB 的程式，使用 Windows 內建的 WebView2，打開時才執行。安裝檔約 5.2 MiB。
 - **碰不到韌體**：能送給裝置的只有圖片、螢幕亮度和不會永久保存的燈光。韌體更新、永久寫入和出廠重設都沒有對應的指令。
 - **會讓位給原廠軟體**：偵測到原廠軟體在執行，就不碰任何模組。
 - **只在這台電腦**：控制台只接受本機連線，沒有遙測。需要連網的顯示功能只有天氣（選了城市才開始）和 AI 額度（交給各家官方程式查詢）。
@@ -118,7 +118,7 @@
 
 > [!IMPORTANT]
 > - **和裝置溝通的部分後來改寫過**：預覽版 4 重寫了列出裝置與讀寫的程式，改寫後還沒有在實機上重測。上表的結果來自改寫之前的版本。
-> - 預覽版 2 到 5 新增的功能（拼板、圖示風格、多帳號 AI 額度、旋鈕多畫面、USB 孔位標記）都只用模擬模組試過。
+> - 預覽版 2 到 6 新增的功能（拼板、圖示風格、多帳號 AI 額度、旋鈕多畫面、USB 孔位標記）都只用模擬模組試過。
 > - Discord 與 Streamlabs 只用模擬程式測過，還沒有接過真正的軟體。
 > - 顯示卡溫度與使用率只支援 NVIDIA。真正的 Windows 登出與關機、筆電內建螢幕的亮度，也還沒確認。
 >
@@ -136,7 +136,7 @@
 <details>
 <summary><strong>可以和原廠軟體一起用嗎？</strong></summary>
 
-不行，兩邊要輪流用。先關掉原廠軟體，再打開本程式；要換回去時，先從系統匣選「結束」。
+不行，兩邊要輪流用。先關掉原廠軟體，再打開本程式；要換回去時，先從系統匣選「完全結束」。
 
 </details>
 
@@ -148,9 +148,9 @@ AI 額度需要先安裝並登入 Claude Code、Codex CLI 或 Antigravity CLI。
 </details>
 
 <details>
-<summary><strong>瀏覽器沒有打開，或連接埠被占用？</strong></summary>
+<summary><strong>視窗沒有打開，或連接埠被占用？</strong></summary>
 
-手動打開 `http://127.0.0.1:17890`。如果這個連接埠被別的程式占用，可以換一個：
+用瀏覽器打開 `http://127.0.0.1:17890`，畫面是一樣的。如果這個連接埠被別的程式占用，可以用解壓縮的 ZIP 換一個：
 
 ```powershell
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
@@ -163,7 +163,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
 <details>
 <summary><strong>設定存在哪裡？怎麼移除？</strong></summary>
 
-設定在 `%LOCALAPPDATA%\masterhub-rs`。要移除時，先在「連線服務」清除存過的密碼、關掉「開機自動啟動」，再從系統匣選「結束」，最後刪除解壓縮的資料夾和設定資料夾。
+設定在 `%LOCALAPPDATA%\masterhub-rs`。要移除時，先在「連線服務」清除存過的密碼，再到 Windows「設定 → 應用程式」移除 *MasterHub (masterhub-rs)*。設定資料夾會保留，不要的話再自己刪除。沒有用安裝檔的話，請關掉「開機自動啟動」、選「完全結束」，再刪除解壓縮的資料夾。
 
 </details>
 
@@ -189,11 +189,12 @@ cargo test --workspace
 參與之前請先看 [CONTRIBUTING.md](CONTRIBUTING.md)、[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)；資安問題請照 [SECURITY.md](SECURITY.md) 回報。
 
 <details>
-<summary><strong>架構與 17 個 crate</strong></summary>
+<summary><strong>架構與 18 個 crate</strong></summary>
 
 ```mermaid
 flowchart LR
-    UI["app/ 瀏覽器控制台"] <-->|只限本機的 HTTP/JSON| Daemon["hub-daemon"]
+    Window["hub-window"] --> UI
+    UI["app/ 控制台"] <-->|只限本機的 HTTP/JSON| Daemon["hub-daemon"]
     Daemon --> Tray["hub-tray、hub-autostart"]
     Daemon --> Profiles["hub-profiles"]
     Daemon --> Flow["hub-flow、hub-macros"]
@@ -207,6 +208,7 @@ flowchart LR
 | Crate | 做什麼 |
 | --- | --- |
 | `hub-daemon` | 背景引擎：本機 HTTP 服務、畫出按鍵與旋鈕的即時畫面、播放拼圖牆 |
+| `hub-window` | 控制台的視窗；引擎沒有執行時會啟動它 |
 | `hub-hal` | 裝置能力、限定的指令清單 `DeviceCommand`、六種模擬模組 |
 | `hub-cmh` | 透過 `cmh-sdk` 操作真的模組，結束時歸還 |
 | `cmh-sdk` | 收進本專案的 [cmh-sdk](https://github.com/infinitygp/cmh-sdk) 0.1.1，列出裝置與讀寫的部分已改寫（[審查紀錄](docs/cmh-sdk-review.md)） |

@@ -16,12 +16,13 @@ members = [
     "crates/hub-macros",
     "crates/hub-profiles",
     "crates/hub-win32",
+    "crates/hub-window",
     "crates/hub-tray",
     "crates/hub-daemon",
 ]
 
 [workspace.package]
-version = "0.1.0-preview.5"
+version = "0.1.0-preview.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/b22779200/masterhub-rs"

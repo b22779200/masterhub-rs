@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.6] - 2026-12-26
+
+The window, the closing and the installer have been tried with simulated modules, not yet with real ones.
+
+### Added
+- **A window of its own**, with its own icon in the taskbar and beside the clock, instead of a browser tab. It remembers its size and place.
+- **Closing asks once** whether MasterHub keeps running beside the clock or quits completely, and then does the same every time. The choice can be changed, the page says whether the engine runs, and there is a button to quit completely.
+- **An installer**, `MasterHub-Setup-x64.exe`: for the current user, without administrator rights. It updates in place, keeps the settings, and can be removed from the settings of Windows. The portable ZIP is still there.
+
+### Changed
+- "Quit" in the menu of the icon is called "Quit completely".
+
 ### Fixed
 - "Try it" showed the volume of the computer and the microphone in Chinese, beside the translated ones, in every other language.
 

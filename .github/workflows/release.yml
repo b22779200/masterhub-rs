@@ -38,16 +38,31 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --no-fail-fast
-      - name: Build and package portable Windows x64
+      - name: Build the installer and the portable package for Windows x64
         shell: pwsh
-        run: ./scripts/package-windows.ps1
+        env:
+          INNO_VERSION: 7.1.1
+          INNO_SHA256: 8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = "innosetup-$env:INNO_VERSION-x64.exe"
+          gh release download "is-$($env:INNO_VERSION.Replace('.', '_'))" --repo jrsoftware/issrc --pattern $setup --dir $env:RUNNER_TEMP
+          $setup = Join-Path $env:RUNNER_TEMP $setup
+          if ((Get-FileHash $setup -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw 'Inno Setup is not the expected file.' }
+          $inno = Join-Path $env:RUNNER_TEMP 'inno'
+          Start-Process $setup -Wait -ArgumentList '/PORTABLE=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$inno"
+          ./scripts/package-windows.ps1 -InnoSetup (Join-Path $inno 'ISCC.exe')
       - uses: actions/upload-artifact@v4
         with:
           name: masterhub-rs-windows-x64
           path: |
             dist/masterhub-rs-windows-x64.zip
+            dist/MasterHub-Setup-x64.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
+      - name: Install, update and remove the program
+        shell: pwsh
+        run: ./scripts/test-installer.ps1 -Setup dist/MasterHub-Setup-x64.exe
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -68,4 +83,4 @@ jobs:
         run: |
           # A version with a hyphen, such as v0.1.0-preview.1, is not a finished one.
           case "$RELEASE_TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release create "$RELEASE_TAG" dist/masterhub-rs-windows-x64.zip dist/SHA256SUMS.txt --verify-tag --generate-notes "$kind"
+          gh release create "$RELEASE_TAG" dist/MasterHub-Setup-x64.exe dist/masterhub-rs-windows-x64.zip dist/SHA256SUMS.txt --verify-tag --generate-notes "$kind"

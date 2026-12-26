@@ -9,9 +9,9 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 
 ## Rust 套件 / Rust crates
 
-`hub-daemon.exe` contains the Rust crates below. This project uses each of them under the MIT license, or under the BSD 3-Clause license where noted. Regenerate this list whenever `Cargo.lock` changes.
+`hub-daemon.exe` and `masterhub-window.exe` contain the Rust crates below. This project uses each of them under the MIT license, or under the BSD 3-Clause, Apache-2.0 or Unicode-3.0 license where noted. Regenerate this list whenever `Cargo.lock` changes.
 
-`hub-daemon.exe` 內含下列 Rust 套件，均以 MIT 授權使用，另註明者採 BSD 3-Clause。
+`hub-daemon.exe` 與 `masterhub-window.exe` 內含下列 Rust 套件，均以 MIT 授權使用，另註明者採 BSD 3-Clause、Apache-2.0 或 Unicode-3.0。
 
 | Crate | Version | License (SPDX) | Source |
 | --- | --- | --- | --- |
@@ -20,55 +20,118 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 | `block-buffer` | 0.12.3 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | <https://github.com/Lokathor/bytemuck> |
 | `byteorder-lite` | 0.1.0 | Unlicense OR MIT | <https://github.com/image-rs/byteorder-lite> |
+| `bytes` | 1.12.2 | MIT | <https://github.com/tokio-rs/bytes> |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | `cmh-sdk` | 0.1.1 | MIT OR Apache-2.0 | <https://github.com/infinitygp/cmh-sdk> |
 | `const-oid` | 0.10.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
+| `cookie` | 0.18.4 | MIT OR Apache-2.0 | <https://github.com/SergioBenitez/cookie-rs> |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | `crc32fast` | 1.5.6 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
+| `crossbeam-channel` | 0.5.17 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
+| `crossbeam-utils` | 0.8.23 | MIT OR Apache-2.0 | <https://github.com/crossbeam-rs/crossbeam> |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| `deranged` | 0.5.9 | MIT OR Apache-2.0 | <https://github.com/jhpratt/deranged> |
 | `digest` | 0.11.3 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
+| `dpi` | 0.1.2 | Apache-2.0 AND MIT | <https://github.com/rust-windowing/winit> |
+| `dunce` | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | <https://gitlab.com/kornelski/dunce> |
 | `equivalent` | 1.0.3 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/equivalent> |
 | `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | <https://github.com/image-rs/fdeflate> |
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
+| `form_urlencoded` | 1.2.3 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
 | `gif` | 0.14.2 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-gif> |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
+| `http` | 1.6.0 | MIT OR Apache-2.0 | <https://github.com/hyperium/http> |
 | `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hybrid-array> |
+| `icu_collections` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `icu_locale_core` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `icu_normalizer` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `icu_normalizer_data` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `icu_properties` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `icu_properties_data` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `icu_provider` | 2.4.0 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `idna` | 1.1.0 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
+| `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT | <https://github.com/hsivonen/idna_adapter> |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | <https://github.com/image-rs/image> |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 | <https://github.com/dtolnay/itoa> |
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | <https://github.com/rust-lang/libc> |
+| `litemap` | 0.8.3 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `lock_api` | 0.4.14 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | <https://github.com/rust-lang/log> |
 | `memchr` | 2.8.4 | Unlicense OR MIT | <https://github.com/BurntSushi/memchr> |
 | `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide> |
 | `moxcms` | 0.8.2 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/moxcms.git> |
+| `num-conv` | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/jhpratt/num-conv> |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | <https://github.com/rust-num/num-traits> |
+| `once_cell` | 1.21.4 | MIT OR Apache-2.0 | <https://github.com/matklad/once_cell> |
+| `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
+| `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | <https://github.com/Amanieu/parking_lot> |
+| `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url/> |
 | `png` | 0.18.1 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-png> |
+| `potential_utf` | 0.1.6 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `powerfmt` | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/jhpratt/powerfmt> |
+| `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | <https://github.com/dtolnay/proc-macro2> |
 | `pxfm` | 0.2.4 | BSD-3-Clause OR Apache-2.0 | <https://github.com/awxkee/pxfm> |
+| `quote` | 1.0.47 | MIT OR Apache-2.0 | <https://github.com/dtolnay/quote> |
+| `raw-window-handle` | 0.6.2 | MIT OR Apache-2.0 OR Zlib | <https://github.com/rust-windowing/raw-window-handle> |
+| `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | <https://github.com/bluss/scopeguard> |
 | `serde` | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | `serde_core` | 1.0.230 | MIT OR Apache-2.0 | <https://github.com/serde-rs/serde> |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | <https://github.com/serde-rs/json> |
 | `serde_spanned` | 0.6.9 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hashes> |
 | `simd-adler32` | 0.3.10 | MIT | <https://github.com/mcountryman/simd-adler32> |
+| `smallvec` | 1.16.7 | MIT OR Apache-2.0 | <https://github.com/smallvec/smallvec> |
+| `stable_deref_trait` | 1.2.1 | MIT OR Apache-2.0 | <https://github.com/storyyeller/stable_deref_trait> |
+| `syn` | 2.0.119 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
+| `syn` | 3.0.10 | MIT OR Apache-2.0 | <https://github.com/dtolnay/syn> |
+| `synstructure` | 0.14.0 | MIT | <https://github.com/mystor/synstructure> |
+| `tao` | 0.35.3 | Apache-2.0 | <https://github.com/tauri-apps/tao> |
 | `thiserror` | 2.0.24 | MIT OR Apache-2.0 | <https://github.com/dtolnay/thiserror> |
+| `time` | 0.3.55 | MIT OR Apache-2.0 | <https://github.com/time-rs/time> |
+| `time-core` | 0.1.9 | MIT OR Apache-2.0 | <https://github.com/time-rs/time> |
+| `tinystr` | 0.8.5 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | `toml` | 0.8.23 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | `toml_datetime` | 0.6.11 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | `toml_edit` | 0.22.27 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | `toml_write` | 0.1.2 | MIT OR Apache-2.0 | <https://github.com/toml-rs/toml> |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | <https://github.com/paholg/typenum> |
+| `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | <https://github.com/dtolnay/unicode-ident> |
+| `unicode-segmentation` | 1.14.0 | MIT OR Apache-2.0 | <https://github.com/unicode-rs/unicode-segmentation> |
+| `url` | 2.5.9 | MIT OR Apache-2.0 | <https://github.com/servo/rust-url> |
+| `utf8_iter` | 1.1.0 | Apache-2.0 OR MIT | <https://github.com/hsivonen/utf8_iter> |
+| `utf_types` | 1.0.0 | Apache-2.0 OR MIT | <https://github.com/hsivonen/utf_types> |
+| `webview2-com` | 0.39.1 | MIT | <https://github.com/wravery/webview2-rs> |
+| `webview2-com-sys` | 0.39.1 | MIT | <https://github.com/wravery/webview2-rs> |
 | `weezl` | 0.1.12 | MIT OR Apache-2.0 | <https://github.com/image-rs/weezl> |
 | `windows` | 0.61.3 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows` | 0.62.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-collections` | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-collections` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-core` | 0.61.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-core` | 0.62.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-future` | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-future` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-link` | 0.1.3 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-numerics` | 0.2.0 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-numerics` | 0.3.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-result` | 0.3.4 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-result` | 0.4.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-strings` | 0.4.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `windows-threading` | 0.1.0 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-threading` | 0.2.1 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
+| `windows-version` | 0.1.7 | MIT OR Apache-2.0 | <https://github.com/microsoft/windows-rs> |
 | `winnow` | 0.7.15 | MIT | <https://github.com/winnow-rs/winnow> |
+| `writeable` | 0.6.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `wry` | 0.58.2 | Apache-2.0 OR MIT | <https://github.com/tauri-apps/wry> |
+| `yoke` | 0.8.4 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `zerofrom` | 0.1.8 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `zerotrie` | 0.2.5 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
+| `zerovec` | 0.11.9 | Unicode-3.0 | <https://github.com/unicode-org/icu4x> |
 | `zmij` | 1.0.23 | MIT | <https://github.com/dtolnay/zmij> |
 | `zune-core` | 0.5.6 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image> |
 | `zune-jpeg` | 0.5.19 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
@@ -106,6 +169,29 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 - `weezl` 0.1.12: Copyright (c) HeroicKatora 2020
 - `windows` 0.61.3, `windows-collections` 0.2.0, `windows-core` 0.61.2, `windows-future` 0.2.1, `windows-link` 0.1.3, `windows-link` 0.2.1, `windows-numerics` 0.2.0, `windows-result` 0.3.4, `windows-strings` 0.4.2, `windows-sys` 0.61.2, `windows-threading` 0.1.0: Copyright (c) Microsoft Corporation.
 - `zune-core` 0.5.6, `zune-jpeg` 0.5.19: Copyright (c) zune-image developers
+- `bytes` 1.12.2: Copyright (c) 2018 Carl Lerche
+- `cookie` 0.18.4: Copyright (c) 2017 Sergio Benitez; Copyright (c) 2014 Alex Crichton
+- `crossbeam-channel` 0.5.17, `crossbeam-utils` 0.8.23: Copyright (c) 2019 The Crossbeam Project Developers
+- `deranged` 0.5.9: Copyright (c) 2024 Jacob Pratt et al.
+- `form_urlencoded` 1.2.3: Copyright (c) 2013-2016 The rust-url developers
+- `http` 1.6.0: Copyright (c) 2017 http-rs authors
+- `idna_adapter` 1.2.2: Copyright (c) The rust-url developers
+- `idna` 1.1.0, `percent-encoding` 2.3.2, `url` 2.5.9: Copyright (c) 2013-2025 The rust-url developers
+- `lock_api` 0.4.14, `parking_lot` 0.12.5, `parking_lot_core` 0.9.12: Copyright (c) 2016 The Rust Project Developers
+- `log` 0.4.35: Copyright (c) 2014 The Rust Project Developers
+- `num-conv` 0.2.2: Copyright (c) Jacob Pratt
+- `once_cell` 1.21.4, `proc-macro2` 1.0.107, `quote` 1.0.47, `syn` 2.0.119, `syn` 3.0.10, `unicode-ident` 1.0.27, `utf8_iter` 1.1.0, `utf_types` 1.0.0: no copyright line in the license file
+- `powerfmt` 0.2.1: Copyright (c) 2023 Jacob Pratt et al.
+- `raw-window-handle` 0.6.2: Copyright (c) 2019 Osspial
+- `scopeguard` 1.2.0: Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
+- `smallvec` 1.16.7: Copyright (c) 2018 The Servo Project Developers
+- `stable_deref_trait` 1.2.1: Copyright (c) 2017 Robert Grosse
+- `synstructure` 0.14.0: Copyright 2016 Nika Layzell
+- `time` 0.3.55, `time-core` 0.1.9: Copyright (c) Jacob Pratt et al.
+- `unicode-segmentation` 1.14.0: Copyright (c) 2015 The Rust Project Developers
+- `windows` 0.62.2, `windows-collections` 0.3.2, `windows-core` 0.62.2, `windows-future` 0.3.2, `windows-numerics` 0.3.1, `windows-result` 0.4.1, `windows-strings` 0.5.1, `windows-threading` 0.2.1, `windows-version` 0.1.7: Copyright (c) Microsoft Corporation.
+- `wry` 0.58.2: Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
+- `webview2-com` 0.39.1, `webview2-com-sys` 0.39.1: no license file in the package; MIT according to its manifest, by Bill Avery
 
 ### MIT License
 
@@ -196,6 +282,157 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
+
+### Apache License 2.0: `tao` 0.35.3, `dpi` 0.1.2, `dunce` 1.0.5
+
+The text of the Apache License 2.0 is in `LICENSE-APACHE`, which comes with every download. None of the three was changed.
+
+- `tao` 0.35.3: 2021-2023, The Tauri Programme in the Commons Conservancy
+- `dpi` 0.1.2: part of winit; it also contains code from `libm`, under the licence below
+- `dunce` 1.0.5: no copyright line in the license file
+
+```text
+rust-lang/libm as a whole is available for use under the MIT license:
+
+------------------------------------------------------------------------------
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+------------------------------------------------------------------------------
+
+This Rust library contains the following copyrights:
+
+    Copyright (c) 2018 Jorge Aparicio
+
+Portions of this software are derived from third-party works licensed under
+terms compatible with the above MIT license:
+
+* musl libc https://www.musl-libc.org/. This library contains the following
+  copyright:
+
+      Copyright © 2005-2020 Rich Felker, et al.
+
+* The CORE-MATH project https://core-math.gitlabpages.inria.fr/. CORE-MATH
+  routines are available under the MIT license on a per-file basis.
+
+The musl libc COPYRIGHT file also includes the following notice relevant to
+math portions of the library:
+
+------------------------------------------------------------------------------
+Much of the math library code (src/math/* and src/complex/*) is
+Copyright © 1993,2004 Sun Microsystems or
+Copyright © 2003-2011 David Schultz or
+Copyright © 2003-2009 Steven G. Kargl or
+Copyright © 2003-2009 Bruce D. Evans or
+Copyright © 2008 Stephen L. Moshier or
+Copyright © 2017-2018 Arm Limited
+and labelled as such in comments in the individual source files. All
+have been licensed under extremely permissive terms.
+------------------------------------------------------------------------------
+```
+
+### Unicode License V3
+
+`icu_collections` 2.4.0, `icu_locale_core` 2.4.0, `icu_normalizer` 2.4.0, `icu_normalizer_data` 2.4.0, `icu_properties` 2.4.0, `icu_properties_data` 2.4.0, `icu_provider` 2.4.0, `litemap` 0.8.3, `potential_utf` 0.1.6, `tinystr` 0.8.5, `writeable` 0.6.4, `yoke` 0.8.4, `zerofrom` 0.1.8, `zerotrie` 0.2.5, `zerovec` 0.11.9. The tables in `unicode-ident` are under the same licence: Copyright © 1991-2023 Unicode, Inc.
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2020-2024 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+
+—
+
+Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
+ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+```
+
+### WebView2 loader and Inno Setup
+
+`masterhub-window.exe` contains the loader of the Microsoft Edge WebView2 SDK (Copyright (C) Microsoft Corporation), under the BSD 3-Clause licence of that SDK. The WebView2 runtime itself is part of Windows and is not in the download.
+
+```text
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+`MasterHub-Setup-x64.exe` was made with Inno Setup, Copyright (C) 1997-2026 Jordan Russell, portions Copyright (C) 2000-2026 Martijn Laan, https://jrsoftware.org . Its setup and uninstall programs are part of the file.
 
 ## 前端資產 / Console assets
 

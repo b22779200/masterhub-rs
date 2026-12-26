@@ -5,7 +5,7 @@ Thank you for helping build an open, lightweight, clean-room controller for Cool
 ## Guiding Architecture Principles
 
 1. **Keep hardware quirks isolated**: Device-specific report sizes, PID/product classification, and wire codecs belong in `config/quirks.toml`, `crates/hub-hal`, `crates/hub-modules`, and `crates/hub-win32` — never hardcoded in `hub-flow` or `app/`.
-2. **Stay lightweight**: Avoid heavy runtime dependencies (no Electron, no bundled browser/WebView inside `hub-daemon`, no unnecessary async runtimes in core crates).
+2. **Stay lightweight**: Avoid heavy runtime dependencies (no Electron, no bundled browser/WebView inside `hub-daemon`; the window is a separate program, `hub-window`, that runs only while it is open, no unnecessary async runtimes in core crates).
 3. **Honest verification**: Distinguish clearly between unit/virtual-hub verification and physical hardware verification in PR descriptions.
 
 ## Clean-Room & De-identification Rules (Mandatory)

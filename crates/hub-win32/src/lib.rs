@@ -12,6 +12,7 @@ pub mod away;
 pub mod brightness;
 pub mod coexistence;
 pub mod console;
+pub mod console_window;
 pub mod foreground;
 pub mod helper;
 pub mod hid;
