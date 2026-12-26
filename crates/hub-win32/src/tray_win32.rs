@@ -186,6 +186,19 @@ mod native {
         }
     }
 
+    /// The icon of the program, or the usual one if it has none. Windows owns both.
+    fn icon() -> HICON {
+        // SAFETY: Resource 1 of this program, by number; a missing one is an error only.
+        unsafe {
+            GetModuleHandleW(None)
+                .and_then(|own| {
+                    LoadIconW(Some(own.into()), PCWSTR(std::ptr::without_provenance(1)))
+                })
+                .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+                .unwrap_or_default()
+        }
+    }
+
     /// All operations, including destruction, belong to the creating server thread.
     pub struct NativeTray {
         hwnd: usize,
@@ -244,8 +257,7 @@ mod native {
                 uID: 1,
                 uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
                 uCallbackMessage: CALLBACK,
-                // SAFETY: Shared system icon is owned by the OS, never destroyed by us.
-                hIcon: unsafe { LoadIconW(None, IDI_APPLICATION).unwrap_or_default() },
+                hIcon: icon(),
                 szTip: self.last_tip,
                 ..Default::default()
             }

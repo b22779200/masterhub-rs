@@ -4,6 +4,7 @@ use crate::audio_devices::{self, AudioLister, VolumeReader};
 use crate::autostart::{self, Autostart, AutostartFactory};
 use crate::backlight::Backlight;
 use crate::backup;
+use crate::console_window::ClosingChoice;
 use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
 use crate::gauges::Gauges;
@@ -316,6 +317,7 @@ pub struct Server {
     now_playing: Arc<NowPlayingReader>,
     computer: bool,
     language: Language,
+    closing: ClosingChoice,
     converter: Converter,
     tray: TrayController,
     paused: bool,
@@ -358,6 +360,7 @@ impl Server {
         let path = path::absolute(path)?;
         // Before anything has something to say.
         let language = Language::open(&path, services.language);
+        let closing = ClosingChoice::open(&path);
         let autostart = Autostart::new(services.autostart, &path);
         let secrets = SharedStore::new(services.secrets);
         let obs = ObsConnection::new(
@@ -517,6 +520,7 @@ impl Server {
             now_playing,
             computer: services.computer,
             language,
+            closing,
             converter,
             tray: TrayController::new(TrayState::default()),
             paused: false,
@@ -645,8 +649,11 @@ impl Server {
                     if let TrayCommand::OpenConsole { .. } = command {
                         if let Some(TrayCommand::OpenConsole { url }) = self.tray.activate(&command)
                         {
-                            let _ =
-                                hub_win32::Win32ActionBackend.execute(&ActionKind::OpenUrl { url });
+                            let port = self.local_addr()?.port();
+                            if hub_win32::console_window::open(port).is_err() {
+                                let url = ActionKind::OpenUrl { url };
+                                let _ = hub_win32::Win32ActionBackend.execute(&url);
+                            }
                         }
                     } else {
                         let _ = self.tray_command(command_json(&command).to_string().as_bytes());
@@ -656,6 +663,9 @@ impl Server {
             if !self.serve_visitors(&mut visitors) {
                 std::thread::sleep(Duration::from_millis(20));
             }
+        }
+        if let Ok(address) = self.local_addr() {
+            hub_win32::console_window::close(address.port());
         }
         self.shutdown();
         Ok(())
@@ -807,6 +817,8 @@ impl Server {
             ("PUT", "/api/integrations/obs/config") => return self.obs.configure(&req.body),
             ("GET", "/api/language") => return Ok(self.language.describe()),
             ("PUT", "/api/language") => return self.choose_language(&req.body),
+            ("GET", "/api/window") => return Ok(self.closing.describe()),
+            ("PUT", "/api/window") => return self.closing.put(&req.body),
             ("GET", path) if path.starts_with(LANGUAGE) => {
                 return language::texts(&path[LANGUAGE.len()..])
             }

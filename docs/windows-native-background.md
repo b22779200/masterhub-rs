@@ -17,9 +17,11 @@ The right-click menu mirrors `hub-tray`, including nested profiles, checked
 selection, separators and disabled entries. Native command IDs belong to one
 menu snapshot and map to `TrayCommand`, the public API exposed by `hub-tray`
 (there is no `MenuItemId` type in that crate). Commands are validated again by
-`TrayController::activate()` before execution. Double-click opens only the
-controller-generated `http://127.0.0.1:<port>` address through the existing
-safe browser-launch backend. The tooltip comes exclusively from
+`TrayController::activate()` before execution. Double-click opens
+`masterhub-window.exe` beside the engine, or brings its window to the front.
+Without that program it opens only the controller-generated
+`http://127.0.0.1:<port>` address through the existing safe browser-launch
+backend. The tooltip comes exclusively from
 `StatusSummary`, with at most 127 UTF-16 code units plus a terminating zero;
 it never includes profile names, paths, serial numbers or raw device IDs.
 Explorer restart broadcasts re-add the icon. The icon is removed before its

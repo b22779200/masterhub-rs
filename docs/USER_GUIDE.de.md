@@ -6,6 +6,10 @@ Du brauchst weder die Hardware noch Entwicklerwerkzeuge. Lerne das Programm zuer
 
 ## In drei Schritten starten
 
+**Am einfachsten**: Lade `MasterHub-Setup-x64.exe` von den [Releases](https://github.com/b22779200/masterhub-rs/releases) herunter, schließe die Originalsoftware und doppelklicke darauf. Es wird nur für den aktuellen Benutzer installiert und braucht keine Administratorrechte. Zum Aktualisieren installierst du die neue Version genauso; deine Einstellungen bleiben. Zum Entfernen wählst du in Windows unter „Einstellungen → Apps“ „MasterHub (masterhub-rs)“. Die Einstellungen bleiben in `%LOCALAPPDATA%\masterhub-rs`. Das Programm ist nicht signiert; Windows oder dein Virenschutz fragt vielleicht nach.
+
+Ohne Installation oder zum Ausprobieren mit virtuellen Modulen nimm die portable Version:
+
 1. Lade das Windows-ZIP und `SHA256SUMS.txt` von den [Releases](https://github.com/b22779200/masterhub-rs/releases) dieses Projekts herunter. Führe im Download-Ordner in PowerShell diese Befehle aus und prüfe, ob beide Hashwerte gleich sind. **Entpacke dann das ganze ZIP** in einen eigenen Ordner; starte nichts direkt aus dem ZIP.
 
    ```powershell
@@ -13,7 +17,7 @@ Du brauchst weder die Hardware noch Entwicklerwerkzeuge. Lerne das Programm zuer
    Get-Content .\SHA256SUMS.txt
    ```
 
-2. Mit Gerät: Schließe die Originalsoftware und doppelklicke auf „Start MasterHub.cmd“. Ohne Gerät: „Try without a device.cmd“. Das Programm läuft mit normalen Rechten und öffnet den Browser, sobald es bereit ist, meist nach wenigen Sekunden, höchstens nach 30. Es ist nicht signiert; Windows fragt beim ersten Mal vielleicht nach. Einstellungen einer Testversion werden beim ersten Start kopiert, die Originale bleiben unverändert.
+2. Mit Gerät: Schließe die Originalsoftware und doppelklicke auf „Start MasterHub.cmd“. Ohne Gerät: „Try without a device.cmd“. Das Programm läuft mit normalen Rechten und öffnet das MasterHub-Fenster, sobald es bereit ist (ohne WebView2 den Browser), meist nach wenigen Sekunden, höchstens nach 30. Es ist nicht signiert; Windows fragt beim ersten Mal vielleicht nach. Einstellungen einer Testversion werden beim ersten Start kopiert, die Originale bleiben unverändert.
 
    Die Demo lässt sich auch aus PowerShell starten:
 
@@ -25,13 +29,15 @@ Du brauchst weder die Hardware noch Entwicklerwerkzeuge. Lerne das Programm zuer
 
 **Sprache:** Das Programm startet in der Sprache von Windows. Neben der Weltkugel oben rechts wählst du eine andere: Deutsch, English, 繁體中文, 简体中文 oder 日本語. Fenster, Tastennamen, Menü im Infobereich und alle Meldungen wechseln gemeinsam. Namen, die du selbst eingegeben hast, bleiben.
 
-Die Engine läuft weiter, wenn du die Webseite schließt. Das Startfenster zeigt die PID (die Nummer dieses Laufs) und wie du sie beendest. Am besten startest du mit Symbol im Infobereich; „Beenden“ in seinem Menü beendet alles sauber:
+**Das Fenster zu schließen ist nicht dasselbe wie zu beenden.** Beim ersten Klick auf das X wirst du gefragt. Mit „Neben der Uhr weiterlaufen“ arbeiten die Tasten weiter; ein Doppelklick auf das Symbol dort öffnet das Fenster wieder. „Ganz beenden“ schaltet die Tasten ab und gibt das Gerät an seinen eigenen Modus zurück. Deine Wahl bleibt und lässt sich unter „Erweitert → Computer und Engine“ ändern. „Ganz beenden“ steht auch unten im Fenster, auf derselben Karte und im Menü des Symbols.
+
+Beim Start aus PowerShell gibt es das Symbol mit `-Tray`:
 
 ```powershell
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 ```
 
-Pro Anmeldung läuft nur ein MasterHub. Ein erneuter Start öffnet die vorhandene Konsole. Für einen anderen Modus wähle zuerst „Beenden“ im Infobereich. Ohne Symbol nimm den angezeigten Befehl `taskkill /PID <PID>` mit der Nummer dieses Laufs. Das ist ein normales Ende: Einstellungen sind gespeichert, gehaltene Tasten werden losgelassen, die Module steuern sich wieder selbst. Hänge kein `/F` an; das erzwingt das Ende und ist nur für den Notfall.
+Pro Anmeldung läuft nur ein MasterHub. Ein erneuter Start öffnet die vorhandene Konsole. Für einen anderen Modus wähle zuerst „Ganz beenden“ im Infobereich. Ohne Symbol nimm den angezeigten Befehl `taskkill /PID <PID>` mit der Nummer dieses Laufs. Das ist ein normales Ende: Einstellungen sind gespeichert, gehaltene Tasten werden losgelassen, die Module steuern sich wieder selbst. Hänge kein `/F` an; das erzwingt das Ende und ist nur für den Notfall.
 
 ## Das Fenster
 
@@ -343,7 +349,7 @@ Die Einstellungen liegen in `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`; die De
 
 | Problem | Was tun |
 | --- | --- |
-| Es läuft angeblich schon | Das ist normal, die Konsole öffnet sich. Für Neustart oder anderen Modus zuerst „Beenden“ im Infobereich. `-AllowMultipleInstances` mit anderem `-Port` nur, wenn du wirklich zwei willst. |
+| Es läuft angeblich schon | Das ist normal, die Konsole öffnet sich. Für Neustart oder anderen Modus zuerst „Ganz beenden“ im Infobereich. `-AllowMultipleInstances` mit anderem `-Port` nur, wenn du wirklich zwei willst. |
 | Engine nicht gefunden | Das ganze ZIP entpacken; `hub-daemon.exe` muss neben `scripts` liegen und darf nicht in Quarantäne sein. Quelle und Hash erneut prüfen. Den Virenscanner nicht abschalten. |
 | PowerShell-Skripte nicht erlaubt | Quelle, Hash und Inhalt prüfen und die Datei in ihren Eigenschaften freigeben, falls deine Organisation das erlaubt. Sind Skripte verboten, frage die Administration; ändere nicht die Richtlinie des Computers. Auch der direkte Start unten geht. |
 | Port belegt | Ein anderes Programm nutzt ihn. Nimm `-Port 17891`. Unbekannte Dienste werden nie geöffnet. |

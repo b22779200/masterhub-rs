@@ -128,7 +128,11 @@ Hardware communication runs through the audited [`cmh-sdk`](docs/cmh-sdk-review.
 
 ## 30-Second Quick Start
 
-### Option A: Portable Windows x64 ZIP (No Rust or Installer Required)
+### Option A: Installer for Windows x64
+
+Download `MasterHub-Setup-x64.exe` from [Releases](https://github.com/b22779200/masterhub-rs/releases), exit the official vendor software and double-click it. It installs for the current user without administrator rights, updates in place, keeps your settings, and can be removed from **Settings → Apps** as *MasterHub (masterhub-rs)*. MasterHub opens in a window of its own; the first time you close it, you choose whether it keeps running beside the clock or quits completely.
+
+### Option B: Portable Windows x64 ZIP (No Rust or Installer Required)
 
 1. Download `masterhub-rs-windows-x64.zip` and `SHA256SUMS.txt` from [Releases](https://github.com/b22779200/masterhub-rs/releases).
 2. Verify the SHA-256 checksum and extract the ZIP to any folder (do not run directly from inside the ZIP):
@@ -141,7 +145,7 @@ Hardware communication runs through the audited [`cmh-sdk`](docs/cmh-sdk-review.
    - **`沒有裝置先試用.cmd`** — Start the 6-module virtual playground with zero hardware attached.
 
 > [!WARNING]
-> Preview releases are marked *Pre-release* and are **not code-signed**, so Windows SmartScreen or antivirus tools may prompt before the first launch. Closing the browser tab leaves the lightweight background daemon running; exit cleanly from the system tray (**「結束」**) so held keys are released and screens return to built-in mode.
+> Preview releases are marked *Pre-release* and are **not code-signed**, so Windows SmartScreen or antivirus tools may prompt before the first launch. Closing the window leaves the lightweight background daemon running unless you choose otherwise; exit cleanly with **「完全結束」** in the window or the system tray so held keys are released and screens return to built-in mode.
 
 Prefer PowerShell with custom flags?
 
@@ -156,7 +160,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
 ```
 
-### Option B: Run Directly from Source
+### Option C: Run Directly from Source
 
 Requires Rust `1.88+` (MSVC on Windows).
 

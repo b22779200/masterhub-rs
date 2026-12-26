@@ -84,7 +84,7 @@ fn the_everyday_menu_in_both_languages() {
             "  ✓ 遊戲",
             "暫停控制",
             "---",
-            "結束",
+            "完全結束",
         ]
     );
     let expected = [
@@ -117,7 +117,7 @@ fn the_everyday_menu_in_both_languages() {
             "  ✓ 遊戲",
             "Resume control",
             "---",
-            "Quit",
+            "Quit completely",
         ]
     );
 }
@@ -133,7 +133,7 @@ fn a_starting_engine_has_a_short_menu() {
             "開啟控制台 [grey]",
             "暫停控制",
             "---",
-            "結束",
+            "完全結束",
         ]
     );
 }

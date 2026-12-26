@@ -25,7 +25,11 @@ if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
 }
 
 function Open-Console([string]$Url) {
-    if (-not $NoBrowser) { Start-Process $Url }
+    if ($NoBrowser) { return }
+    # The window of MasterHub, or the browser in a folder without it.
+    $window = Join-Path $root 'masterhub-window.exe'
+    if (Test-Path -LiteralPath $window -PathType Leaf) { Start-Process -FilePath $window -ArgumentList '--port', ([Uri]$Url).Port }
+    else { Start-Process $Url }
 }
 
 # The engines of this sign-in session, whatever port they use. Only one may run in it.
@@ -64,12 +68,12 @@ if (-not $AllowMultipleInstances -and @(Get-Engine).Count -gt 0) {
         if ($console.Mode -ne $Mode) {
             Write-Host (T '目前是「{0}」。要改用「{1}」，請先結束它，再執行一次。' $modeNames[$console.Mode] $modeNames[$Mode])
         }
-        Write-Host (T '結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID {0}' $console.Id)
+        Write-Host (T '結束方式：系統匣圖示選「完全結束」；沒有圖示時執行 taskkill /PID {0}' $console.Id)
         Open-Console $console.Url
         exit 0
     }
     if (@(Get-Engine).Count -gt 0) {
-        throw (T 'MasterHub 已經在執行，但控制台沒有回應。請從系統匣圖示選「結束」，或重新登入電腦後再試。')
+        throw (T 'MasterHub 已經在執行，但控制台沒有回應。請從系統匣圖示選「完全結束」，或重新登入電腦後再試。')
     }
 }
 
@@ -115,5 +119,5 @@ try {
 }
 Write-Host (T 'MasterHub 已準備好：{0}（{1}，PID {2}）' $url $modeNames[$Mode] $daemon.Id)
 Write-Host (T '設定資料夾：{0}' $data)
-Write-Host (T '結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID {0}' $daemon.Id)
+Write-Host (T '結束方式：系統匣圖示選「完全結束」；沒有圖示時執行 taskkill /PID {0}' $daemon.Id)
 Open-Console $url

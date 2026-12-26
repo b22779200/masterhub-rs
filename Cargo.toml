@@ -16,6 +16,7 @@ members = [
     "crates/hub-macros",
     "crates/hub-profiles",
     "crates/hub-win32",
+    "crates/hub-window",
     "crates/hub-tray",
     "crates/hub-daemon",
 ]

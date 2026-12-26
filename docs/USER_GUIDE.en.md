@@ -6,6 +6,10 @@ You need neither the hardware nor any developer tools. Get to know the program w
 
 ## Three steps to start
 
+**The easiest way**: download `MasterHub-Setup-x64.exe` from the [Releases](https://github.com/b22779200/masterhub-rs/releases), close the official software and double-click it. It installs for the current user only and needs no administrator rights. To update, install the new version the same way; your settings stay. To remove it, open “Settings → Apps” in Windows and choose “MasterHub (masterhub-rs)”. The settings remain in `%LOCALAPPDATA%\masterhub-rs`. The program is not signed, so Windows or your antivirus may ask first.
+
+To use it without installing, or to try it with virtual modules, take the portable version:
+
 1. Download the Windows ZIP and `SHA256SUMS.txt` from the [Releases](https://github.com/b22779200/masterhub-rs/releases) of this project. Run these commands in PowerShell in the download folder and check that both hashes are the same. Then **extract the whole ZIP** to a folder of your own; do not start anything from inside the ZIP.
 
    ```powershell
@@ -13,7 +17,7 @@ You need neither the hardware nor any developer tools. Get to know the program w
    Get-Content .\SHA256SUMS.txt
    ```
 
-2. With a device: close the official software, then double-click “Start MasterHub.cmd”. Without one: double-click “Try without a device.cmd”. It runs as a normal user and opens the browser when it is ready, usually after a few seconds and at most 30. The program is not signed, so Windows may ask the first time whether to run it. If you used a test version, its settings are copied at the first start; the originals stay as they are.
+2. With a device: close the official software, then double-click “Start MasterHub.cmd”. Without one: double-click “Try without a device.cmd”. It runs as a normal user and opens the MasterHub window when it is ready (the browser on a computer without WebView2), usually after a few seconds and at most 30. The program is not signed, so Windows may ask the first time whether to run it. If you used a test version, its settings are copied at the first start; the originals stay as they are.
 
    You can also start the demo from PowerShell:
 
@@ -25,13 +29,15 @@ You need neither the hardware nor any developer tools. Get to know the program w
 
 **Language:** the program starts in the language of Windows. Choose another one next to the globe at the top right: English, 繁體中文, 简体中文, 日本語 or Deutsch. The window, the names on the keys, the menu of the tray icon and all messages change at once. Names that you typed yourself stay as they are.
 
-The engine keeps running after you close the web page. The start window shows its PID (the number of this run) and how to stop it. Starting it with the tray icon is recommended; “Quit” in its menu ends it properly:
+**Closing the window is not the same as quitting.** The first time you click the X, you are asked. “Keep running beside the clock” leaves the keys working; double-click the icon there to open the window again. “Quit completely” stops the keys and gives the device back to its built-in mode. Your choice is kept and can be changed under “Advanced → Computer and engine”. “Quit completely” is also at the bottom of the window, on that settings card and in the menu of the icon.
+
+When you start it from PowerShell, add `-Tray` to get the icon:
 
 ```powershell
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 ```
 
-Only one MasterHub runs per sign-in. Starting it again opens the console that is already there. To change the mode, choose “Quit” from the tray icon first and start again. Without a tray icon, use the `taskkill /PID <PID>` that the launcher shows, with the number of that run. This is a normal end: settings are saved, held keys are released and the modules get control back. Do not add `/F`; that is a forced stop, only for when nothing else works.
+Only one MasterHub runs per sign-in. Starting it again opens the console that is already there. To change the mode, choose “Quit completely” from the tray icon first and start again. Without a tray icon, use the `taskkill /PID <PID>` that the launcher shows, with the number of that run. This is a normal end: settings are saved, held keys are released and the modules get control back. Do not add `/F`; that is a forced stop, only for when nothing else works.
 
 ## The window
 
@@ -343,7 +349,7 @@ Settings are in `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`; the virtual demo u
 
 | Problem | What to do |
 | --- | --- |
-| It says that it is already running | That is normal, and the console opens. To restart or change the mode, choose “Quit” from the tray icon first. Use `-AllowMultipleInstances` with another `-Port` only if you really want two copies. |
+| It says that it is already running | That is normal, and the console opens. To restart or change the mode, choose “Quit completely” from the tray icon first. Use `-AllowMultipleInstances` with another `-Port` only if you really want two copies. |
 | The engine is not found | Extract the whole ZIP; `hub-daemon.exe` has to be beside `scripts` and must not be in quarantine. Check source and hash again. Do not switch off your virus scanner. |
 | PowerShell scripts are not allowed | Check source, hash and content, then unblock the file in its properties if your organisation allows it. If scripts are forbidden, ask your administrator; do not change the policy of the computer. You can also start the program directly, see below. |
 | The port is in use | Another program uses it. Take `-Port 17891`. The launcher never opens an unknown service. |

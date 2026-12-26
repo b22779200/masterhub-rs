@@ -20,7 +20,7 @@ try {
     $native = @(Get-CimInstance Win32_Process -Filter "Name = 'hub-daemon.exe'" |
         Where-Object { $_.CommandLine -match '--mode\s+native' -and $_.ExecutablePath -ne $exe })
     if ($native.Count) {
-        throw (T '另一個資料夾裡的 MasterHub 還開著。請從右下角圖示選「結束」，再執行一次。')
+        throw (T '另一個資料夾裡的 MasterHub 還開著。請從右下角圖示選「完全結束」，再執行一次。')
     }
 
     if (-not (Test-Path -LiteralPath $own)) {
