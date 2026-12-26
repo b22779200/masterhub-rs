@@ -35,7 +35,7 @@ An unofficial open-source controller, written in Rust. No administrator rights, 
 
 ![The icon style page: the device uses the Arcade style, and the list compares the same keys in each style](docs/images/icon-styles.en.webp)
 
-Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light. Each has its own backgrounds and its own icons for 33 actions. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
+Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light. Each has its own backgrounds and its own drawing of all 153 icons. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
 
 ### 3. A board builder that knows what gets power
 
@@ -250,6 +250,6 @@ flowchart LR
 
 ## Licence
 
-The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk), and the interface icons from [Lucide](https://lucide.dev). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all notices.
+The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device and all icons are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all notices.
 
 This repository is developed clean-room and holds no vendor binaries, DLLs, ASAR archives or source code. Cooler Master and MasterHUB are trademarks of Cooler Master Technology Inc.

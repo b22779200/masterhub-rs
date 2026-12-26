@@ -35,7 +35,7 @@
 
 ![圖示風格頁：左邊的裝置套用街機風格，右邊可以比較各種風格的同一組按鍵](docs/images/icon-styles.zh-Hant.webp)
 
-迴路、切鋼、雙鍵、鈦金、街機、圓規、小怪、疾風、儀表、摺光。每種都有自己的底圖，並為 33 種動作畫了專屬圖示。你也能放自己的圖片，或 1.5 MB 以內的 GIF 動圖。
+迴路、切鋼、雙鍵、鈦金、街機、圓規、小怪、疾風、儀表、摺光。每種都有自己的底圖，153 個圖示也都各畫一套。你也能放自己的圖片，或 1.5 MB 以內的 GIF 動圖。
 
 ### 3. 拼板：告訴你怎麼擺才會通電
 
@@ -250,6 +250,6 @@ flowchart LR
 
 ## 授權
 
-程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)，介面圖示來自 [Lucide](https://lucide.dev)。完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖和所有圖示都由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)。完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本儲存庫以純淨室方式開發，不含原廠的執行檔、DLL、ASAR 或原始碼。Cooler Master 與 MasterHUB 是 Cooler Master Technology Inc. 的商標。

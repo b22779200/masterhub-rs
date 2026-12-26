@@ -17,6 +17,8 @@ The window, the closing and the installer have been tried with simulated modules
 
 ### Changed
 - "Quit" in the menu of the icon is called "Quit completely".
+- **All icons are drawn by this project now**, 153 of them, for the interface and in all ten key styles. Lucide is not used any more.
+- 42 functions have icons of their own instead of borrowed ones, such as stop, start and stop streaming, brighter and dimmer, or the views of the display dial. Keys change by themselves; pictures and icons of your own stay.
 
 ### Fixed
 - Quitting, updating or removing MasterHub no longer waits for a window that is still loading.

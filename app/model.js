@@ -69,52 +69,52 @@ const list = [
   ['play', T('播放或暫停'), Tk('播放'), 'play', 'green', T('音樂'), () => media('PlayPause')],
   ['next', T('下一首'), Tk('下一首'), 'skip-forward', 'green', T('音樂'), () => media('NextTrack')],
   ['prev', T('上一首'), Tk('上一首'), 'skip-back', 'green', T('音樂'), () => media('PrevTrack')],
-  ['stop', T('停止播放'), Tk('停止'), 'music-stop', 'green', T('音樂'), () => media('Stop')],
+  ['stop', T('停止播放'), Tk('停止'), 'media-stop', 'green', T('音樂'), () => media('Stop')],
   ['mute', T('電腦靜音'), Tk('靜音'), 'volume-x', 'cyan', T('聲音'), () => media('VolumeMute')],
   ['mic', T('麥克風靜音'), Tk('麥克風'), 'mic', 'red', T('聲音'), () => audio('DefaultInput', 'ToggleMute')],
   ['louder', T('大聲一點'), Tk('大聲'), 'volume-2', 'cyan', T('聲音'), () => audio('DefaultOutput', { StepPercent: 5 })],
   ['quieter', T('小聲一點'), Tk('小聲'), 'volume-1', 'cyan', T('聲音'), () => audio('DefaultOutput', { StepPercent: -5 })],
-  ['volume', T('調整指定的音量'), Tk('音量'), 'volume-2', 'cyan', T('聲音'), () => audio('DefaultOutput', { SetPercent: 50 }), true],
-  ['output', T('換耳機或喇叭'), Tk('換聲音'), 'headphones', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwitchDefaultOutput: '' }), true],
+  ['volume', T('調整指定的音量'), Tk('音量'), 'volume-set', 'cyan', T('聲音'), () => audio('DefaultOutput', { SetPercent: 50 }), true],
+  ['output', T('換耳機或喇叭'), Tk('換聲音'), 'output-switch', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwitchDefaultOutput: '' }), true],
   ['web', T('打開網站'), Tk('網站'), 'globe', 'blue', T('電腦操作'), () => ({ type: 'open_url', url: '' }), true],
   ['copy', T('複製'), Tk('複製'), 'copy', 'violet', T('電腦操作'), () => hotkey('Ctrl', 'C')],
   ['paste', T('貼上'), Tk('貼上'), 'clipboard-paste', 'violet', T('電腦操作'), () => hotkey('Ctrl', 'V')],
   ['undo', T('復原上一步'), Tk('復原'), 'undo-2', 'violet', T('電腦操作'), () => hotkey('Ctrl', 'Z')],
   ['shot', T('螢幕截圖'), Tk('截圖'), 'camera', 'violet', T('電腦操作'), () => hotkey('Win', 'Shift', 'S')],
   ['keyboard', T('自己指定快捷鍵'), Tk('快捷鍵'), 'keyboard', 'violet', T('電腦操作'), () => hotkey(), true],
-  ['page', T('換一整組按鍵'), Tk('換組'), 'layers', 'amber', T('更多'), () => ({ type: 'switch_profile', profile_id: '' }), true],
-  ['sequence', T('一次做好幾件事'), Tk('連續動作'), 'list-ordered', 'amber', T('更多'), null],
-  ['obs-start_stream', T('開始直播'), Tk('開始直播'), 'radio', 'red', T('OBS 直播'), () => service('obs', 'start_stream')],
-  ['obs-stop_stream', T('停止直播'), Tk('停止直播'), 'radio', 'white', T('OBS 直播'), () => service('obs', 'stop_stream')],
-  ['obs-start_record', T('開始錄影'), Tk('開始錄影'), 'circle-dot', 'red', T('OBS 直播'), () => service('obs', 'start_record')],
-  ['obs-stop_record', T('停止錄影'), Tk('停止錄影'), 'circle-dot', 'white', T('OBS 直播'), () => service('obs', 'stop_record')],
-  ['obs-save_replay_buffer', T('儲存剛才的重播'), Tk('存重播'), 'history', 'pink', T('OBS 直播'), () => service('obs', 'save_replay_buffer')],
-  ['obs-set_program_scene', T('換場景'), Tk('換場景'), 'video', 'pink', T('OBS 直播'), () => service('obs', 'set_program_scene', { scene: '' }), true],
-  ['obs-toggle_input_mute', T('某個聲音來源靜音'), Tk('來源靜音'), 'mic-off', 'pink', T('OBS 直播'), () => service('obs', 'toggle_input_mute', { input: '' }), true],
+  ['page', T('換一整組按鍵'), Tk('換組'), 'key-set', 'amber', T('更多'), () => ({ type: 'switch_profile', profile_id: '' }), true],
+  ['sequence', T('一次做好幾件事'), Tk('連續動作'), 'macro-play', 'amber', T('更多'), null],
+  ['obs-start_stream', T('開始直播'), Tk('開始直播'), 'stream-start', 'red', T('OBS 直播'), () => service('obs', 'start_stream')],
+  ['obs-stop_stream', T('停止直播'), Tk('停止直播'), 'stream-stop', 'white', T('OBS 直播'), () => service('obs', 'stop_stream')],
+  ['obs-start_record', T('開始錄影'), Tk('開始錄影'), 'record-start', 'red', T('OBS 直播'), () => service('obs', 'start_record')],
+  ['obs-stop_record', T('停止錄影'), Tk('停止錄影'), 'record-stop', 'white', T('OBS 直播'), () => service('obs', 'stop_record')],
+  ['obs-save_replay_buffer', T('儲存剛才的重播'), Tk('存重播'), 'replay-save', 'pink', T('OBS 直播'), () => service('obs', 'save_replay_buffer')],
+  ['obs-set_program_scene', T('換場景'), Tk('換場景'), 'scene-switch', 'pink', T('OBS 直播'), () => service('obs', 'set_program_scene', { scene: '' }), true],
+  ['obs-toggle_input_mute', T('某個聲音來源靜音'), Tk('來源靜音'), 'source-mute', 'pink', T('OBS 直播'), () => service('obs', 'toggle_input_mute', { input: '' }), true],
   ['discord-toggle_mute', T('Discord 麥克風靜音'), Tk('DC 靜音'), 'mic', 'blue', T('Discord 語音'), () => service('discord', 'toggle_mute')],
-  ['discord-toggle_deafen', T('Discord 拒聽'), Tk('拒聽'), 'headphones', 'blue', T('Discord 語音'), () => service('discord', 'toggle_deafen')],
-  ['discord-toggle_voice_mode', T('切換按鍵發話'), Tk('發話模式'), 'message-square', 'blue', T('Discord 語音'), () => service('discord', 'toggle_voice_mode')],
-  ['streamlabs-switch_scene', T('換場景'), Tk('換場景'), 'video', 'green', 'Streamlabs', () => service('streamlabs', 'switch_scene', { scene: '' }), true],
-  ['streamlabs-toggle_stream', T('開始或停止直播'), Tk('直播'), 'radio', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_stream')],
-  ['streamlabs-toggle_record', T('開始或停止錄影'), Tk('錄影'), 'circle-dot', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_record')],
-  ['streamlabs-toggle_source_mute', T('某個聲音來源靜音'), Tk('來源靜音'), 'mic-off', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true],
+  ['discord-toggle_deafen', T('Discord 拒聽'), Tk('拒聽'), 'headphones-off', 'blue', T('Discord 語音'), () => service('discord', 'toggle_deafen')],
+  ['discord-toggle_voice_mode', T('切換按鍵發話'), Tk('發話模式'), 'push-to-talk', 'blue', T('Discord 語音'), () => service('discord', 'toggle_voice_mode')],
+  ['streamlabs-switch_scene', T('換場景'), Tk('換場景'), 'scene-switch', 'green', 'Streamlabs', () => service('streamlabs', 'switch_scene', { scene: '' }), true],
+  ['streamlabs-toggle_stream', T('開始或停止直播'), Tk('直播'), 'stream-start', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_stream')],
+  ['streamlabs-toggle_record', T('開始或停止錄影'), Tk('錄影'), 'record-start', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_record')],
+  ['streamlabs-toggle_source_mute', T('某個聲音來源靜音'), Tk('來源靜音'), 'source-mute', 'green', 'Streamlabs', () => service('streamlabs', 'toggle_source_mute', { source: '' }), true],
   ['launch_app', T('打開程式'), Tk('打開程式'), 'app-window', 'blue', T('電腦操作'), () => ({ type: 'launch_app', program: '', args: [] }), true],
-  ['set_brightness', T('電腦螢幕亮度'), Tk('螢幕亮度'), 'sun', 'amber', T('電腦操作'), () => ({ type: 'set_brightness', level: 50 }), true],
-  ['brighter', T('電腦螢幕亮一點'), Tk('亮一點'), 'sun', 'amber', T('電腦操作'), () => ({ type: 'step_brightness', step: 10 })],
-  ['dimmer', T('電腦螢幕暗一點'), Tk('暗一點'), 'sun', 'white', T('電腦操作'), () => ({ type: 'step_brightness', step: -10 })],
-  ['type_text', T('打出常用文字'), Tk('常用文字'), 'keyboard', 'violet', T('電腦操作'), () => ({ type: 'type_text', text: '' }), true],
-  ['timer', T('倒數計時或番茄鐘'), Tk('計時器'), 'history', 'amber', T('更多'), () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
+  ['set_brightness', T('電腦螢幕亮度'), Tk('螢幕亮度'), 'brightness-set', 'amber', T('電腦操作'), () => ({ type: 'set_brightness', level: 50 }), true],
+  ['brighter', T('電腦螢幕亮一點'), Tk('亮一點'), 'brightness-up', 'amber', T('電腦操作'), () => ({ type: 'step_brightness', step: 10 })],
+  ['dimmer', T('電腦螢幕暗一點'), Tk('暗一點'), 'brightness-down', 'white', T('電腦操作'), () => ({ type: 'step_brightness', step: -10 })],
+  ['type_text', T('打出常用文字'), Tk('常用文字'), 'type-text', 'violet', T('電腦操作'), () => ({ type: 'type_text', text: '' }), true],
+  ['timer', T('倒數計時或番茄鐘'), Tk('計時器'), 'pomodoro', 'amber', T('更多'), () => ({ type: 'timer', seconds: 1500, mode: 'pomodoro', flash_seconds: 6 }), true],
   ['stopwatch', T('碼表'), Tk('碼表'), 'timer', 'cyan', T('更多'), () => ({ type: 'timer', seconds: 5, mode: 'stopwatch', flash_seconds: 1 })],
-  ['page-next', T('下一頁'), Tk('下一頁'), 'chevron-right', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'next' })],
-  ['page-prev', T('上一頁'), Tk('上一頁'), 'chevron-left', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'previous' })],
-  ['page-first', T('回第一頁'), Tk('第一頁'), 'chevrons-left', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'first' })],
-  ['swap-output', T('喇叭和耳機來回換'), Tk('喇叭耳機'), 'arrow-left-right', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
-  ['alternate', T('兩個動作輪流做'), Tk('輪流'), 'repeat', 'amber', T('更多'), () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true],
-  ['screens-off', T('關掉裝置的螢幕和燈'), Tk('關螢幕'), 'moon', 'violet', T('更多'), () => ({ type: 'screens_off' })],
-  ['dial-next', T('螢幕旋鈕換下一個畫面'), Tk('下個畫面'), 'chevron-right', 'cyan', T('更多'), () => ({ type: 'dial_page', go: 'next' })],
-  ['dial-prev', T('螢幕旋鈕換上一個畫面'), Tk('上個畫面'), 'chevron-left', 'cyan', T('更多'), () => ({ type: 'dial_page', go: 'previous' })]
+  ['page-next', T('下一頁'), Tk('下一頁'), 'page-next', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'next' })],
+  ['page-prev', T('上一頁'), Tk('上一頁'), 'page-prev', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'previous' })],
+  ['page-first', T('回第一頁'), Tk('第一頁'), 'page-first', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'first' })],
+  ['swap-output', T('喇叭和耳機來回換'), Tk('喇叭耳機'), 'speaker-headphones', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
+  ['alternate', T('兩個動作輪流做'), Tk('輪流'), 'alternate', 'amber', T('更多'), () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true],
+  ['screens-off', T('關掉裝置的螢幕和燈'), Tk('關螢幕'), 'device-screens-off', 'violet', T('更多'), () => ({ type: 'screens_off' })],
+  ['dial-next', T('螢幕旋鈕換下一個畫面'), Tk('下個畫面'), 'dial-next', 'cyan', T('更多'), () => ({ type: 'dial_page', go: 'next' })],
+  ['dial-prev', T('螢幕旋鈕換上一個畫面'), Tk('上個畫面'), 'dial-prev', 'cyan', T('更多'), () => ({ type: 'dial_page', go: 'previous' })]
 ];
-export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
+export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
 export const UNKNOWN = { id: 'other', name: T('其他動作'), icon: 'zap', color: 'white' };
 
 /** The block that an action of a saved profile belongs to. */
@@ -143,7 +143,7 @@ export const nameOn = binding => binding.hide_name ? '' : binding.label;
 export const USUAL_ART = 'twokey';
 /** Everything that the drawn picture of a key depends on. The engine works out the same (`look_of` in pictures.rs). */
 export const hasStyle = style => !!style && Object.values(style).some(Boolean);
-export const lookOf = (binding, art) => { const name = [...nameOn(binding)].slice(0, 16).join(''), { icon = '', back = '', size = '', place = '' } = binding.style || {}; return `${binding.model === 'M131E' ? 'r1' : 1}${art === 'plain' ? '' : `-${art || USUAL_ART}`}${hasStyle(binding.style) ? `~${icon}~${back}~${size}~${place}` : ''}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
+export const lookOf = (binding, art) => { const name = [...nameOn(binding)].slice(0, 16).join(''), { icon = '', back = '', size = '', place = '' } = binding.style || {}; return `${binding.model === 'M131E' ? 'r2' : 2}${art === 'plain' ? '' : `-${art || USUAL_ART}`}${hasStyle(binding.style) ? `~${icon}~${back}~${size}~${place}` : ''}|${binding.picture && name ? binding.picture : blockOf(binding.action).id}|${name}`; };
 /** The binding with the name and the picture of a control. The same as `Profile::face` in hub-flow. */
 export const faceOf = (bindings, model, index) => [undefined, ...WAYS.M131E].map(way => bindings.find(b => b.model === model && b.control_index === index && (b.gesture ?? undefined) === way)).find(Boolean);
 /** What an action for every movement does on one of them: a step follows the direction. The same as `Gesture::turned` in hub-flow. */

@@ -10,14 +10,14 @@
 | --- | --- | --- |
 | ![簡易畫面](screenshots/easy.jpg) | ![進階畫面](screenshots/advanced.jpg) | ![試按畫面](screenshots/try.jpg) |
 
-沒接上的模組也能放上來預覽：![預覽沒接上的模組](screenshots/preview.jpg)
+現在沒用到的模組也能先擺上來：![擺上五推桿](screenshots/preview.jpg)
 
-| 裁切自己的圖 | 剛才收到的操作 |
+| 裁切自己的圖 | 在畫面上試一次 |
 | --- | --- |
-| ![裁切畫面](screenshots/crop.jpg) | ![剛才收到的操作](screenshots/heard.jpg) |
+| ![裁切畫面](screenshots/crop.jpg) | ![在畫面上試一次](screenshots/heard.jpg) |
 
 | 拖拉時亮出可放的位置 | 模組轉方向 | 底座直放 |
 | --- | --- | --- |
 | ![拖拉時的亮點](screenshots/places.jpg) | ![轉了方向的模組](screenshots/turned.jpg) | ![直放的底座](screenshots/standing.jpg) |
 
-現行介面使用自行繪製的 SVG 與 Lucide 圖示（ISC／MIT）。歷史截圖中的 HubDeck 外殼圖（MIT）僅保留於文件，授權全文見 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。
+裝置圖和所有圖示都由本專案自行繪製。這些截圖已換成現行介面；授權聲明見 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。
