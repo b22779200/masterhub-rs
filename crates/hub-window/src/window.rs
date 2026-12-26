@@ -4,6 +4,8 @@ use hub_actions::{ActionBackend, ActionKind};
 use hub_autostart::{InstanceError, SingleInstanceGuard};
 use hub_win32::console_window;
 use serde_json::{json, Value};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event::{Event, StartCause, WindowEvent};
@@ -127,7 +129,14 @@ pub fn run(engine: Engine) {
     };
     // The engine ends, and the window with it, also while it still loads.
     let ends = events.create_proxy();
+    let loaded = Rc::new(Cell::new(false));
+    let is_loaded = loaded.clone();
     let hears = console_window::on_close(window.hwnd(), move || {
+        if !is_loaded.get() {
+            // The event would wait until the browser part is made, which can take longer than an
+            // update waits. There is nothing to keep yet.
+            std::process::exit(0);
+        }
         let _ = ends.send_event(Said::Close);
     });
     if !hears {
@@ -169,6 +178,7 @@ pub fn run(engine: Engine) {
         drop(window);
         return in_browser(engine.url());
     };
+    loaded.set(true);
     window.set_focus();
 
     let mut asked: Option<Instant> = None;

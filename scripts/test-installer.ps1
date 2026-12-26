@@ -49,6 +49,17 @@ Invoke-Program $window '--virtual', '--quit'
 $closed = Wait-Until { -not (Get-Process masterhub-window -ErrorAction SilentlyContinue) }
 if (-not $closed) { Get-Process masterhub-window | Format-List Id, MainWindowHandle, MainWindowTitle, Responding, StartTime | Out-String | Write-Host }
 Assert $closed 'quitting closes the window'
+
+# Quitting while the browser part takes its time. It waits a minute for a debugger, in a folder of
+# its own, because one that already runs would be used again.
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--wait-for-debugger'
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $env:RUNNER_TEMP 'slow-webview2'
+Start-Process $window -ArgumentList '--virtual'
+Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, Env:WEBVIEW2_USER_DATA_FOLDER
+Assert (Wait-Until { @(Get-Process masterhub-window -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0).Count -eq 1 }) 'a window that loads slowly is there'
+Invoke-Program $window '--virtual', '--quit'
+Assert (-not (Get-Process masterhub-window -ErrorAction SilentlyContinue)) 'quitting closes it while it still loads'
+
 1..5 | ForEach-Object { Start-Process $window -ArgumentList '--virtual' }
 Assert (Wait-Until { @(Get-Process masterhub-window -ErrorAction SilentlyContinue).Count -eq 1 -and (Test-Engine) }) 'five impatient clicks open one window'
 
