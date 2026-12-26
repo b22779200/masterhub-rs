@@ -822,6 +822,14 @@ fn is_real(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|about| !about.file_type().is_symlink())
 }
 
+/// Looks again whose folder it is: signing out takes a while, and it may be another one by now.
+fn remove_folder(inner: &Mutex<Inner>, account: &Account) {
+    let folder = lock(inner).made_here(account);
+    if let Some(folder) = folder {
+        let _ = fs::remove_dir_all(folder);
+    }
+}
+
 pub(crate) struct Accounts {
     inner: Arc<Mutex<Inner>>,
     simulated: bool,
@@ -1048,16 +1056,16 @@ impl Accounts {
         settings.tidy();
         inner.change(settings)?;
         inner.known.retain(|(other, _)| *other != key);
-        let ours = account.folder.is_none().then(|| inner.made_here(&account));
-        if let Some(folder) = ours.flatten() {
+        if account.folder.is_none() && inner.made_here(&account).is_some() {
             let call = inner.call(&account);
             let may_ask = self.computer && !self.simulated;
+            let inner = Arc::clone(&self.inner);
             std::thread::spawn(move || {
                 if let Some(call) = call.filter(|_| may_ask) {
                     let never = AtomicBool::new(false);
                     let _ = call.read(account.service.logout(), &never);
                 }
-                let _ = fs::remove_dir_all(folder);
+                remove_folder(&inner, &account);
             });
         }
         drop(inner);
@@ -1476,6 +1484,33 @@ mod tests {
         assert!(elsewhere.join("claude-1").join("own.txt").exists());
         drop(accounts);
         let _ = fs::remove_dir(&all);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_was_replaced_while_signing_out_is_kept() {
+        let folder = folder("replaced");
+        let accounts = open(&folder, false);
+        let id = add_id(&accounts);
+        let account = Account {
+            service: Claude,
+            id: u32::try_from(id).unwrap(),
+            name: String::new(),
+            folder: None,
+        };
+        let own = lock(&accounts.inner).own_folder(&account);
+        let moved = folder.join("moved");
+        fs::rename(&own, &moved).unwrap();
+        fs::create_dir(&own).unwrap();
+        fs::write(own.join("other.txt"), "x").unwrap();
+        remove_folder(&accounts.inner, &account);
+        assert!(own.join("other.txt").exists() && moved.join(OURS).exists());
+        // With the right one back it is removed.
+        fs::rename(&own, folder.join("other")).unwrap();
+        fs::rename(&moved, &own).unwrap();
+        remove_folder(&accounts.inner, &account);
+        assert!(!own.exists());
+        drop(accounts);
         fs::remove_dir_all(folder).unwrap();
     }
 
