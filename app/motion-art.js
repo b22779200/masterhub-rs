@@ -1,3 +1,16 @@
+// All layers are deterministic SVG fragments {defs, back}, clipped by the host
+// to a 240px circle. Give each composite a unique uid. Paint in this order:
+// sceneBack({style,kind,frame,uid})   24 frames at MOTION[style].dialDelay ms
+// sceneLevel({style,kind,value,muted,uid})   0..100, cache every 5, mute separately
+// sceneMove({style,move,frame,uid})   8 frames at 66 ms, independent of kind/value
+//   right, left, press, long, double, hold_right, hold_left
+// For quota/reset (percentage remaining), composite aiMark over the art, then
+// sceneText({style,kind,value}) -> {number,label}, both {x,y (baseline),
+// maxWidth,size,anchor,fill}. Fit the font to maxWidth before painting.
+// Kinds: volume, brightness, temperature, usage, quota, reset.
+// dialMotion({style,kind,frame,uid}) -> {defs,back} for open/gauge/key surfaces.
+// keyMotion({style,icon,color,back,place,on,frame}) -> {defs,under,over,transform}
+// around the key glyph only. Frame indices are zero based.
 // A frame is a complete snapshot. No clock, DOM, state or external assets.
 const timing=(keyDelay,dialDelay)=>({keyFrames:12,keyDelay,dialFrames:24,dialDelay});
 export const MOTION={
@@ -111,7 +124,7 @@ export function keyMotion({style,icon='',color,back,place='bottom',on,frame=0}) 
 }
 
 // Clock and multi-line readings use a quieter version of the themed trim.
-const guard=(base,alpha)=>fade(alpha,rect(25,27,190,186,base));
+
 const cover=f=>rect(0,0,240,240,f);
 const idOf=uid=>String(uid??'motion').replace(/[^a-z0-9_-]/gi,'_');
 export function dialMotion({style,kind='gauge',frame=0,uid}) {
@@ -164,7 +177,12 @@ export function dialMotion({style,kind='gauge',frame=0,uid}) {
   }
   if(kind==='key')return {defs:'',back:rect(0,0,72,72,base)+group('transform="scale(.3)"',h)+fade(.94,rect(4,4,64,64,base))};
   const defs='<clipPath id="'+id+'">'+dot(120,120,119,ice)+'</clipPath>';
-  return {defs,back:group('clip-path="url(#'+id+')"',cover(base)+fade(dial ? .79 : 1,h)+guard(base,.93))};
+  // The ornament itself loses intensity towards the reading area. No panel.
+  const rim=id+'-rim';
+  const mask='<mask id="'+rim+'-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="240" height="240">'+
+    fade(.055,cover(snow))+path('M0 0H240V240H0ZM26 28V212H214V28Z',snow)+'</mask>';
+  return {defs:defs+mask,back:group('clip-path="url(#'+id+')"',cover(base)+group('mask="url(#'+rim+'-mask)"',fade(dial ? .79 : 1,h)))};
+
 }
 
 
@@ -247,9 +265,13 @@ export function sceneBack({style,kind='volume',frame=0,uid}){
         +path('M0 206L18 161H34V183H49V140H72V173H93V240H0ZM160 240V176H180V144H198V153H212V134H240V240Z','#190c38')
         +times(18,i=>fade(.62+.3*sin(a+i),rect(i%2?182+i%4*8:26+i%5*9,163+8*(i%7),4,3,pink)));break;
     case 'iris':
-      h=cover(grad(['#0a0e1b','#10162d','#1f3656'],true))
-        +move(120,120,rotate(6*drift,rays(32,74,47,1.2,sky)))+
-        move(120,120,rotate(22*drift,fade(.26,path('M-88 -23Q-54 -95 23 -84Q-43 -71 -88 -23Z',sky))));break;
+      h=cover(grad(['#292393','#ed5999','#ffcb72','#172353']))
+        +dot(143,69,34,'#ff985b')+dot(143,69,28,'#fff5a2')
+        +cloud(59+drift*10,60,.74,'#ffa296')+cloud(190-drift*8,82,.85,cream)
+        +mountains(101,'#8a4787')+mountains(119,'#3d327a')
+        +rect(0,128,240,112,grad(['#ffbc74','#bd4187','#33235f']))
+        +times(13,i=>rect(130-i*3+drift*sin(i)*7,129+i*5,12+i*5,2,cream,1))
+        +times(4,i=>move(70+17*i,67-i*6+2*drift,line('M-7 0Q-3 -2 0 4Q3 -1 8 0',2,deep)));break;
     case 'flight':
       h+=dot(161,56,35,'#fff6b3')+cloud(42+drift*8,80,1,snow)+cloud(195-drift*8,119,1.4,ice)
         +times(4,i=>line('M'+xy(10+i*55+6*drift,39+i*22)+'h31',2.4,ice));break;
@@ -269,7 +291,7 @@ export function sceneText({style,value}){
     starpath:[run(95,186,109,42,snow),run(175,181,42,16,sky)],
     reel:[run(120,60,104,34,deep),run(120,211,64,17,cream)],
     surge:[run(89,87,94,40,snow),run(92,108,68,17,'#ffb9ef')],
-    iris:[run(120,129,92+44*p,Math.round(32+17*p),snow),run(120,151,60,17,sky)],
+    iris:[run(120,184,128,42,snow),run(120,207,60,17,sky)],
     flight:[run(117,188,116,40,snow),run(118,209,70,17,'#c4f1ff')]
   };
   const [number,label]=layout[style];
@@ -289,13 +311,21 @@ function cassette(x,y,r,angle,f){
 function blossom(p,grad){
   const color=grad(['#ff84b5','#df205c','#920d49','#5c1245']);
   const inner=grad(['#fff8ce','#ffae4b','#f34040']);
-  const outer=times(9,i=>rotate(i*40+15*p,petal(47+39*p,14+13*p,color,'#ffaba7')));
-  const mid=times(7,i=>rotate(i*360/7+22-19*p,petal(32+22*p,11+11*p,inner,cream)));
-  const bud=path('M0 26C-63 -1 -23 -43 0 -49C20 -29 54 0 0 26Z',color)
-    +path('M0 26Q-46 9 -26 -19Q-12 5 0 8Q10 -6 24 -17Q35 12 0 26','#21603e')
-    +path('M-10 -34Q-5 -33 4 -12L-14 -20Z',pink);
-  return fade(1-Math.min(1,p*3),bud)+fade(Math.min(1,p*3),scale(.38+.62*p,.72+.28*p,outer+mid)
-    +dot(0,0,9+p*10,'#8b2c39')+times(10,i=>rotate(i*36,dot(0,6+8*p,1.9+1.1*p,'#ffcf36'))));
+  // Fold the same petals around the stem. The outer sepals peel away first.
+  const open=Math.min(1,p/.42), spread=20+160*open;
+  const fold=(n,angle,r,w,f,detail)=>times(n,i=>rotate(angle*(i/n*2-1)+15*p,petal(r,w,f,detail)));
+  return move(0,22*(1-open),
+    fold(9,spread,47+39*p,14+13*p,color,'#ffaba7')+
+    fold(7,spread*.98,32+22*p,11+11*p,inner,cream)+
+    dot(0,0,3+p*16,'#8b2c39')+times(10,i=>rotate(i*36,dot(0,2+12*p,1+2*p,'#ffcf36')))+
+    scale(1-open,1-open,path('M0 9Q-39 -5 -28 -32L0 -10L28 -32Q34 -3 0 9','#21603e')));
+}
+function shutter(r,angle,grad){
+  const steel=grad(['#84f2fa','#3579a6','#192b58','#080e21'],false,true);
+  return times(9,i=>rotate(i*40+angle,
+    path(poly([polar(0,r),polar(.51,151),polar(1.23,151),polar(tau/9,r)]),steel)
+    +line('M'+polar(0,r)+'L'+polar(.51,151),2,'#070f1f')
+    +line('M'+polar(0,r)+'L'+polar(tau/9,r),2,mint),120,120));
 }
 function signal(p){
   return Array.from({length:20},(_,i)=>[i*12+2,Math.max(8,15+128*p*(.55+.28*cos(i*1.52)+.15*sin(i*3.7)))]);
@@ -310,9 +340,9 @@ export function sceneLevel({style,kind='volume',value=0,muted=false,uid}){
       const jaw=path('M-28 40H119V53L106 74L83 84L106 94L119 118V129H-28Z',grad(['#fff2ac','#ffb057','#c65927'],false,true))
         +path('M-5 40H118L96 50H14Z',cream)+path('M0 113L77 99L102 129H0Z','#923641')
         +line('M11 58H68L78 68',3,'#ffe2a0');
-      const gap=65*(1-p);
-      h=move(-gap,0,jaw)+move(gap,0,rotate(180,jaw.replace(/url\(#[^)]+\)/g,grad([ice,'#b7cdf7','#7479ac'])),120,84))
-        +move(120,85,scale(.35+.65*p,.35+.65*p,glint(0,0,54,cream)+glint(0,0,34,gold)))
+      const gap=85*(1-p)**1.55;
+      h=move(-gap,0,rotate(-24*(1-p),jaw,116,85))+move(gap,0,rotate(180-24*(1-p),jaw.replace(/url\(#[^)]+\)/g,grad([ice,'#b7cdf7','#7479ac'])),120,84))
+        +move(120,85,rotate(90*(1-p),scale(.22+.78*p,.22+.78*p,glint(0,0,54,cream)+glint(0,0,34,gold))))
         +path('M28 135H212L199 191L157 215H83L41 191Z','#1b1729')
         +line('M57 135H183',2,gold);
       if(p>.78)h+=move(120,85,rays(12,36,20*(p-.78)/.22,3,cream,15));
@@ -382,16 +412,16 @@ export function sceneLevel({style,kind='volume',value=0,muted=false,uid}){
       h=dot(113,206,53,grad(['#ffeffb','#ff5997','#661073'],true))
         +times(7,i=>fade(Math.min(1,Math.max(0,p*8-i-1)),fade(.34,line(fork[i],10,'#ff46d0'))+line(fork[i],3,'#ffc8fd')))
         +fade(.32,line(d,26,'#ff67fe'))+line(d,10,'#aaf5ff')+line(d,4,snow)
-        +path('M0 36H137L157 52L134 116H0Z','#1a103c')+line('M132 114L154 55',3,'#ec91fa')
+        +path('M0 0H139Q160 23 140 49Q155 74 138 88Q150 127 103 118Q67 130 41 118Q13 129 0 115Z',grad(['#170b32','#231146','#331357']))
         +oval(114,215,56,18,'#0e0628')+oval(114,211,40,10,mint);
       if(muted)h+=move(116,168,rotate(-30,rect(-38,-7,76,14,pink,6)));break;
     }
     case 'iris': {
-      const r=55+43*p;
-      h=times(9,i=>rotate(i*40+34*p,path(poly([polar(0,r),polar(.54,128),polar(1.24,128),polar(tau/9,r)]),grad(['#dbfdff','#4a91ae','#153556','#0c1527'],false,true))
-        +line('M'+polar(0,r)+'L'+polar(.54,128),2,'#0b1020'),120,120))
-        +ring(120,120,r,2,sky);
-      if(muted)h+=ring(120,120,63,8,'#ff7357');break;
+      h=shutter(9+108*p,51*p,grad);
+      if(p>.78)h+=move(143,69,rotate(32*p,scale((p-.78)*4,1,glint(0,0,66,cream)+glint(0,0,38,snow))));
+      h+=path('M0 128Q41 155 67 143L91 147L127 140L177 146L206 131L240 127V240H0Z',grad(['#122347','#090e20']))
+        +times(12,i=>move(i<6?i*10:182+(i-6)*10,153,scale(1,1+i%3*.35,path('M-11 0L0 -31L11 0Z','#122347'))));
+      if(muted)h+=moon(120,93,26,cream,deep);break;
     }
     case 'flight':
       h=fade(p*.53,rect(0,0,240,240,grad(['#361079','#ff7581','#ffbf51'])))
