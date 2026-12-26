@@ -1863,7 +1863,8 @@
   "點左邊任何一顆就能改": "Click anything on the left to change it",
   "也可以用三旋鈕或滾輪換：點那一顆，選「換螢幕旋鈕的畫面」。順時針是下一個，逆時針是上一個。": "A knob or roller can switch them too: click it and choose “Switch the dial view”. Clockwise is the next one, anticlockwise the one before.",
   "先選按下去要做什麼，就會有圖示": "Choose what pressing does first, then there is an icon",
-  "按下去會做「{0}」，不喜歡就點「換一個」": "Pressing it does “{0}”; click “Change” for something else"
+  "按下去會做「{0}」，不喜歡就點「換一個」": "Pressing it does “{0}”; click “Change” for something else",
+  "直接選角度": "Choose the angle"
  },
  "keys": {
   "連續動作": "Sequence",

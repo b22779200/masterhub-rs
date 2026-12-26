@@ -1863,7 +1863,8 @@
   "點左邊任何一顆就能改": "Links anklicken, was du ändern willst",
   "也可以用三旋鈕或滾輪換：點那一顆，選「換螢幕旋鈕的畫面」。順時針是下一個，逆時針是上一個。": "Auch ein Drehknopf oder eine Rolle kann wechseln: anklicken und „Ansicht am Drehknopf wechseln“ wählen. Im Uhrzeigersinn kommt die nächste, dagegen die vorige.",
   "先選按下去要做什麼，就會有圖示": "Wähle zuerst, was ein Druck auslöst, dann gibt es ein Symbol",
-  "按下去會做「{0}」，不喜歡就點「換一個」": "Ein Druck löst „{0}“ aus; über „Ändern“ geht es auch anders"
+  "按下去會做「{0}」，不喜歡就點「換一個」": "Ein Druck löst „{0}“ aus; über „Ändern“ geht es auch anders",
+  "直接選角度": "Winkel direkt wählen"
  },
  "keys": {
   "連續動作": "Ablauf",

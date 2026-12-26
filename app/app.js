@@ -56,7 +56,7 @@ const page = () => { const p = starting() ? startPage() : rawPage(); return p &&
 /* The first time there is nothing on any key: the panel asks what the pad is for, and the picture shows the keys of the choice before they are saved. */
 const STARTS = [['work', 'presentation', T('上班'), T('行事曆、信箱、開會靜音、番茄鐘')], ['code', 'square-terminal', T('寫程式和 AI'), T('AI 額度、終端機、常用指令')], ['game', 'gamepad-2', T('遊戲'), T('溫度、使用率、聲音、截圖')], ['live', 'stream-start', T('直播'), T('開始直播、錄影、存重播、靜音')], ['', 'plus', T('我自己排'), T('從空白開始，點哪顆改哪顆')]];
 const STARTED = 'masterhub-started';
-const starting = () => !!config && connected && !trying() && ui.view === 'home' && !startedOnce() && config.profiles.every(p => !p.bindings.length && !p.key_faces?.length);
+const starting = () => !!config && connected && !trying() && ui.view === 'home' && !startedOnce() && config.profiles.every(p => !p.dial && ['bindings', 'key_faces', 'dial_more', 'lights'].every(what => !p[what]?.length));
 const startedOnce = () => { try { return !!localStorage.getItem(STARTED); } catch { return !!ui.started; } };
 const startPanel = () => PANELS.find(p => p.id === STARTS[ui.start][0]);
 const startPage = () => ({ ...rawPage(), ...startPanel() ? panelKeys(startPanel()) : {} });
@@ -749,7 +749,7 @@ document.addEventListener('keydown', event => { if (event.target.id === 'weather
 const pictureTurn = model => config.picture_turns?.find(t => t.model === model)?.turns ?? null;
 function turnBox(model) {
   const own = pictureTurn(model), now = own ?? activity.panels.find(p => p.model === model)?.turns ?? 0, choices = [['auto', T('自動')], [0, T('不轉')], [1, T('90 度')], [2, T('180 度')], [3, T('270 度')]];
-  return `<div class="card"><h3>${T('{0}的圖歪了？', model === 'M4315' ? T('15 鍵螢幕') : T('螢幕旋鈕'))}</h3><p class="soft">${T('平常會照模組裝的方向自動轉正。實際看到的圖還是歪的，才需要按這裡；只改裝置上的圖，左邊的預覽一直是正的。')}</p><div class="row-buttons"><button class="main" data-do="picturn:${model}:${(now + 1) % 4}">${icon('rotate-cw', 16)}${T('圖片轉 90 度')}</button>${own === null ? '' : `<button data-do="picturn:${model}:auto">${T('回到自動')}</button>`}</div>${ui.adv ? `<div class="seg" role="group" aria-label="${T('圖片轉幾度')}">${choices.map(([n, text]) => `<button data-do="picturn:${model}:${n}" aria-pressed="${(own ?? 'auto') === n}">${text}</button>`).join('')}</div>` : ''}<p>${T('現在：{0}，轉了 {1} 度', own === null ? T('自動') : T('自己設定'), now * 90)}</p></div>`;
+  return `<div class="card"><h3>${T('{0}的圖歪了？', model === 'M4315' ? T('15 鍵螢幕') : T('螢幕旋鈕'))}</h3><p class="soft">${T('平常會照模組裝的方向自動轉正。實際看到的圖還是歪的，才需要按這裡；只改裝置上的圖，左邊的預覽一直是正的。')}</p><div class="row-buttons"><button class="main" data-do="picturn:${model}:${(now + 1) % 4}">${icon('rotate-cw', 16)}${T('圖片轉 90 度')}</button>${own === null ? '' : `<button data-do="picturn:${model}:auto">${T('回到自動')}</button>`}</div><details><summary>${T('直接選角度')}</summary><div class="seg" role="group" aria-label="${T('圖片轉幾度')}">${choices.map(([n, text]) => `<button data-do="picturn:${model}:${n}" aria-pressed="${(own ?? 'auto') === n}">${text}</button>`).join('')}</div></details><p>${T('現在：{0}，轉了 {1} 度', own === null ? T('自動') : T('自己設定'), now * 90)}</p></div>`;
 }
 /** A useful start: the time in the middle, the processor on the left, the graphics card on the right. */
 const restFaces = () => [[0, 'cpu_temperature'], [2, 'clock'], [4, 'gpu_temperature'], [5, 'cpu_load'], [7, 'memory'], [9, 'gpu_load'], [10, 'download'], [12, 'volume'], [14, 'upload']].map(([slot, face]) => ({ slot, face }));
