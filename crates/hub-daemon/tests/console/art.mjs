@@ -90,9 +90,9 @@ for (const [style,{keyFrames,keyDelay,dialFrames,dialDelay}] of Object.entries(M
       assert.deepEqual(part,dialMotion({...opts,frame:frame+dialFrames}));
     }
     for(const kind of ['volume','brightness','temperature','usage','quota','reset']){
-    const opts={style,kind,frame,uid};
-    check(sceneBack(opts),uid);
-    assert.deepEqual(sceneBack(opts),sceneBack({...opts,frame:frame+dialFrames}));
+      const opts={style,kind,frame,uid};
+      check(sceneBack(opts),uid);
+      assert.deepEqual(sceneBack(opts),sceneBack({...opts,frame:frame+dialFrames}));
     }
   }
   const gestures=new Set();
@@ -113,7 +113,6 @@ for (const [style,{keyFrames,keyDelay,dialFrames,dialDelay}] of Object.entries(M
       assert.ok(run.x>0&&run.x<240&&run.y>0&&run.y<240&&run.maxWidth>0&&run.size>0);
       assert.match(run.fill,/^#[a-f0-9]{6}$/i);
     }
-
   }
 }
 assert.equal(tracks.size,60);

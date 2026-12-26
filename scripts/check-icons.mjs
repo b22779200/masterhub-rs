@@ -57,7 +57,7 @@ async function sheet(style, entries, save) {
   const canvas = document.createElement('canvas');
   canvas.width = 9*184;
   canvas.height = 17*98+44;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d',{willReadFrequently:true});
   ctx.fillStyle = '#182130';
   ctx.fillRect(0,0,canvas.width,44);
   ctx.fillStyle = '#d5eafa';
@@ -67,19 +67,29 @@ async function sheet(style, entries, save) {
   raster.width = raster.height = 128;
   const pen = raster.getContext('2d',{willReadFrequently:true});
   const seen = new Map(), errors = [];
-  for (const [index,[name,[side,defs,body]]] of entries.entries()) {
+  // Pack a style into a single SVG. Prefix ids per cell, retaining the
+  // ten-pixel gutter around each glyph for the spill test.
+  const cells=entries.map(([, [side,defs,body]],i)=>{
+    const local=('<defs>'+defs+'</defs>'+body).replace(/(id="|url\(#)([^")]+)/g,'$1cell'+i+'-$2');
+    return `<g transform="translate(${128*(i%9)+10} ${128*Math.floor(i/9)+10}) scale(${108/side})">${local}</g>`;
+  });
+  const image=new Image();
+  image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="2176">'+cells.join('')+'</svg>');
+  await image.decode();
+  const atlas=document.createElement('canvas');
+  atlas.width=1152;atlas.height=2176;
+  atlas.getContext('2d',{willReadFrequently:true}).drawImage(image,0,0);
+  for (const [index,[name]] of entries.entries()) {
     const x = index%9*184, y = 44+Math.floor(index/9)*98;
     ctx.fillStyle = style==='compass'?'#b9f4f8':'#121722';
     ctx.fillRect(x,y,183,97);
     ctx.fillStyle = style==='compass'?'#133345':'#a9bccd';
     ctx.font = '13px monospace';
     ctx.fillText(name,x+9,y+87);
-    const image = new Image();
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><defs>${defs}</defs><g transform="translate(10 10) scale(${108/side})">${body}</g></svg>`;
-    image.src = 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
-    await image.decode();
+    const sx=index%9*128,sy=Math.floor(index/9)*128;
     pen.clearRect(0,0,128,128);
-    pen.drawImage(image,0,0);
+    pen.drawImage(atlas,sx,sy,128,128,0,0,128,128);
     const mask = pen.getImageData(0,0,128,128).data;
     let ink = 0, spill = 0;
     for (let k=3;k<mask.length;k+=4) if (mask[k]>8) {
@@ -88,12 +98,16 @@ async function sheet(style, entries, save) {
       ink++;
     }
     if (!ink || spill) errors.push(name+' ink='+ink+' spill='+spill);
-    const key = raster.toDataURL();
-    if (seen.has(key)) errors.push(name+' equals '+seen.get(key));
-    seen.set(key,name);
+    // Bucket by ink count and compare every channel on a collision.
+    const matches=seen.get(ink)??[];
+    const words=new Uint32Array(mask.buffer);
+    for(const prior of matches)if(words.every((v,i)=>prior.words[i]===v))
+      errors.push(name+' equals '+prior.name);
+    matches.push({name,words});
+    seen.set(ink,matches);
     for (const [left,size] of [[10,60],[91,16],[137,20]]) {
       const top = y+37-size/2;
-      ctx.drawImage(image,10,10,108,108,x+left,top,size,size);
+      ctx.drawImage(atlas,sx+10,sy+10,108,108,x+left,top,size,size);
       if (size<=20) {
         const bytes = ctx.getImageData(x+left,top,size,size).data;
         const signature = String.fromCharCode(...bytes);
@@ -155,21 +169,85 @@ function frames(style) {
     const opts={style,frame,uid,kind:'volume',value:45};
     add('open',frame,dialMotion({...opts,kind:'open'}),true);
     add('sky',frame,sceneBack(opts),true);
-    const level=sceneLevel(opts), sky=sceneBack(opts);
-    add('assembled',frame,{defs:sky.defs+level.defs,back:sky.back+level.back},true);
-  }
-  // All pre-rendered levels and all eight frames of each gesture. The two
-  // runs have their own contrast targets, checked across the entire type box.
-  for(let v=0;v<=105;v+=5){
-    const opts={style,kind:'volume',value:v%105,muted:v===105,uid};
-    const level=sceneLevel(opts);
-    for(const move of ['right','left','press'])for(let frame=0;frame<8;frame++){
-      const bg=sceneBack({...opts,frame}), fx=sceneMove({...opts,move,frame});
-      add(move+'-'+v,frame,{defs:bg.defs+level.defs+fx.defs,back:bg.back+level.back+fx.back});
-      samples.at(-1).runs=sceneText(opts);
-    }
+    // The five additional kinds share a drifting backdrop.
+    add('sky-reading',frame,sceneBack({...opts,kind:'quota'}),true);
   }
   return samples;
+}
+
+const kinds=['volume','brightness','temperature','usage','quota','reset'];
+const gestures=['right','left','press','long','double','hold_right','hold_left'];
+function layers(style) {
+  const opts={style,uid:'test-'+style};
+  const moves=gestures.flatMap(move=>Array.from({length:8},(_,frame)=>({
+    name:move+'/'+frame,part:sceneMove({...opts,move,frame})
+  })));
+  const readings=kinds.flatMap(kind=>Array.from({length:kind==='volume'?22:21},(_,i)=>{
+    const o={...opts,kind,value:i%21*5,muted:i===21};
+    return {name:kind+'/'+i,part:sceneLevel(o),runs:sceneText(o),
+      marks:['quota','reset'].includes(kind)?Object.keys(AI_MARKS).map(service=>aiMark({style,service,size:240})):[]};
+  }));
+  return {style,moves,readings};
+}
+
+// Prove all 24 background phases at once: the reading must be opaque over
+// every text pixel, and each independent gesture must be transparent there.
+// Check the actual composited portrait variants, including their alpha.
+async function checkLayers({style,moves,readings},portraits){
+  const c=document.createElement('canvas');
+  c.width=c.height=240;
+  const ctx=c.getContext('2d',{willReadFrequently:true});
+  const load=async src=>{const img=new Image();img.src=src;await img.decode();return img};
+  const raster=({defs,back})=>load('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><defs>'+defs+'</defs>'+back+'</svg>'));
+  const decoded={};
+  for(const [src,data] of Object.entries(portraits))if(src.endsWith('-240.webp'))
+    decoded[src]=await load('data:image/webp;base64,'+data);
+  const pixels=()=>ctx.getImageData(0,0,240,240).data;
+  const obstruction=new Uint8Array(240*240);
+  const frames=await Promise.all(moves.map(m=>raster(m.part)));
+  for(const [i,img] of frames.entries()){
+    ctx.clearRect(0,0,240,240);ctx.drawImage(img,0,0);
+    const data=pixels();
+    for(let j=0;j<obstruction.length;j++)if(data[j*4+3])obstruction[j]=i+1;
+  }
+  const linear=Array.from({length:256},(_,i)=>i<=10?i/3294.6:((i/255+.055)/1.055)**2.4);
+  const lum=(r,g,b)=>.2126*linear[r]+.7152*linear[g]+.0722*linear[b];
+  const minima=[Infinity,Infinity];
+  const images=await Promise.all(readings.map(r=>raster(r.part)));
+  for(const [i,{name,runs,marks}] of readings.entries()){
+    for(const mark of [null,...marks]){
+      ctx.clearRect(0,0,240,240);ctx.drawImage(images[i],0,0);
+      if(mark){
+        ctx.globalAlpha=mark.opacity;ctx.drawImage(decoded[mark.src],0,0);ctx.globalAlpha=1;
+      }
+      const d=pixels();
+      for(const [role,run] of Object.entries(runs)){
+        const j=Number(role==='label'), fg=lum(...run.fill.slice(1).match(/../g).map(s=>parseInt(s,16)));
+        const left=run.anchor==='start'?run.x:run.x-run.maxWidth/2;
+        const fail=msg=>{throw Error(style+'/'+name+'/'+role+' '+msg)};
+        for(const sample of j?['音量','使用率','重置倒數']:['100%','5D14H','23H59M']){
+          ctx.font='bold '+run.size+'px "Segoe UI","Microsoft JhengHei"';
+          const width=ctx.measureText(sample).width;
+          const fitted=Math.min(run.size,run.size*run.maxWidth/width);
+          ctx.font='bold '+fitted+'px "Segoe UI","Microsoft JhengHei"';
+          if(fitted<(j?10:18)||ctx.measureText(sample).width>run.maxWidth+.1)fail('fit '+sample);
+        }
+        for(let y=Math.floor(run.y-run.size*.8);y<run.y+run.size*.1;y++)
+          for(let x=Math.floor(left);x<left+run.maxWidth;x++){
+            const pos=y*240+x,k=pos*4;
+            if((x-120)**2+(y-120)**2>=118**2)fail('outside circle '+x+','+y);
+            if(d[k+3]!==255)fail('background exposed '+x+','+y);
+            if(obstruction[pos])fail('overlap '+moves[obstruction[pos]-1].name+' '+x+','+y);
+            const bg=lum(d[k],d[k+1],d[k+2]);
+            const ratio=(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+            if(ratio<(j?4.5:7))fail('contrast '+ratio+' at '+x+','+y);
+            minima[j]=Math.min(minima[j],ratio);
+          }
+      }
+    }
+  }
+  return readings.length*moves.length+' combinations, ink/soft '+minima.map(x=>x.toFixed(2)).join('/');
 }
 
 // Test rasterized output including compositing, gradients and antialiasing.
@@ -196,7 +274,7 @@ async function contrast(samples,portraits={}) {
   const ratio = (a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
   let main=Infinity, secondary=Infinity;
   const loops=new Map();
-  for (const {name,size,ink,soft,svg,cycle,runs,mark} of samples) {
+  for (const {name,size,ink,soft,svg,cycle,mark} of samples) {
     canvas.width=canvas.height=size;
     const image = new Image();
     image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
@@ -211,22 +289,7 @@ async function contrast(samples,portraits={}) {
     if(cycle) {
       if(!loops.has(cycle))loops.set(cycle,[]);
       loops.get(cycle).push(bytes);
-      if(cycle==='button'||cycle==='sky')continue;
-    }
-    if(runs||cycle==='assembled'){
-      for(const [role,run] of Object.entries(runs??samples.find(s=>s.runs&&s.name.includes('right-45/')).runs)){
-        const mainRun=role==='number', text=color(run.fill);
-        const left=run.anchor==='start'?run.x:run.x-run.maxWidth/2;
-        for(let y=Math.ceil(run.y-run.size*.8);y<run.y+run.size*.1;y++)
-          for(let x=Math.ceil(left);x<left+run.maxWidth;x++){
-            const k=(y*size+x)*4, bg=luminance(bytes[k],bytes[k+1],bytes[k+2]);
-            const value=ratio(text,bg);
-            if((x-120)**2+(y-120)**2>=118**2||!bytes[k+3]||value<(mainRun?7:4.5))
-              throw Error(`${name} ${role} (${x},${y}) contrast=${value}`);
-            if(mainRun)main=Math.min(main,value);else secondary=Math.min(secondary,value);
-          }
-      }
-      continue;
+      if(cycle==='button'||cycle.startsWith('sky'))continue;
     }
     const dx=size===72?4:26, dy=size===72?4:28;
     for(let y=dy;y<size-dy;y++) for(let x=dx;x<size-dx;x++) {
@@ -262,6 +325,7 @@ async function contrast(samples,portraits={}) {
     +(loops.size?`, seam ${worst.toFixed(2)}, key ${(100*area).toFixed(1)}%`:'');
 }
 
+const started=performance.now();
 const profile = mkdtempSync(join(tmpdir(),'check-icons-'));
 const proc = spawn(browser,['--headless=new','--no-first-run','--disable-sync','--disable-extensions',
   '--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],
@@ -294,16 +358,31 @@ try {
   }
   console.log(await evaluate(`(${contrast})(${JSON.stringify(screens())},${JSON.stringify(portraits)})`));
   for(const style of Object.keys(MOTION)) {
-    console.log(style,await evaluate(`(${contrast})(${JSON.stringify(frames(style))})`));
+    const data=JSON.stringify(layers(style));
+    try {
+      console.log(style,await evaluate(`Promise.all([(${contrast})(${JSON.stringify(frames(style))}),
+      (${checkLayers})(${data},${JSON.stringify(portraits)})])`));
+    } catch(error){
+      console.error(style,error.message);
+      process.exitCode=1;
+    }
   }
-  for (const style of ['ui','plain',...KEY_STYLES.map(s=>s.id)]) {
-    const entries = names.map(name=>[name,sample(style,name)]);
-    const expression = `(${sheet})(${JSON.stringify(style)},${JSON.stringify(entries)},${!!out})`;
-    const {errors,png} = await evaluate(expression);
-    if (png) writeFileSync(join(out,style+'.png'),Buffer.from(png,'base64'));
-    if (errors.length) process.exitCode = 1;
-    console.log(style,errors.length?errors:'153 OK');
+  const styles=['ui','plain',...KEY_STYLES.map(s=>s.id)];
+  for(let n=0;n<styles.length;n+=4){
+    const batch=styles.slice(n,n+4);
+    const jobs=batch.map(style=>{
+      const entries=names.map(name=>[name,sample(style,name)]);
+      return `(${sheet})(${JSON.stringify(style)},${JSON.stringify(entries)},${!!out})`;
+    });
+    const results=await evaluate('Promise.all(['+jobs.join(',')+'])');
+    for(const [i,{errors,png}] of results.entries()){
+      const style=batch[i];
+      if (png) writeFileSync(join(out,style+'.png'),Buffer.from(png,'base64'));
+      if (errors.length) process.exitCode = 1;
+      console.log(style,errors.length?errors:'153 OK');
+    }
   }
+  console.log('Raster checks: '+((performance.now()-started)/1000).toFixed(1)+'s');
   ws.send(JSON.stringify({id:++id,method:'Browser.close'}));
   await Promise.race([once(ws,'close'),new Promise(resolve=>setTimeout(resolve,1500))]);
 } finally {
