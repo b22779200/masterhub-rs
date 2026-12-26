@@ -71,8 +71,8 @@ Type: files; Name: "{app}\開始使用.cmd"
 Type: files; Name: "{app}\沒有裝置先試用.cmd"
 Type: files; Name: "{app}\Start MasterHub.cmd"
 Type: files; Name: "{app}\Try without a device.cmd"
-Type: files; Name: "{userprograms}\MasterHub 控制台.lnk"
 ; The icons were called MasterHub before. The one of the vendor may have the same name, so only ours.
+Type: files; Name: "{userprograms}\MasterHub 控制台.lnk"; Check: OpensThis('{userprograms}\MasterHub 控制台.lnk')
 Type: files; Name: "{userprograms}\MasterHub.lnk"; Check: OpensThis('{userprograms}\MasterHub.lnk')
 Type: files; Name: "{userdesktop}\MasterHub.lnk"; Check: OpensThis('{userdesktop}\MasterHub.lnk'); Tasks: desktopicon
 
@@ -101,16 +101,19 @@ begin
   if Result then Sleep(1500);
 end;
 
-{ Whether an icon opens the window in the folder of this installation. }
+{ Whether an icon opens something in the folder of this installation. }
 function OpensThis(const Icon: String): Boolean;
 var
   Shell: Variant;
+  Folder, Target: String;
 begin
   Result := False;
   if not FileExists(ExpandConstant(Icon)) then Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
-    Result := CompareText(Shell.CreateShortcut(ExpandConstant(Icon)).TargetPath, ExpandConstant('{app}\{#Window}')) = 0;
+    Folder := ExpandConstant('{app}\');
+    Target := Shell.CreateShortcut(ExpandConstant(Icon)).TargetPath;
+    Result := CompareText(Copy(Target, 1, Length(Folder)), Folder) = 0;
   except
     { It stays, which does no harm. }
   end;

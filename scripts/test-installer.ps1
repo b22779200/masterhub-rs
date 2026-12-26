@@ -15,6 +15,8 @@ $programs = [Environment]::GetFolderPath('Programs')
 $menu = Join-Path $programs 'Starlatch.lnk'
 # What the program was called before. The software of the vendor may have an icon of this name, too.
 $former = Join-Path $programs 'MasterHub.lnk'
+# An early preview had this one. By number, for a PowerShell that reads the file in another code page.
+$console = Join-Path $programs "MasterHub $(-join [char[]](0x63A7, 0x5236, 0x53F0)).lnk"
 $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 
 function Assert([bool]$Right, [string]$What) {
@@ -95,8 +97,10 @@ Set-Content (Join-Path $settings 'kept.txt') 'mine'
 # It was called MasterHub then.
 Move-Item $menu $former
 Set-Icon $former $window
+Set-Icon $console (Join-Path $app 'Start MasterHub.cmd')
 Invoke-Program $Setup $silent
 Assert ((Test-Path $menu) -and -not (Test-Path $former)) 'the start menu has it once, under the new name'
+Assert (-not (Test-Path $console)) 'the icon of an early preview is gone'
 Assert (-not (Test-Engine)) 'the update ended the engine'
 Assert (-not (Get-Process masterhub-window, hub-daemon -ErrorAction SilentlyContinue)) 'nothing of the old version runs'
 Assert (-not ($old | Where-Object { Test-Path $_ })) 'files of the old version are gone'
@@ -105,9 +109,9 @@ Assert ((Get-ItemProperty $startup).'masterhub-rs' -eq "`"$(Join-Path $app 'hub-
 Assert (@((Get-Item $startup).GetValueNames() | Where-Object { $_ -match 'masterhub|starlatch' }).Count -eq 1) 'and starts it once'
 
 # The icon of another program with the former name stays.
-Set-Icon $former (Join-Path $env:SystemRoot 'notepad.exe')
+$former, $console | ForEach-Object { Set-Icon $_ (Join-Path $env:SystemRoot 'notepad.exe') }
 Invoke-Program $Setup $silent
-Assert (Test-Path $former) 'an icon of somebody else is kept'
+Assert ((Test-Path $former) -and (Test-Path $console)) 'icons of somebody else are kept'
 
 # Removing it while it runs and starts with Windows.
 Start-Process $window -ArgumentList '--virtual'
