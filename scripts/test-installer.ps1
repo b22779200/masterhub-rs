@@ -40,7 +40,9 @@ Assert ((Get-ItemProperty $entry).DisplayName -eq 'MasterHub (masterhub-rs)') 'W
 Start-Process $window -ArgumentList '--virtual'
 Assert (Wait-Until { Test-Engine }) 'the window starts the engine'
 Assert (Wait-Until { @(Get-Process masterhub-window -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0).Count -eq 1 }) 'there is one window'
-Assert ((Get-Process masterhub-window | Where-Object MainWindowHandle -ne 0).MainWindowTitle -like '*MasterHub*') 'the window has its name'
+$named = Wait-Until { @(Get-Process masterhub-window -ErrorAction SilentlyContinue | Where-Object MainWindowTitle -eq 'MasterHub').Count -eq 1 }
+if (-not $named) { Get-Process masterhub-window | Format-List Id, MainWindowHandle, MainWindowTitle, StartTime | Out-String | Write-Host }
+Assert $named 'the window has its name'
 Start-Process $window -ArgumentList '--virtual' -Wait
 Assert (@(Get-Process masterhub-window).Count -eq 1) 'opening it again shows the same window'
 
