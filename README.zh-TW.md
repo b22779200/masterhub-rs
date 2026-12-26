@@ -257,7 +257,7 @@ powershell -NoProfile -File .\scripts\package-windows.ps1
 本專案程式碼採 **[MIT](LICENSE-MIT)** 與 **[Apache-2.0](LICENSE-APACHE)** 雙重授權，使用者可任選其一。
 
 第三方套件與前端素材均保留原始授權，完整聲明請見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（亦隨附於免安裝 ZIP 與控制台的「關於」頁面）：
-- 模組外殼外觀圖取自 [HubDeck](https://github.com/Przemotar/hubdeck)（MIT）
+- 控制台依共用規格 `app/device-spec.json` 繪製底座與五款模組的 SVG。接點座標依照片估算，可在「排模組位置」查看 27 個邏輯接點。
 - 底座接口位置與模組幾何取自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)（MIT）
 - 介面圖示取自 [Lucide](https://lucide.dev)（ISC，部分衍生自 Feather 採 MIT）
 

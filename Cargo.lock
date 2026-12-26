@@ -304,6 +304,7 @@ dependencies = [
  "hub-display",
  "hub-hal",
  "serde",
+ "serde_json",
  "thiserror",
  "toml",
 ]

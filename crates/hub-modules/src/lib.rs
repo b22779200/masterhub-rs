@@ -8,6 +8,7 @@ use hub_hal::ModuleModel;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod device_spec;
 mod wire;
 pub use wire::*;
 pub mod display_sync;
@@ -136,14 +137,15 @@ pub struct StandardModuleCodec {
 
 impl StandardModuleCodec {
     pub fn for_model(model: ModuleModel) -> Result<Self, ModuleError> {
-        let max_controls = match &model {
-            ModuleModel::M0064 => 0,
-            ModuleModel::M4315 => 15,
-            ModuleModel::M003K => 3,
-            ModuleModel::M032LE => 2,
-            ModuleModel::M131E => 1,
-            ModuleModel::M005S => 5,
-            ModuleModel::Unknown(code) => return Err(ModuleError::UnsupportedModel(code.clone())),
+        let max_controls = if model == ModuleModel::M0064 {
+            0
+        } else {
+            device_spec::spec()
+                .modules
+                .get(model.as_code())
+                .ok_or_else(|| ModuleError::UnsupportedModel(model.as_code().into()))?
+                .controls
+                .len() as u8
         };
         Ok(Self {
             model,

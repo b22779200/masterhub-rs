@@ -3,15 +3,10 @@
 // used here under MIT, see THIRD_PARTY_NOTICES.md). Every list of places is worked out from them.
 import { MODULES } from './model.js';
 
-// The 27 pads of the base lying down: column and row from 1, and the side of that cell.
-const PADS = [
-  [2, 2, 'bottom'], [4, 2, 'bottom'], [6, 2, 'bottom'], [4, 3, 'bottom'], [6, 3, 'bottom'], [1, 4, 'bottom'], [2, 4, 'bottom'], [3, 4, 'bottom'], [4, 4, 'bottom'], [5, 4, 'bottom'], [6, 4, 'bottom'],
-  [1, 2, 'left'], [3, 2, 'left'], [5, 2, 'left'], [1, 4, 'left'], [2, 4, 'left'], [3, 4, 'left'], [4, 4, 'left'], [5, 4, 'left'],
-  [4, 1, 'right'], [6, 1, 'right'], [4, 2, 'right'], [6, 2, 'right'], [4, 3, 'right'], [6, 3, 'right'], [4, 4, 'right'], [6, 4, 'right']
-];
-const COLUMNS = 6, ROWS = 4;
-// The one contact of a module is in its bottom right cell, on this side, when the module is upright.
-const CONTACT = { M4315: 'bottom', M005S: 'bottom', M003K: 'bottom', M131E: 'bottom', M032LE: 'right' };
+import { SPEC } from './device-svg.js';
+const PADS = SPEC.contacts.map(p => [p.column, p.row, p.side]);
+const [COLUMNS, ROWS] = SPEC.base.cells;
+const CONTACT = Object.fromEntries(Object.entries(SPEC.modules).map(([model, m]) => [model, m.contact_side]));
 const CLOCKWISE = { bottom: 'left', left: 'top', top: 'right', right: 'bottom' };
 
 /** Every place on a base that lies down. `x` and `y` count cells from 0, `turn` is clockwise, seen on the base. */

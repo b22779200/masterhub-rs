@@ -258,7 +258,7 @@ Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_
 Dual-licensed under either **[MIT](LICENSE-MIT)** or **[Apache-2.0](LICENSE-APACHE)**, at your option.
 
 Third-party crates and console assets retain their original licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (also bundled in the portable ZIP and viewable inside the console's *關於* page), including:
-- Module hardware illustrations from [HubDeck](https://github.com/Przemotar/hubdeck) (MIT)
+- The console draws the base and five modules in SVG from `app/device-spec.json`. The arrangement panel shows 27 logical contacts with photo-estimated physical positions.
 - Contact pad layout & module geometry from [cmh-sdk](https://github.com/infinitygp/cmh-sdk) (MIT)
 - UI icons from [Lucide](https://lucide.dev) (ISC, with Feather derivatives under MIT)
 
