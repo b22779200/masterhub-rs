@@ -1,10 +1,12 @@
 use super::client::{ObsClient, CLOSE_AUTHENTICATION_FAILED, CLOSE_UNSUPPORTED_RPC_VERSION};
 use super::endpoint::ObsEndpoint;
+use super::message::Request;
 use crate::ws::{Event, WebSocket, CLOSE_NORMAL, CLOSE_PROTOCOL_ERROR};
 use crate::{
     ActionId, ActionResult, ConnectionError, ConnectionState, Diagnostics, IntegrationAction,
     IntegrationError, IntegrationPlugin, Secret, SecretKey, SecretStore, SecretStoreError,
 };
+use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -30,6 +32,21 @@ impl Default for ObsTimeouts {
             reply: Duration::from_secs(5),
         }
     }
+}
+
+/// Names the way the user has given them in OBS.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObsNames {
+    pub scenes: Vec<String>,
+    pub sounds: Vec<String>,
+}
+
+/// How far [`ObsWebSocketRunner::search`] has come.
+#[derive(Default)]
+pub struct ObsNamesSearch {
+    scenes: Option<Vec<String>>,
+    inputs: Option<VecDeque<String>>,
+    sounds: Vec<String>,
 }
 
 /// Connects an [`ObsClient`] to a running OBS.
@@ -167,6 +184,69 @@ impl ObsWebSocketRunner {
             if let Err(error) = self.poll(self.timeouts.reply) {
                 // Already told by the error.
                 self.take_result(id);
+                return Err(error);
+            }
+        }
+    }
+
+    /// What the user can choose from: the scenes, and the sources that have sound.
+    pub fn names(&mut self) -> Result<ObsNames, ConnectionError> {
+        let mut search = ObsNamesSearch::default();
+        loop {
+            if let Some(names) = self.search(&mut search)? {
+                return Ok(names);
+            }
+        }
+    }
+
+    /// Asks the next question for [`names`](Self::names), so that actions can go in between.
+    /// Returns the names after the last one.
+    pub fn search(
+        &mut self,
+        search: &mut ObsNamesSearch,
+    ) -> Result<Option<ObsNames>, ConnectionError> {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let Some(scenes) = &mut search.scenes else {
+            let list = self.ask("GetSceneList", Value::Null)?;
+            let mut scenes: Vec<_> = (list["scenes"].as_array().into_iter().flatten())
+                .filter_map(|one| Some((one["sceneIndex"].as_u64(), text(&one["sceneName"])?)))
+                .collect();
+            // OBS counts from the bottom of its list.
+            scenes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+            search.scenes = Some(scenes.into_iter().map(|(_, name)| name).collect());
+            return Ok(None);
+        };
+        let Some(inputs) = &mut search.inputs else {
+            let list = self.ask("GetInputList", Value::Null)?;
+            let inputs = list["inputs"].as_array().into_iter().flatten();
+            search.inputs = Some(inputs.filter_map(|one| text(&one["inputName"])).collect());
+            return Ok(None);
+        };
+        if let Some(name) = inputs.pop_front() {
+            // OBS refuses this for a source without sound.
+            match self.ask("GetInputMute", json!({ "inputName": name })) {
+                Ok(_) => search.sounds.push(name),
+                Err(ConnectionError::Service(IntegrationError::Rejected(_))) => {}
+                Err(error) => return Err(error),
+            }
+            return Ok(None);
+        }
+        Ok(Some(ObsNames {
+            scenes: std::mem::take(scenes),
+            sounds: std::mem::take(&mut search.sounds),
+        }))
+    }
+
+    fn ask(&mut self, name: &'static str, data: Value) -> Result<Value, ConnectionError> {
+        let id = self.client.ask(Request::new(name, data))?;
+        self.note_waiting();
+        let _ = self.flush();
+        loop {
+            if let Some(answer) = self.client.take_answer(id) {
+                return Ok(answer?);
+            }
+            if let Err(error) = self.poll(self.timeouts.reply) {
+                self.client.take_answer(id);
                 return Err(error);
             }
         }

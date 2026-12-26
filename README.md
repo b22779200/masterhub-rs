@@ -89,12 +89,12 @@ The first time you close the window, you choose whether Starlatch keeps running 
 
 | What you want | How |
 | --- | --- |
-| **Fill 15 keys quickly** | 6 quick panels (Developer, AI desk, Monitoring, Work, Games, Info board) and 7 ready-made sets, shown before they are applied; save up to 30 of your own |
+| **Fill 15 keys quickly** | 7 complete key sets (Developer, AI desk, Monitoring, Work, Games, Streaming, Info board) and 6 ready-made ones, shown before they are applied; save up to 30 of your own |
 | **More than 15 keys** | Up to 10 pages for a set; sets can change by themselves with the program you open |
 | **Watch the computer** | Clock, date, volume, CPU/GPU temperature and load, memory, disk, network, weather, plus pomodoro, countdown and stopwatch |
 | **More on one key** | Press, long press, double press, or two actions in turn; up to 4 uses for a knob, and turning while it is held |
 | **Sound** | Five faders, each for the computer, the microphone or one program, set to exactly where they stand; one key switches between speakers and headset |
-| **Several steps at once** | Record keyboard and mouse or build the steps yourself; repeat them, share parts, and press the key again to stop |
+| **Record actions** | Record keyboard and mouse or build the steps yourself; repeat them, share parts, and press the key again to stop |
 | **Lights** | Base, knobs and faders: steady, breathing, changing, rainbow, or following temperature or volume |
 | **Streaming and voice** | OBS, Streamlabs, and Discord (which needs an application and an authorised token of your own) |
 | **Backup and sharing** | Everything in one backup file, and the last 10 states to go back to; an import lists the keys to be careful with first |

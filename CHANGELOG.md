@@ -6,7 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+Tried with simulated modules, not yet with real ones.
+
+### Added
+- **The first time, the console asks what you will use it for**: work, coding and AI, games, streaming, or do it yourself. The picture shows the 15 keys before anything changes.
+- The light strip around the base in the picture can be clicked to set the base lights, and has the colour that was chosen.
+- A complete key set for streaming with OBS.
+- **Scenes and sounds of OBS are chosen from a list** instead of typing their names.
+- **The base reminds you with its light**, if you want: Claude Code waits for your answer, Claude Code or Codex has finished, or an AI limit is almost used up. Each can be switched and tried on its own, and nothing is read for it until then. The flashing at the end of a countdown can be switched off.
+- Seven ready-made sequences, such as copying a whole page, clicking on and on, or scrolling down slowly.
+
+### Fixed
+- OBS that is opened after Starlatch, or once more, is connected again by itself.
+- Trying keys in the picture works with Enter and Space too.
+
 ### Changed
+- **One simple view instead of “Simple” and “Advanced”.** The start page has four choices, a key shows the six most used actions and the rest by kind with a search, and everything rare is under “More settings” or “Settings”. Nothing was taken away, and saved settings stay as they are.
+- “Several things in a row” is called “Record actions” and is one click away.
+- Turning a knob or roller is set up in one click: volume, screen brightness or the dial view.
 - The address of the project is https://github.com/b22779200/starlatch now. The old one leads there.
 
 ## [0.1.0-preview.7] - 2026-12-27

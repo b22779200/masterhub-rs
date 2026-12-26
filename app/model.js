@@ -83,7 +83,7 @@ const list = [
   ['shot', T('螢幕截圖'), Tk('截圖'), 'camera', 'violet', T('電腦操作'), () => hotkey('Win', 'Shift', 'S')],
   ['keyboard', T('自己指定快捷鍵'), Tk('快捷鍵'), 'keyboard', 'violet', T('電腦操作'), () => hotkey(), true],
   ['page', T('換一整組按鍵'), Tk('換組'), 'key-set', 'amber', T('更多'), () => ({ type: 'switch_profile', profile_id: '' }), true],
-  ['sequence', T('一次做好幾件事'), Tk('連續動作'), 'macro-play', 'amber', T('更多'), null],
+  ['sequence', T('錄製動作'), Tk('連續動作'), 'macro-play', 'amber', T('更多'), null],
   ['obs-start_stream', T('開始直播'), Tk('開始直播'), 'stream-start', 'red', T('OBS 直播'), () => service('obs', 'start_stream')],
   ['obs-stop_stream', T('停止直播'), Tk('停止直播'), 'stream-stop', 'white', T('OBS 直播'), () => service('obs', 'stop_stream')],
   ['obs-start_record', T('開始錄影'), Tk('開始錄影'), 'record-start', 'red', T('OBS 直播'), () => service('obs', 'start_record')],
@@ -439,7 +439,6 @@ const web = (label, url, icon) => ({ label, action: { type: 'open_url', url }, .
 const H = (label, icon, ...keys) => ({ label, action: hotkey(...keys), style: { icon } });
 export const SETS = [
   { name: Tk('日常'), hint: T('音樂、音量、截圖和常用網站'), keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('copy'), K('paste'), K('undo'), web('YouTube', 'https://www.youtube.com'), web('Gmail', 'https://mail.google.com'), K('prev'), K('play'), K('next')] },
-  { name: Tk('直播'), hint: T('用 OBS 開播、錄影、存重播'), keys: [K('obs-start_stream'), K('obs-stop_stream'), K('obs-start_record'), K('obs-stop_record'), K('obs-save_replay_buffer'), K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), K('prev'), K('play'), K('next')] },
   { name: Tk('開會'), hint: T('麥克風、音量、行事曆和信箱'), keys: [K('mic'), K('mute'), K('quieter'), K('louder'), K('shot'), web(Tk('行事曆'), 'https://calendar.google.com'), web(Tk('信箱'), 'https://mail.google.com'), K('copy'), K('paste'), { label: Tk('換視窗'), action: hotkey('Alt', 'Tab') }] },
   { name: Tk('剪輯影片'), hint: T('Premiere 和達文西共用的快速鍵：播放、入出點、標記'), keys: [H(Tk('倒著播'), 'rewind', 'J'), H(Tk('停'), 'pause', 'K'), H(Tk('快轉'), 'fast-forward', 'L'), H(Tk('入點'), 'log-in', 'I'), H(Tk('出點'), 'log-out', 'O'), H(Tk('上一格'), 'skip-back', 'Left'), H(Tk('播放'), 'play', 'Space'), H(Tk('下一格'), 'step-forward', 'Right'), H(Tk('標記'), 'flag', 'M'), H(Tk('刪除'), 'trash-2', 'Delete'), H(Tk('復原'), 'undo-2', 'Ctrl', 'Z'), H(Tk('重做'), 'redo-2', 'Ctrl', 'Shift', 'Z'), K('copy'), K('paste'), H(Tk('存檔'), 'save', 'Ctrl', 'S')] },
   { name: Tk('寫程式'), hint: T('VS Code 快速鍵，最後兩顆顯示 Claude 和 Codex 在做什麼'), faces: [{ slot: 13, face: 'claude' }, { slot: 14, face: 'codex' }], keys: [H(Tk('找檔案'), 'file-search', 'Ctrl', 'P'), H(Tk('全部指令'), 'command', 'Ctrl', 'Shift', 'P'), H(Tk('全部搜尋'), 'search', 'Ctrl', 'Shift', 'F'), H(Tk('終端機'), 'square-terminal', 'Ctrl', '`'), H(Tk('存檔'), 'save', 'Ctrl', 'S'), H(Tk('執行'), 'bug', 'F5'), H(Tk('停止'), 'square', 'Shift', 'F5'), H(Tk('下一步'), 'step-forward', 'F10'), H(Tk('註解'), 'hash', 'Ctrl', '/'), H(Tk('排整齊'), 'align-left', 'Shift', 'Alt', 'F'), K('undo'), K('copy'), K('paste')] },
@@ -458,11 +457,12 @@ const say = (label, text) => ({ label, action: { type: 'type_text', text } });
 const SOUND = [K('mute'), K('quieter'), K('louder')];
 /** A cell is a value or a key. */
 export const PANELS = [
-  { name: Tk('開發'), hint: T('AI 額度、AI 狀態、電腦使用率，和 VS Code 常用鍵'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'clock', 'claude', 'codex', 'cpu_load', 'gpu_load', 'memory', H(Tk('終端機'), 'square-terminal', 'Ctrl', '`'), H(Tk('全部搜尋'), 'search', 'Ctrl', 'Shift', 'F'), H(Tk('執行'), 'bug', 'F5'), H(Tk('存檔'), 'save', 'Ctrl', 'S'), K('undo')] },
+  { id: 'code', name: Tk('開發'), hint: T('AI 額度、AI 狀態、電腦使用率，和 VS Code 常用鍵'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'clock', 'claude', 'codex', 'cpu_load', 'gpu_load', 'memory', H(Tk('終端機'), 'square-terminal', 'Ctrl', '`'), H(Tk('全部搜尋'), 'search', 'Ctrl', 'Shift', 'F'), H(Tk('執行'), 'bug', 'F5'), H(Tk('存檔'), 'save', 'Ctrl', 'S'), K('undo')] },
   { name: Tk('AI 工作台'), hint: T('三家 AI 的額度和狀態、常用提示詞'), cells: ['claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage', 'claude', 'codex', web('Claude', 'https://claude.ai', 'bot'), K('mic'), K('shot'), say(Tk('先講計畫'), T('請先說明你打算怎麼做，等我同意再動手。')), say(Tk('檢查一遍'), T('請把剛才的修改從頭檢查一遍，列出問題和風險。')), say(Tk('講重點'), T('請用白話、簡短的繁體中文告訴我目前進度和下一步。')), K('copy'), K('paste')] },
   { name: Tk('電腦監控'), hint: T('溫度、使用率、網速、硬碟和天氣'), cells: ['cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'download', 'upload', 'disk_free', 'clock', 'weather', H(Tk('工作管理員'), 'monitor', 'Ctrl', 'Shift', 'Esc'), K('shot'), ...SOUND] },
-  { name: Tk('上班'), hint: T('日期、天氣、行事曆、信箱、番茄鐘和開會用的鍵'), cells: ['date', 'clock', 'weather', web(Tk('行事曆'), 'https://calendar.google.com', 'calendar'), web(Tk('信箱'), 'https://mail.google.com', 'mail'), K('copy'), K('paste'), K('shot'), H(Tk('換視窗'), 'app-window', 'Alt', 'Tab'), H(Tk('顯示桌面'), 'monitor', 'Win', 'D'), K('timer', Tk('番茄鐘')), K('mic'), ...SOUND] },
-  { name: Tk('遊戲'), hint: T('溫度、使用率、聲音、截圖、音樂和碼表'), cells: ['cpu_temperature', 'gpu_temperature', 'cpu_load', 'gpu_load', 'clock', K('mic'), ...SOUND, K('swap-output'), K('shot'), K('prev'), K('play'), K('next'), K('stopwatch')] },
+  { id: 'work', name: Tk('上班'), hint: T('日期、天氣、行事曆、信箱、番茄鐘和開會用的鍵'), cells: ['date', 'clock', 'weather', web(Tk('行事曆'), 'https://calendar.google.com', 'calendar'), web(Tk('信箱'), 'https://mail.google.com', 'mail'), K('copy'), K('paste'), K('shot'), H(Tk('換視窗'), 'app-window', 'Alt', 'Tab'), H(Tk('顯示桌面'), 'monitor', 'Win', 'D'), K('timer', Tk('番茄鐘')), K('mic'), ...SOUND] },
+  { id: 'game', name: Tk('遊戲'), hint: T('溫度、使用率、聲音、截圖、音樂和碼表'), cells: ['cpu_temperature', 'gpu_temperature', 'cpu_load', 'gpu_load', 'clock', K('mic'), ...SOUND, K('swap-output'), K('shot'), K('prev'), K('play'), K('next'), K('stopwatch')] },
+  { id: 'live', name: Tk('直播'), hint: T('用 OBS 開播、錄影、存重播，還有聲音、音樂和碼表'), cells: [K('obs-start_stream'), K('obs-stop_stream'), K('obs-start_record'), K('obs-stop_record'), K('obs-save_replay_buffer'), K('mic'), ...SOUND, K('stopwatch'), K('shot'), K('prev'), K('play'), K('next'), 'clock'] },
   { name: Tk('資訊看板'), hint: T('15 顆全部拿來看：時間、天氣、電腦和 AI 額度'), cells: ['clock', 'date', 'weather', 'volume', 'disk_free', 'cpu_temperature', 'cpu_load', 'gpu_temperature', 'gpu_load', 'memory', 'claude_session', 'claude_week', 'codex_session', 'codex_week', 'antigravity_usage'] }
 ];
 /** The keys and the values of a quick panel, as a page has them. */

@@ -29,7 +29,7 @@ Ohne Installation oder zum Ausprobieren mit virtuellen Modulen nimm die portable
 
 **Sprache:** Das Programm startet in der Sprache von Windows. Neben der Weltkugel oben rechts wählst du eine andere: Deutsch, English, 繁體中文, 简体中文 oder 日本語. Fenster, Tastennamen, Menü im Infobereich und alle Meldungen wechseln gemeinsam. Namen, die du selbst eingegeben hast, bleiben.
 
-**Das Fenster zu schließen ist nicht dasselbe wie zu beenden.** Beim ersten Klick auf das X wirst du gefragt. Mit „Neben der Uhr weiterlaufen“ arbeiten die Tasten weiter; ein Doppelklick auf das Symbol dort öffnet das Fenster wieder. „Ganz beenden“ schaltet die Tasten ab und gibt das Gerät an seinen eigenen Modus zurück. Deine Wahl bleibt und lässt sich unter „Erweitert → Computer und Engine“ ändern. „Ganz beenden“ steht auch unten im Fenster, auf derselben Karte und im Menü des Symbols.
+**Das Fenster zu schließen ist nicht dasselbe wie zu beenden.** Beim ersten Klick auf das X wirst du gefragt. Mit „Neben der Uhr weiterlaufen“ arbeiten die Tasten weiter; ein Doppelklick auf das Symbol dort öffnet das Fenster wieder. „Ganz beenden“ schaltet die Tasten ab und gibt das Gerät an seinen eigenen Modus zurück. Deine Wahl bleibt und lässt sich unter „Einstellungen → Computer und Engine“ ändern. „Ganz beenden“ steht auch unten im Fenster, auf derselben Karte und im Menü des Symbols.
 
 Beim Start aus PowerShell gibt es das Symbol mit `-Tray`:
 
@@ -42,12 +42,15 @@ Pro Anmeldung läuft nur ein Starlatch. Ein erneuter Start öffnet die vorhanden
 ## Das Fenster
 
 - **Bearbeiten / Ausprobieren**: der große Schalter über dem Bild. Beim Bearbeiten öffnet ein Klick nur die Einstellungen. Beim Ausprobieren kannst du drücken, drehen und schieben; das Ergebnis folgt deinen Einstellungen, aber nur auf der Seite. Keine Aktion läuft, nichts wird auf ein Gerät geschrieben. Esc beendet es.
-- **Einfach / Erweitert**: oben rechts. Einfach zeigt das Häufigste; Verbindungen, Teilen, Diagnose und Abläufe sind unter Erweitert.
+- **Einstellungen**: oben rechts. Sprache, Pause, verbundene Dienste, Teilen und Sichern, Computer und Engine sowie Infos zum Programm.
+- **Beim ersten Mal**: Wähle, wofür du es nutzen möchtest (Büro, Programmieren und KI, Spiele, Streaming oder selbst belegen). Das Bild zeigt die Tasten, bevor sich etwas ändert; erst „Diesen Satz verwenden“ übernimmt sie. Wer schon Tasten belegt hat, sieht das nicht.
+- **Licht der Basis**: Klicke im Bild auf den Lichtstreifen um die Basis. Er hat die gewählte Farbe.
+- **Mit Licht erinnern**: weiter unten auf der Seite für das Licht der Basis. Der Streifen kann langsam atmen, wenn Claude Code auf deine Antwort wartet (violett), wenn Claude Code oder Codex fertig ist (grün) und wenn ein KI-Kontingent fast aufgebraucht ist (orange). Jedes lässt sich einzeln schalten und testen. Anfangs ist alles aus; erst eingeschaltet wird dafür etwas gelesen, und nur auf diesem Computer. Auch das rote Blinken am Ende eines Countdowns lässt sich hier abschalten.
 - **Rückgängig**: nach Fehlern, Leeren, Löschen oder Importieren. Nach dem Schließen oder Neuladen der Seite geht es nicht weiter zurück.
-- **Fertige Panels**: belegt alle 15 Tasten auf einmal: Entwicklung, KI, PC-Monitor, Büro, Spiele, Infotafel sowie Alltag, Streaming, Meetings, Videoschnitt, Coden, Präsentation und Videos. Ein Klick zeigt, was jede Taste tut; wähle dann „Diese Seite ersetzen“ oder „Als neue Seite hinzufügen“. Auf einer neuen Seite blättert Halten der Taste unten rechts vor und unten links zurück.
+- **Alle Tasten neu belegen**: belegt alle 15 Tasten auf einmal: Entwicklung, KI, PC-Monitor, Büro, Spiele, Streaming, Infotafel sowie Alltag, Meetings, Videoschnitt, Coden, Präsentation und Videos. Ein Klick zeigt, was jede Taste tut; wähle dann „Diese Seite ersetzen“ oder „Als neue Seite hinzufügen“. Auf einer neuen Seite blättert Halten der Taste unten rechts vor und unten links zurück.
 - **Meine Panels**: Speichere die 15 Tasten dieser Seite unter einem Namen und nutze sie auf jeder Seite, bis zu 30 Stück. Sie bleiben auf diesem Computer und fehlen im exportierten Profil.
-- **Diese Seite leeren**: über dem Bild. Entfernt Aktionen, Bilder, Namen und Werte der 15 Tasten dieser Seite. Andere Seiten, Drehknöpfe, Walzen, Regler und Licht bleiben. Es wird vorher gefragt und lässt sich rückgängig machen.
-- **Seite oder Satz löschen**: ebenfalls über dem Bild. Seite 1 allein und der letzte Satz lassen sich nicht löschen. Beides lässt sich rückgängig machen.
+- **Diese Seite leeren**: ganz unten in „Alle Tasten neu belegen“. Entfernt Aktionen, Bilder, Namen und Werte der 15 Tasten dieser Seite. Andere Seiten, Drehknöpfe, Walzen, Regler und Licht bleiben. Es wird vorher gefragt und lässt sich rückgängig machen.
+- **Seite oder Satz löschen**: unter „Alle Tasten neu belegen → Name, Seiten, Wechsel mit einem Programm“. Seite 1 allein und der letzte Satz lassen sich nicht löschen. Beides lässt sich rückgängig machen.
 - **Tastensätze**: Du kannst mehrere haben. Trage unter „Programm folgen“ den Dateinamen eines Programms ein, dann wechselt der Satz von selbst, sobald es geöffnet wird.
 - **Tasten tauschen und kopieren**: Ziehe eine Taste auf eine andere, um sie zu tauschen; mit Strg beim Loslassen wird kopiert. Oder wähle eine Taste, dann „Kopieren“ (Strg+C), und füge sie auf einer anderen ein (Strg+V). Aktion, Name, Bild und Aussehen gehen mit.
 
@@ -95,7 +98,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Mode native -Tray
 
 15-Tasten-Display und Display-Drehknopf melden Tasten erst, wenn diese Engine übernommen hat. Dabei **werden die Displays zuerst schwarz, das ist normal**. Nach Sekunden erscheinen die Symbole. Beim Beenden über den Infobereich gehen die Module zurück in ihren eigenen Modus. Bleiben sie nach einem erzwungenen Ende schwarz, stecke das USB-Kabel der Basis neu ein. Es müssen nicht alle Module da sein; Ein- und Ausstecken wird erkannt. Läuft die Originalsoftware, rührt diese Engine die Module nicht an.
 
-Der echte Modus führt Aktionen wirklich aus. Teste zuerst mit harmlosen Tasten; beim Bearbeiten hilft „Bearbeitungsschutz“ unter „Erweitert → Computer und Engine“.
+Der echte Modus führt Aktionen wirklich aus. Teste zuerst mit harmlosen Tasten; beim Bearbeiten hilft „Bearbeitungsschutz“ unter „Einstellungen → Computer und Engine“.
 
 An echten Geräten geprüft: Tasten und Bilder des 15-Tasten-Displays, Drehen, Drücken und Lage der drei Drehknöpfe, Doppelwalze, Stellung der fünf Schieberegler, Drehen, Drücken, Bilder und Helligkeit des Display-Drehknopfs sowie erkannte Plätze und Richtungen bei liegender Basis. Noch nicht bestätigt: eine stehende Basis. Andere Firmware kann sich anders verhalten; sieh dies nicht als vollen Ersatz für die Originalsoftware. Beende diese Engine, bevor du zur Originalsoftware zurückkehrst. Im Alltag sind keine Administratorrechte nötig, und das Programm fordert sie nie von selbst an.
 
@@ -111,7 +114,7 @@ Fehlt ein gerade angeschlossenes Gerät, aktualisiere die Liste. Zwei Geräte mi
 
 ### Drehknöpfe und Walzen: je Richtung eine Aktion
 
-Nach dem Klick auf einen Drehknopf gibt es rechts „Rechtsdrehung“, „Linksdrehung“ und „Drücken“, jeweils mit eigener Aktion; bei Walzen „Nach oben rollen“ und „Nach unten rollen“. Nur für Lautstärke genügt ein Knopf: rechts lauter, links leiser, Drücken stumm. Dasselbe erreichst du, wenn du „Lauter“ oder „Leiser“ auf einen Drehknopf ziehst.
+Klicke auf einen Drehknopf und wähle, was das Drehen bewirken soll: Lautstärke, Bildschirmhelligkeit oder die Ansicht am Display-Drehknopf. Ein Klick stellt alles ein; bei der Lautstärke ist rechts lauter, links leiser, Drücken stumm. Sollen „Rechtsdrehung“, „Linksdrehung“ und „Drücken“ Verschiedenes tun, öffne „Mehr“; bei Walzen heißt es „Nach oben rollen“ und „Nach unten rollen“. Dasselbe erreichst du, wenn du „Lauter“ oder „Leiser“ auf einen Drehknopf ziehst.
 
 Frühere Einstellungen bleiben: Lautstärke wird jetzt immer nach rechts lauter und nach links leiser; andere Aktionen tun in jede Richtung dasselbe, bis du sie trennst. Ein Drehknopf hat einen Namen und ein übliches Bild.
 
@@ -167,7 +170,7 @@ Nach der ersten Auswahl fügt „Anzeige hinzufügen“ weitere hinzu, bis zu 10
 
 ### Werte auf Tasten und die Ruheanzeige
 
-Klicke auf eine Taste. Rechts gibt es zwei Teile: „Was sie zeigt“ und „Was Drücken tut“. Im ersten ist jede Auswahl so gezeichnet, wie sie aussehen wird; auch Symbol, eigenes Bild und Name änderst du dort. Drücken führt weiter die Aktion aus. Eine leere Taste bekommt eine passende: Task-Manager bei Werten des Computers, die Nutzungsseite bei Claude und Codex, Explorer beim Laufwerk, Kalender beim Datum, eine Wetterseite beim Wetter, Stumm bei der Lautstärke; die Uhr bekommt keine.
+Klicke auf eine Taste und wähle, was ein Druck auslösen soll: Häufiges steht gleich da, alles andere ist nach Arten sortiert, oder du tippst einfach. Halten, doppelt drücken, Bild und Name stehen unter „Mehr“. Soll eine Taste ständig Uhrzeit, Temperatur oder KI-Limit zeigen, wähle „Infos anzeigen“; jede Auswahl ist so gezeichnet, wie sie aussehen wird. Drücken führt weiter die Aktion aus. Eine leere Taste bekommt eine passende: Task-Manager bei Werten des Computers, die Nutzungsseite bei Claude und Codex, Explorer beim Laufwerk, Kalender beim Datum, eine Wetterseite beim Wetter, Stumm bei der Lautstärke; die Uhr bekommt keine.
 
 Unter „Ruheanzeige“ auf der ersten Seite wählst du, was jede der 15 Tasten zeigt, wenn sie eine Weile niemand nutzt; die übrigen bleiben schwarz. Dann **holt der erste Druck nur die Symbole zurück**, erst der nächste führt aus. Drehknöpfe, Walzen und Regler sind nicht betroffen.
 
@@ -247,9 +250,11 @@ Jeder Stil hat eigene Symbole für 33 Aktionen. Andere Symbole aus der Liste wer
 
 Bei geöffneter Seite steht unter dem Bild, was benutzt wurde, was es tat und wie laut es jetzt ist.
 
-## Mehreres nacheinander: aufzeichnen und bauen
+## Aktionen aufzeichnen: einmal vormachen, dann mit einer Taste wiederholen
 
-Wechsle zu „Erweitert“, wähle eine Taste und dann „Mehreres nacheinander“. Die bisherige Aktion wird der erste Schritt. Schritte lassen sich aufzeichnen oder von Hand hinzufügen, auch gemischt.
+Wähle eine Taste und dann „Aktionen aufzeichnen“. Die bisherige Aktion wird der erste Schritt. Schritte lassen sich aufzeichnen oder von Hand hinzufügen, auch gemischt.
+
+Statt aufzuzeichnen kannst du „Fertige Vorlage verwenden“ öffnen: ganze Seite kopieren, in ein anderes Fenster kopieren, einfügen und senden, speichern und Seite ansehen, Dauerklicken, langsam scrollen, regelmäßig neu laden. Danach lässt sich jeder Schritt ändern.
 
 ### Aufzeichnen
 
@@ -284,20 +289,20 @@ Ein Ablauf hat höchstens 512 Schritte und insgesamt fünf Minuten Wartezeit, oh
 
 ## Sicherung und frühere Einstellungen
 
-Unter „Erweitert → Teilen und sichern“:
+Unter „Einstellungen → Teilen und sichern“:
 
 - **Vollständige Sicherung**: Tasten, Bilder und Bildwände in einer Datei, etwa für einen neuen Computer. Sie ist nur für dich; **gib sie nicht weiter**. Zum Teilen gibt es den bereinigten Export.
 - **Zu früheren Einstellungen zurück**: Bevor du etwas änderst, wird der Stand aufgehoben, die letzten 10 Male. Auch der Stand vor dem Zurückgehen bleibt. Das umfasst Tasten und Bilder, keine Bildwände.
 
 ## Mit Windows starten
 
-Schalte „Tasten nach der Anmeldung automatisch bereitmachen“ unter „Erweitert → Computer und Engine“ ein. Ab der nächsten Anmeldung startet Starlatch im echten Modus im Hintergrund, ohne schwarzes Fenster; bedient und beendet wird es über das Symbol im Infobereich. Das ist anfangs aus und braucht keine Administratorrechte.
+Schalte „Tasten nach der Anmeldung automatisch bereitmachen“ unter „Einstellungen → Computer und Engine“ ein. Ab der nächsten Anmeldung startet Starlatch im echten Modus im Hintergrund, ohne schwarzes Fenster; bedient und beendet wird es über das Symbol im Infobereich. Das ist anfangs aus und braucht keine Administratorrechte.
 
 Nach einem Update oder Verschieben des Ordners wirst du gebeten, es neu einzuschalten. Schaltest du es im Task-Manager aus, meldet Windows das nicht, und die Konsole zeigt es weiter als eingeschaltet.
 
 ## Profile anderer sicher nutzen
 
-Hole ein JSON-Profil für dieses Programm (unter 256 KB) aus einer Quelle, der du vertraust. Sichere unter „Erweitert → Teilen und sichern“ zuerst deine Einstellungen mit „Bereinigte Profildatei exportieren“, drücke dann „Profildatei sicher importieren“ und wähle die Datei.
+Hole ein JSON-Profil für dieses Programm (unter 256 KB) aus einer Quelle, der du vertraust. Sichere unter „Einstellungen → Teilen und sichern“ zuerst deine Einstellungen mit „Bereinigte Profildatei exportieren“, drücke dann „Profildatei sicher importieren“ und wähle die Datei.
 
 Du siehst, welche Tasten sicher sind, welche deine Zustimmung brauchen und welche nicht gehen. Nimm beim ersten Mal „Nur sichere Tasten importieren“. „Alle bestätigen und importieren“ nur, wenn du jedes Programm, jeden Befehl und jede Steuerung anderer Software verstehst und vertraust. Im Zweifel schließe es; die Wahl der Datei ändert nichts. Die Prüfung gilt zehn Minuten.
 
@@ -305,7 +310,7 @@ Ein Import fügt Tastensätze hinzu. Gleichnamige werden umbenannt, deine bleibe
 
 ## Ein Plugin prüfen
 
-Öffne das Manifest (JSON) eines Plugins, füge alles unter „Erweitert → Plugin-Manifest prüfen“ ein und drücke „Dieses Manifest prüfen“.
+Öffne das Manifest (JSON) eines Plugins, füge alles unter „Einstellungen → Über → Plugin-Manifest prüfen“ ein und drücke „Dieses Manifest prüfen“.
 
 Du siehst Name, Zahl der Aktionen, verlangte Rechte und ob es riskant ist. Das gilt für Plugins, die das Netzwerk nutzen, Programme starten oder Dateien lesen oder schreiben. Falsches Format, Zugriff auf andere Ordner und verschwiegene Risiken werden blockiert.
 
@@ -315,7 +320,7 @@ Geprüft wird nur der Text. Nichts wird geladen, installiert oder ausgeführt, u
 
 Schalte in OBS unter „Werkzeuge → WebSocket-Server-Einstellungen“ Server und Authentifizierung ein. OBS braucht WebSocket v5. Notiere Port (meist `4455`) und Passwort. Router oder Firewall musst du dafür nicht öffnen.
 
-Trage beides unter „Erweitert → Verbundene Dienste“ bei „OBS-Verbindung auf diesem Computer“ ein und drücke „Speichern und verbinden“, kurz darauf „Verbindung prüfen“. Steht die Verbindung, gib einer Taste eine OBS-Aktion. Namen von Szenen und Quellen müssen genau wie in OBS sein.
+Trage beides unter „Einstellungen → Verbundene Dienste“ bei „OBS-Verbindung auf diesem Computer“ ein und drücke „Speichern und verbinden“, kurz darauf „Verbindung prüfen“. Steht die Verbindung, gib einer Taste eine OBS-Aktion. Wähle Szene oder Tonquelle aus der Liste dessen, was OBS hat; ist OBS zu, kannst du auch genau denselben Namen eingeben. Wird OBS später oder erneut geöffnet, verbindet sich Starlatch von selbst wieder.
 
 Die Demo simuliert das nur. Für echte Steuerung nimm den echten Modus und teste zuerst mit einer harmlosen Szene. Der Port von OBS hat nichts mit `17890` der Konsole zu tun.
 
@@ -324,7 +329,7 @@ Das Passwort liegt in der Anmeldeinformationsverwaltung dieses Windows-Kontos, g
 ## Streamlabs Desktop auf diesem Computer
 
 1. Öffne Streamlabs Desktop.
-2. Drücke unter „Erweitert → Verbundene Dienste“ bei „Streamlabs-Verbindung auf diesem Computer“ auf „Speichern und verbinden“. Meist ist kein Token nötig.
+2. Drücke unter „Einstellungen → Verbundene Dienste“ bei „Streamlabs-Verbindung auf diesem Computer“ auf „Speichern und verbinden“. Meist ist kein Token nötig.
 3. Steht die Verbindung, gib einer Taste eine Streamlabs-Aktion: Szene, Stream, Aufnahme oder Stumm. Namen müssen genau wie in Streamlabs sein.
 
 Wird Streamlabs später geöffnet oder zwischendurch geschlossen, versucht Starlatch es alle 10 Sekunden erneut. „Trennen“ beendet das.
@@ -337,7 +342,7 @@ Discord schränkt die Sprachsteuerung stark ein. Lies das zuerst:
 - Nur von Discord zugelassene Partner dürfen das allen anbieten. Jede andere Anwendung geht nur für Konten auf ihrer Testerliste.
 - Token laufen ab. Dann meldet die Konsole, dass Discord es nicht akzeptiert, und du speicherst ein neues.
 
-Trage beides unter „Erweitert → Verbundene Dienste“ bei „Discord-Sprachverbindung“ ein und drücke „Speichern und verbinden“. Danach können Tasten Mikrofon und Ton stummschalten und den Sprachmodus wechseln.
+Trage beides unter „Einstellungen → Verbundene Dienste“ bei „Discord-Sprachverbindung“ ein und drücke „Speichern und verbinden“. Danach können Tasten Mikrofon und Ton stummschalten und den Sprachmodus wechseln.
 
 **Ohne Token:** Lege in Discord unter „Benutzereinstellungen → Tastenkürzel“ ein Kürzel fest und gib in Starlatch einer Taste „Eigenes Tastenkürzel“ mit demselben Kürzel. Dafür ist keine Verbindung nötig.
 

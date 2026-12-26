@@ -3141,3 +3141,27 @@ fn ten_new_features_http_contract_and_round_trip() {
     assert_eq!(restored["summary"]["pictures"], 1);
     assert_eq!(restored["config"]["profiles"][0]["dial"], "now_playing");
 }
+
+#[test]
+fn reminders_are_off_until_chosen_and_show_on_the_base() {
+    let mut f = Fixture::new(false);
+    let (_, before) = f.request("GET", "/api/alerts", Value::Null);
+    assert_eq!(
+        before,
+        json!({"waiting":false,"finished":false,"low":false,"below":10,"timer":true})
+    );
+    assert_eq!(f.request("PUT", "/api/alerts", json!({"low":true})).0, 400);
+    let wanted = json!({"waiting":true,"finished":false,"low":true,"below":20,"timer":false});
+    assert_eq!(
+        f.request("PUT", "/api/alerts", wanted.clone()),
+        (200, wanted.clone())
+    );
+    assert_eq!(f.request("GET", "/api/alerts", Value::Null).1, wanted);
+    let body = json!({"about":"waiting"});
+    assert_eq!(f.request("POST", "/api/alerts/try", body).0, 200);
+    let (_, activity) = f.request("GET", "/api/activity", Value::Null);
+    assert_eq!(activity["notice"]["about"], "waiting");
+    assert_eq!(activity["notice"]["color"], "#7850ff");
+    let (_, names) = f.request("GET", "/api/integrations/obs/names", Value::Null);
+    assert_eq!(names, json!({"state":"disconnected","names":null}));
+}
