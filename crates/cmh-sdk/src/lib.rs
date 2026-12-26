@@ -41,6 +41,8 @@ pub mod devices;
 pub mod error;
 pub mod fixture;
 pub mod input;
+// Only Windows lists modules here; the other platforms keep the tested path parsers.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod location;
 pub mod manager;
 pub mod module;

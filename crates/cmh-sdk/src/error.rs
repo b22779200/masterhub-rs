@@ -62,11 +62,11 @@ pub enum Error {
 }
 
 impl Error {
-    pub(crate) fn backend(err: hidapi::HidError) -> Self {
+    pub(crate) fn backend(err: impl std::fmt::Display) -> Self {
         Error::Backend(err.to_string())
     }
 
-    pub(crate) fn disconnected(err: hidapi::HidError) -> Self {
+    pub(crate) fn disconnected(err: impl std::fmt::Display) -> Self {
         Error::Disconnected(err.to_string())
     }
 }

@@ -319,12 +319,11 @@ mod tests {
 
     #[test]
     fn native_hid_discover_is_safe_without_physical_hardware() {
-        let list = Win32HidDiscovery::default();
-        let devices = list.discover().unwrap();
-        // On machines with or without hardware, discovery must succeed and never leak raw paths.
-        for dev in &devices {
-            assert!(dev.logical_id.starts_with("hid-"));
-            assert!(!dev.logical_id.contains("\\\\?\\"));
-        }
+        // Never enumerate or open the user's hardware from a test. Exercise
+        // recognition and privacy with synthetic paths in the tests above.
+        assert_eq!(
+            Win32HidDiscovery::model_of_product_id(0x01fe),
+            Some(ModuleModel::M4315)
+        );
     }
 }

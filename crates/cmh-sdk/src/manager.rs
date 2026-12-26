@@ -1,6 +1,6 @@
 //! Discovery of connected modules and hot-plug tracking.
 
-use hidapi::HidApi;
+use crate::transport::HidApi;
 
 use crate::devices::ModuleKind;
 use crate::error::{Error, Result};
@@ -108,8 +108,9 @@ impl Manager {
         &self,
         interface: &HidInterface,
     ) -> Result<(Module, Box<dyn InputReader>)> {
-        let module = self.open_interface(interface)?;
-        let reader = RawDevice::open(&self.api, interface)?;
+        let device = RawDevice::open(&self.api, interface)?;
+        let reader = device.reader(&self.api, interface)?;
+        let module = Module::new(interface.kind, interface.serial.clone(), Box::new(device));
         Ok((module, Box::new(reader)))
     }
 }

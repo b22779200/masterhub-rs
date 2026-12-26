@@ -32,7 +32,6 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 | `flate2` | 1.1.11 | MIT OR Apache-2.0 | <https://github.com/rust-lang/flate2-rs> |
 | `gif` | 0.14.2 | MIT OR Apache-2.0 | <https://github.com/image-rs/image-gif> |
 | `hashbrown` | 0.17.2 | MIT OR Apache-2.0 | <https://github.com/rust-lang/hashbrown> |
-| `hidapi` | 2.6.7 | MIT | <https://github.com/ruabmbua/hidapi-rs> |
 | `hybrid-array` | 0.4.16 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/hybrid-array> |
 | `image` | 0.25.10 | MIT OR Apache-2.0 | <https://github.com/image-rs/image> |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT | <https://github.com/indexmap-rs/indexmap> |
@@ -74,7 +73,7 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 | `zune-core` | 0.5.6 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image> |
 | `zune-jpeg` | 0.5.19 | MIT OR Apache-2.0 OR Zlib | <https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg> |
 
-`hidapi` also contains the C library [HIDAPI](https://github.com/libusb/hidapi), used here under its BSD 3-Clause license.
+`cmh-sdk` is part of this repository as `crates/cmh-sdk`, with both licence texts of its author. See the section on it below for what was changed.
 
 ### Copyright notices (MIT)
 
@@ -95,7 +94,6 @@ masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` �
 - `flate2` 1.1.11: Copyright (c) 2014-2026 Alex Crichton
 - `gif` 0.14.2: Copyright (c) 2015 nwin
 - `hashbrown` 0.17.2: Copyright (c) 2016 Amanieu d'Antras
-- `hidapi` 2.6.7: Copyright 2017 The hidapi-rs Developers
 - `hybrid-array` 0.4.16: Copyright (c) 2022-2026 The RustCrypto Project Developers
 - `indexmap` 2.15.0: Copyright (c) 2016--2017
 - `libc` 0.2.192: Copyright (c) The Rust Project Developers
@@ -252,6 +250,9 @@ SOFTWARE.
 ```
 
 ### cmh-sdk
+
+`crates/cmh-sdk` 是 cmh-sdk 0.1.1（https://github.com/infinitygp/cmh-sdk ，crates.io 套件 SHA-256 `a950fd618328cfb7e76df37d3e62657be9d2f001b58edbeec8e96561526b1c31`）的原始碼。第一個提交原封不動，之後的修改只在：`src/transport.rs` 與新增的 `src/transport/`（改用 Windows API 列出裝置與讀寫，不再使用 `hidapi`）、`src/manager.rs`、`src/error.rs`、`src/lib.rs` 的一行屬性、`Cargo.toml`。協定、指令、擺位與模擬器未修改。本專案選用 MIT；兩份授權全文保留在該資料夾。
+`crates/cmh-sdk` is the source of cmh-sdk 0.1.1 from the address above. The first commit is unmodified. Later changes are limited to `src/transport.rs`, the new `src/transport/` (listing and report I/O through the Windows API instead of `hidapi`), `src/manager.rs`, `src/error.rs`, one attribute in `src/lib.rs` and `Cargo.toml`. Protocol, commands, placement and simulator are unchanged. Used under MIT; both licence texts are kept in that folder.
 
 ```text
 MIT License

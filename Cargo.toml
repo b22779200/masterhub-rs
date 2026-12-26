@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/cmh-sdk",
     "crates/hub-autostart",
     "crates/hub-cmh",
     "crates/hub-display",
