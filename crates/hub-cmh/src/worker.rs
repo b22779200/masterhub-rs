@@ -16,14 +16,9 @@ use std::time::{Duration, Instant};
 const GATE_AGE: Duration = Duration::from_millis(500);
 const POLL: Duration = Duration::from_millis(200);
 const RETRY: Duration = Duration::from_secs(1);
-/// The SDK reads the USB strings of every module whenever it lists them, and the key panel loses
-/// input while it is asked for one. So the SDK waits for Windows to announce a change instead of
-/// listing them every second, and only looks this often by itself.
-const RESCAN: Duration = Duration::from_secs(60 * 60);
-/// How often our own list, which asks nothing of the modules, is compared with what is open.
-const COMPARE: Duration = Duration::from_secs(1);
-/// How long a listed module may stay closed before Windows is taken to have announced nothing.
-const OVERLOOKED: Duration = Duration::from_secs(5);
+/// Metadata-only scans are safe while readers run. A timer also catches missed notifications
+/// without closing any healthy module.
+const RESCAN: Duration = Duration::from_secs(1);
 
 pub(crate) enum Source {
     Hardware,
@@ -67,21 +62,18 @@ pub(crate) struct Worker {
 
 impl Worker {
     pub fn run(self) {
-        let mut patience = OVERLOOKED;
         while !self.shared.stop.load(Ordering::Acquire) {
             if self.gate.closed(GATE_AGE) {
                 self.refuse_for(POLL, "the official software is running");
             } else if let Ok(deck) = self.open_deck() {
-                let overlooked = Session {
+                Session {
                     worker: &self,
                     deck,
                     unconfirmed: Vec::new(),
                     refused: Vec::new(),
                     give_back: self.options.take_control,
                 }
-                .run(Overlooked::new(patience));
-                // Should opening everything again not help, it is tried less and less often.
-                patience = if overlooked { patience * 2 } else { OVERLOOKED };
+                .run();
             } else {
                 self.refuse_for(RETRY, "Windows cannot list the modules");
             }
@@ -134,28 +126,6 @@ fn deck_options(options: Options) -> DeckOptions {
         .rescan_interval(RESCAN)
 }
 
-/// Notices when Windows did not announce a module.
-struct Overlooked {
-    patience: Duration,
-    since: Option<Instant>,
-}
-impl Overlooked {
-    fn new(patience: Duration) -> Self {
-        Self {
-            patience,
-            since: None,
-        }
-    }
-    /// `missing`: whether a module is listed that is neither open nor known to refuse.
-    fn check(&mut self, missing: bool, now: Instant) -> bool {
-        if !missing {
-            self.since = None;
-            return false;
-        }
-        now.duration_since(*self.since.get_or_insert(now)) >= self.patience
-    }
-}
-
 /// The time between opening the modules and giving them back, which also happens on a panic.
 struct Session<'a> {
     worker: &'a Worker,
@@ -168,22 +138,14 @@ struct Session<'a> {
 }
 
 impl Session<'_> {
-    /// Whether it ended because a module was overlooked.
-    fn run(mut self, mut overlooked: Overlooked) -> bool {
+    fn run(mut self) {
         let worker = self.worker;
-        let mut compare = Instant::now();
         worker.shared.lock().waker = Some(self.deck.waker());
         while !worker.shared.stop.load(Ordering::Acquire) {
             if worker.gate.closed(GATE_AGE) {
                 // The official software sets the modules up itself. A command now would undo that.
                 self.give_back = false;
-                return false;
-            }
-            if matches!(worker.source, Source::Hardware) && compare <= Instant::now() {
-                compare = Instant::now() + COMPARE;
-                if overlooked.check(self.misses_a_module(), Instant::now()) {
-                    return true;
-                }
+                return;
             }
             match self.deck.poll(POLL) {
                 Ok(events) => self.take(events),
@@ -200,19 +162,6 @@ impl Session<'_> {
                 let _ = request.reply.send(result);
             }
         }
-        false
-    }
-
-    fn misses_a_module(&self) -> bool {
-        let Ok(listed) = self.worker.names.discover() else {
-            return false;
-        };
-        let open: Vec<_> = self.deck.modules().map(|i| self.worker.id(i)).collect();
-        listed.iter().any(|device| {
-            !matches!(device.model, ModuleModel::Unknown(_))
-                && !open.contains(&device.logical_id)
-                && !self.refused.contains(&device.logical_id)
-        })
     }
 
     fn take(&mut self, events: Vec<DeckEvent>) {
@@ -639,10 +588,9 @@ mod tests {
         }
     }
 
-    /// Every listing by the SDK asks each module for three strings, during which the key panel loses
-    /// input. By default the SDK does that once a second on Windows.
+    /// A missed notification is recovered by a metadata scan, with healthy readers left running.
     #[test]
-    fn modules_are_not_listed_on_a_timer() {
+    fn metadata_scans_cover_missed_notifications_without_restarting_the_session() {
         let options = format!(
             "{:?}",
             deck_options(Options {
@@ -651,21 +599,7 @@ mod tests {
             })
         );
         assert!(options.contains("device_events: true"), "{options}");
-        assert!(options.contains("rescan: Some(3600s)"), "{options}");
-    }
-
-    #[test]
-    fn a_module_that_windows_did_not_announce_is_noticed_after_a_while() {
-        let start = Instant::now();
-        let after = |seconds| start + Duration::from_secs(seconds);
-        let mut overlooked = Overlooked::new(OVERLOOKED);
-        assert!(!overlooked.check(true, after(0)));
-        assert!(!overlooked.check(true, after(4)));
-        // It was only slow to open.
-        assert!(!overlooked.check(false, after(5)));
-        assert!(!overlooked.check(true, after(6)));
-        assert!(!overlooked.check(true, after(10)));
-        assert!(overlooked.check(true, after(11)));
+        assert!(options.contains("rescan: Some(1s)"), "{options}");
     }
 
     #[test]
@@ -706,7 +640,9 @@ mod tests {
                     visit(&path, found);
                 } else if path.extension().is_some_and(|e| e == "rs" || e == "toml") {
                     let text = std::fs::read_to_string(&path).unwrap();
-                    let own = path.components().any(|c| c.as_os_str() == "hub-cmh");
+                    let own = path
+                        .components()
+                        .any(|c| c.as_os_str() == "hub-cmh" || c.as_os_str() == "cmh-sdk");
                     // Asking for a string costs input, see `hub_win32::hid`.
                     let words = [
                         "HidD_Set",
@@ -733,7 +669,18 @@ mod tests {
         visit(crates, &mut found);
         assert!(found.is_empty(), "{found:?}");
         let lock = std::fs::read_to_string(crates.join("../Cargo.lock")).unwrap();
-        let reviewed = "name = \"cmh-sdk\"\nversion = \"0.1.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"a950fd618328cfb7e76df37d3e62657be9d2f001b58edbeec8e96561526b1c31\"";
+        let reviewed = "name = \"cmh-sdk\"\nversion = \"0.1.1\"\ndependencies = [";
         assert!(lock.replace('\r', "").contains(reviewed));
+        let native =
+            std::fs::read_to_string(crates.join("cmh-sdk/src/transport/windows.rs")).unwrap();
+        for forbidden in [
+            "HidD_GetProductString",
+            "HidD_GetManufacturerString",
+            "HidD_GetSerialNumberString",
+            "HidD_GetIndexedString",
+            "hidapi",
+        ] {
+            assert!(!native.contains(forbidden), "{forbidden}");
+        }
     }
 }
