@@ -1910,7 +1910,8 @@
   "貼上，再按 Enter": "Fügt ein und drückt Enter",
   "這是 OBS 裡現在有的。在 OBS 改了名稱，這裡也要重新選。": "Das gibt es gerade in OBS. Nach dem Umbenennen in OBS hier bitte neu wählen.",
   "還沒開啟讀取 AI 額度，所以現在不會提醒。": "Das Lesen der KI-Kontingente ist noch aus, deshalb kommt keine Erinnerung.",
-  "試亮": "Testen"
+  "試亮": "Testen",
+  "底座的燈現在是關的，所以不會亮起來提醒。": "Das Licht der Basis ist ausgeschaltet und erinnert deshalb nicht."
  },
  "keys": {
   "連續動作": "Ablauf",

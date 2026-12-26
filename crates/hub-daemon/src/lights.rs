@@ -120,11 +120,14 @@ fn color_of(
     if let Some(flash) = context.alert_flash {
         return Some((flash, Glow::Steady));
     }
-    if let (Some(notice), ModuleModel::M0064) = (context.notice, model) {
-        return Some(notice);
-    }
     let own = wanted.iter().find(|l| l.model == *model && l.zone == zone);
-    own.map(|light| resolve_light(light, context))
+    let own = own.map(|light| resolve_light(light, context));
+    // Who has switched it off wants it to stay dark.
+    let off = matches!(own, Some(([0, 0, 0], Glow::Steady | Glow::Breathing)));
+    match context.notice {
+        Some(notice) if *model == ModuleModel::M0064 && !off => Some(notice),
+        _ => own,
+    }
 }
 
 fn resolve_light(light: &Light, ctx: LightContext) -> Color {
@@ -225,6 +228,12 @@ mod tests {
         context.notice = Some(notice);
         assert_eq!(base(context), Some(notice));
         assert_eq!(color_of(&ModuleModel::M003K, 0, &own, context), None);
+        let off = [Light {
+            color: [0; 3],
+            ..own[0].clone()
+        }];
+        let dark = Some(([0; 3], Glow::Steady));
+        assert_eq!(color_of(&ModuleModel::M0064, 0, &off, context), dark);
         context.alert_flash = Some([255, 0, 0]);
         assert_eq!(base(context), Some(([255, 0, 0], Glow::Steady)));
         context.dark = true;

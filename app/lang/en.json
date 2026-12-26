@@ -1910,7 +1910,8 @@
   "貼上，再按 Enter": "Pastes, then presses Enter",
   "這是 OBS 裡現在有的。在 OBS 改了名稱，這裡也要重新選。": "This is what OBS has now. If you rename something in OBS, choose it here again.",
   "還沒開啟讀取 AI 額度，所以現在不會提醒。": "Reading the AI limits is still off, so there is no reminder yet.",
-  "試亮": "Try"
+  "試亮": "Try",
+  "底座的燈現在是關的，所以不會亮起來提醒。": "The light of the base is switched off, so it does not remind you."
  },
  "keys": {
   "連續動作": "Sequence",

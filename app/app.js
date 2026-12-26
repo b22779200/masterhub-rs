@@ -289,7 +289,7 @@ function paintDeck() {
   const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
   paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading: dialReading(), editing: !trying(), turnOf: model => (guiding()?.layout || layout).at[model]?.[2] ?? 0 });
   // The strip around the base has the colour that was chosen for it.
-  const strip = lightOf('M0064', 0), glow = !trying() && activity.notice ? activity.notice.color : !strip ? '' : manyColours(strip) ? 'url(#g-rainbow)' : hexOf(strip) === '#000000' ? '#3a3842' : hexOf(strip);
+  const strip = lightOf('M0064', 0), off = strip && !manyColours(strip) && hexOf(strip) === '#000000', glow = !trying() && activity.notice && !off ? activity.notice.color : !strip ? '' : manyColours(strip) ? 'url(#g-rainbow)' : hexOf(strip) === '#000000' ? '#3a3842' : hexOf(strip);
   for (const line of $('deckbox').querySelectorAll('.rim,.glow')) line.style.stroke = glow;
   fillPictures($('deckbox')); placeSong($('deckbox'));
   if (dialPages(page())[dialNow()]?.face === 'now_playing') followSong(liveState.now_playing?.key, page().marquee_speed || 'normal', speed => api(`media/now-playing/face/${speed}`));
@@ -1452,8 +1452,8 @@ async function loadAlerts() { [alerts, ai] = await Promise.all([api('alerts'), a
 function renderAlerts() {
   const box = $('alerts'); if (!box) return; if (!alerts) { box.innerHTML = `<h3>${T('用燈光提醒我')}</h3><p>${T('讀取中…')}</p>`; return; }
   const row = (name, title, what, color) => `<div class="alert"><label class="check"><input type="checkbox" data-alert="${name}" ${alerts[name] ? 'checked' : ''}><span><b>${title}</b><small>${what}</small></span></label>${color ? `<button class="small" data-do="alert:${name}" aria-label="${title}${T('：')}${T('試亮 5 秒')}">${T('試亮')}</button>` : ''}</div>`;
-  const read = ai && Object.values(ai.on).some(Boolean);
-  box.innerHTML = `<h3>${T('用燈光提醒我')}</h3><p>${T('有事時底座的燈條會變色，慢慢一亮一暗；沒事就是你上面選的燈光。')}</p>
+  const read = ai && Object.values(ai.on).some(Boolean), strip = lightOf('M0064', 0), off = strip && !manyColours(strip) && hexOf(strip) === '#000000';
+  box.innerHTML = `<h3>${T('用燈光提醒我')}</h3><p>${T('有事時底座的燈條會變色，慢慢一亮一暗；沒事就是你上面選的燈光。')}</p>${off ? `<p class="tip">${T('底座的燈現在是關的，所以不會亮起來提醒。')}</p>` : ''}
   ${row('waiting', T('Claude Code 在等我回答'), T('紫色，直到你回答為止'), 1)}
   ${row('finished', T('Claude Code 或 Codex 做完了'), T('綠色，亮 20 秒'), 1)}
   ${row('low', T('AI 額度快用完'), T('橘色，亮 1 分鐘；每個額度掉到門檻時提醒一次'), 1)}
@@ -1753,25 +1753,25 @@ function wireStage() {
     if (off) takeOff(off); else if (turner) DO.rotate(turner); else if (event.target.id === 'placer') putDown(ui.placing, place); else if (hold) DO.place(hold); else if (id && !trying()) DO.select(id);
   });
   stage.addEventListener('keydown', event => {
-    const id = hitAt(event), target = event.target, press = event.key === 'Enter' || event.key === ' ', rotate = event.key.toLowerCase() === 'r' && !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (target.dataset?.off && press) { event.preventDefault(); return takeOff(target.dataset.off); }
-    if (target.dataset?.do && press && target.closest('.strip')) { event.preventDefault(); return DO.view('base-light'); }
-    if (target.dataset?.do && press && target.closest('.usb')) { event.preventDefault(); return DO.usb(target.dataset.do.split(':')[1]); }
-    if (target.dataset?.turn && press) { event.preventDefault(); return DO.rotate(target.dataset.turn); }
+    const id = hitAt(event), target = event.target, enter = event.key === 'Enter' || event.key === ' ', rotate = event.key.toLowerCase() === 'r' && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (target.dataset?.off && enter) { event.preventDefault(); return takeOff(target.dataset.off); }
+    if (target.dataset?.do && enter && target.closest('.strip')) { event.preventDefault(); return DO.view('base-light'); }
+    if (target.dataset?.do && enter && target.closest('.usb')) { event.preventDefault(); return DO.usb(target.dataset.do.split(':')[1]); }
+    if (target.dataset?.turn && enter) { event.preventDefault(); return DO.rotate(target.dataset.turn); }
     const way = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[event.key];
     if (target.dataset?.hold) {
       const model = target.dataset.hold;
       if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); takeOff(model); }
       if (rotate) { event.preventDefault(); DO.rotate(model); }
-      if (way || press) { event.preventDefault(); DO.place(model); if (way) stepPlace(way); }
+      if (way || enter) { event.preventDefault(); DO.place(model); if (way) stepPlace(way); }
       return;
     }
-    if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (press) { event.preventDefault(); putDown(ui.placing, place); } if (rotate) { event.preventDefault(); DO.rotate(ui.placing); } return; }
+    if (target.id === 'placer') { if (way) { event.preventDefault(); stepPlace(way); } if (enter) { event.preventDefault(); putDown(ui.placing, place); } if (rotate) { event.preventDefault(); DO.rotate(ui.placing); } return; }
     if (!id) return;
     const letter = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && !trying() && event.key.toLowerCase();
     if (letter === 'c') { event.preventDefault(); return copyControl(id); }
     if (letter === 'v') { event.preventDefault(); return pasteControl(id); }
-    if (press) { event.preventDefault(); if (trying()) { if (!event.repeat) press(id); } else DO.select(id); }
+    if (enter) { event.preventDefault(); if (trying()) { if (!event.repeat) press(id); } else DO.select(id); }
     else if (way && trying() && !id.startsWith('M4315')) {
       event.preventDefault();
       const { model } = parseCid(id), up = upOf(['M005S', 'M032LE'].includes(model) ? layout.at[model][2] : 0), step = way[0] * up[0] + way[1] * up[1] || way[0] - way[1];

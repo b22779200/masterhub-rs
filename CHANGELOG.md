@@ -18,6 +18,7 @@ Tried with simulated modules, not yet with real ones.
 
 ### Fixed
 - OBS that is opened after Starlatch, or once more, is connected again by itself.
+- Trying keys in the picture works with Enter and Space too.
 
 ### Changed
 - **One simple view instead of “Simple” and “Advanced”.** The start page has four choices, a key shows the six most used actions and the rest by kind with a search, and everything rare is under “More settings” or “Settings”. Nothing was taken away, and saved settings stay as they are.

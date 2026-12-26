@@ -41,6 +41,14 @@ pub struct ObsNames {
     pub sounds: Vec<String>,
 }
 
+/// How far [`ObsWebSocketRunner::search`] has come.
+#[derive(Default)]
+pub struct ObsNamesSearch {
+    scenes: Option<Vec<String>>,
+    inputs: Option<VecDeque<String>>,
+    sounds: Vec<String>,
+}
+
 /// Connects an [`ObsClient`] to a running OBS.
 ///
 /// It has no thread of its own. The caller either uses [`run`](Self::run) and waits, or
@@ -183,30 +191,50 @@ impl ObsWebSocketRunner {
 
     /// What the user can choose from: the scenes, and the sources that have sound.
     pub fn names(&mut self) -> Result<ObsNames, ConnectionError> {
+        let mut search = ObsNamesSearch::default();
+        loop {
+            if let Some(names) = self.search(&mut search)? {
+                return Ok(names);
+            }
+        }
+    }
+
+    /// Asks the next question for [`names`](Self::names), so that actions can go in between.
+    /// Returns the names after the last one.
+    pub fn search(
+        &mut self,
+        search: &mut ObsNamesSearch,
+    ) -> Result<Option<ObsNames>, ConnectionError> {
         let text = |value: &Value| value.as_str().map(str::to_owned);
-        let list = self.ask("GetSceneList", Value::Null)?;
-        let mut scenes: Vec<_> = (list["scenes"].as_array().into_iter().flatten())
-            .filter_map(|one| Some((one["sceneIndex"].as_u64(), text(&one["sceneName"])?)))
-            .collect();
-        // OBS counts from the bottom of its list.
-        scenes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-        let list = self.ask("GetInputList", Value::Null)?;
-        let mut sounds = Vec::new();
-        for one in list["inputs"].as_array().into_iter().flatten() {
-            let Some(name) = text(&one["inputName"]) else {
-                continue;
-            };
+        let Some(scenes) = &mut search.scenes else {
+            let list = self.ask("GetSceneList", Value::Null)?;
+            let mut scenes: Vec<_> = (list["scenes"].as_array().into_iter().flatten())
+                .filter_map(|one| Some((one["sceneIndex"].as_u64(), text(&one["sceneName"])?)))
+                .collect();
+            // OBS counts from the bottom of its list.
+            scenes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+            search.scenes = Some(scenes.into_iter().map(|(_, name)| name).collect());
+            return Ok(None);
+        };
+        let Some(inputs) = &mut search.inputs else {
+            let list = self.ask("GetInputList", Value::Null)?;
+            let inputs = list["inputs"].as_array().into_iter().flatten();
+            search.inputs = Some(inputs.filter_map(|one| text(&one["inputName"])).collect());
+            return Ok(None);
+        };
+        if let Some(name) = inputs.pop_front() {
             // OBS refuses this for a source without sound.
             match self.ask("GetInputMute", json!({ "inputName": name })) {
-                Ok(_) => sounds.push(name),
+                Ok(_) => search.sounds.push(name),
                 Err(ConnectionError::Service(IntegrationError::Rejected(_))) => {}
                 Err(error) => return Err(error),
             }
+            return Ok(None);
         }
-        Ok(ObsNames {
-            scenes: scenes.into_iter().map(|(_, name)| name).collect(),
-            sounds,
-        })
+        Ok(Some(ObsNames {
+            scenes: std::mem::take(scenes),
+            sounds: std::mem::take(&mut search.sounds),
+        }))
     }
 
     fn ask(&mut self, name: &'static str, data: Value) -> Result<Value, ConnectionError> {

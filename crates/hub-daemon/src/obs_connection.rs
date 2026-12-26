@@ -1,8 +1,8 @@
 //! Local OBS connection, kept apart from shareable profiles and the HTTP thread.
 use hub_actions::{ActionError, ActionOutcome};
 use hub_integrations::{
-    ConnectionState, IntegrationAction, ObsEndpoint, ObsTimeouts, ObsWebSocketRunner, RemoteAccess,
-    Secret, SecretKey, SecretStore,
+    ConnectionState, IntegrationAction, ObsEndpoint, ObsNamesSearch, ObsTimeouts,
+    ObsWebSocketRunner, RemoteAccess, Secret, SecretKey, SecretStore,
 };
 use serde_json::{json, Value};
 use std::io;
@@ -69,15 +69,6 @@ fn publish(status: &Mutex<Snapshot>, generation: u64, value: Value) {
     }
 }
 
-/// `null` if OBS did not tell.
-fn names_of(runner: &mut ObsWebSocketRunner) -> Value {
-    let names = runner.names();
-    names.map_or(
-        Value::Null,
-        |names| json!({"scenes":names.scenes, "sounds":names.sounds}),
-    )
-}
-
 impl ObsConnection {
     pub(crate) fn new(path: PathBuf, store: Box<dyn SecretStore>) -> io::Result<Self> {
         let port = match std::fs::read(&path) {
@@ -100,9 +91,12 @@ impl ObsConnection {
             let mut runner: Option<ObsWebSocketRunner> = None;
             let mut generation = 0;
             let mut names = Value::Null;
+            // Asks one thing after another, so that a key never waits for all of them.
+            let mut search: Option<ObsNamesSearch> = None;
             let mut tried = Instant::now();
             loop {
-                let command = receive.recv_timeout(Duration::from_millis(50));
+                let wait = if search.is_some() { Duration::ZERO } else { Duration::from_millis(50) };
+                let command = receive.recv_timeout(wait);
                 // OBS is often opened later than this program, or once more.
                 let pause = match command {
                     Ok(Command::Run(..) | Command::Names) => AT_ONCE,
@@ -110,7 +104,7 @@ impl ObsConnection {
                 };
                 if let Some(runner) = runner.as_mut().filter(|r| r.state() == ConnectionState::Disconnected) {
                     if tried.elapsed() >= pause {
-                        if runner.connect().is_ok() { names = names_of(runner); }
+                        search = runner.connect().is_ok().then(ObsNamesSearch::default);
                         tried = Instant::now();
                     }
                 }
@@ -126,7 +120,8 @@ impl ObsConnection {
                         let mut next = ObsWebSocketRunner::new(endpoint, password).with_timeouts(ObsTimeouts {
                             connect: Duration::from_secs(2), reply: Duration::from_secs(2),
                         });
-                        names = if next.connect().is_ok() { names_of(&mut next) } else { Value::Null };
+                        names = Value::Null;
+                        search = next.connect().is_ok().then(ObsNamesSearch::default);
                         runner = Some(next);
                         tried = Instant::now();
                     }
@@ -137,12 +132,22 @@ impl ObsConnection {
                         });
                         let _ = result.send(success);
                     }
-                    Ok(Command::Names) => {
-                        if let Some(runner) = runner.as_mut().filter(|r| r.state() == ConnectionState::Ready) {
-                            names = names_of(runner);
+                    Ok(Command::Names) => { search.get_or_insert_default(); }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let ready = runner.as_mut().filter(|r| r.state() == ConnectionState::Ready);
+                        if let (Some(runner), Some(so_far)) = (ready, &mut search) {
+                            match runner.search(so_far) {
+                                Ok(None) => {}
+                                Ok(Some(found)) => {
+                                    names = json!({"scenes":found.scenes, "sounds":found.sounds});
+                                    search = None;
+                                }
+                                Err(_) => search = None,
+                            }
+                        } else {
+                            search = None;
                         }
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
                 if let Some(runner) = &mut runner {
                     if runner.state() == ConnectionState::Ready { let _ = runner.poll(Duration::ZERO); }
@@ -300,5 +305,117 @@ impl ObsConnection {
 impl Drop for ObsConnection {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+#[path = "../../hub-integrations/src/ws/sha1.rs"]
+mod sha1;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hub_integrations::{MemorySecretStore, ObsAction};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Says yes to everything, but takes its time for questions about sounds.
+    fn slow_obs(listener: TcpListener, told: mpsc::Sender<String>) {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        let key = head.split("Sec-WebSocket-Key: ").nth(1).unwrap();
+        let key = key.split("\r\n").next().unwrap().to_owned();
+        let key = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+        let accept = crate::preview::encode_base64(&sha1::sha1(key.as_bytes()));
+        let head = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\
+             Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        let send = |stream: &mut std::net::TcpStream, message: Value| {
+            let text = message.to_string();
+            let mut frame = vec![0x81, 126];
+            frame.extend((text.len() as u16).to_be_bytes());
+            // The long form is only allowed from 126 bytes on.
+            if text.len() < 126 {
+                frame = vec![0x81, text.len() as u8];
+            }
+            frame.extend(text.as_bytes());
+            let _ = stream.write_all(&frame);
+        };
+        send(&mut stream, json!({"op":0, "d":{"rpcVersion":1}}));
+        loop {
+            let mut head = [0; 2];
+            if stream.read_exact(&mut head).is_err() || head[0] & 15 != 1 {
+                return;
+            }
+            let mut length = usize::from(head[1] & 127);
+            if length == 126 {
+                let mut long = [0; 2];
+                stream.read_exact(&mut long).unwrap();
+                length = usize::from(u16::from_be_bytes(long));
+            }
+            let mut mask = [0; 4];
+            stream.read_exact(&mut mask).unwrap();
+            let mut text = vec![0; length];
+            stream.read_exact(&mut text).unwrap();
+            for (at, byte) in text.iter_mut().enumerate() {
+                *byte ^= mask[at % 4];
+            }
+            let asked: Value = serde_json::from_slice(&text).unwrap();
+            if asked["op"] == 1 {
+                send(&mut stream, json!({"op":2, "d":{"negotiatedRpcVersion":1}}));
+                continue;
+            }
+            let name = asked["d"]["requestType"].as_str().unwrap().to_owned();
+            let inputs: Vec<_> = (0..12)
+                .map(|n| json!({"inputName": n.to_string()}))
+                .collect();
+            let data = match name.as_str() {
+                "GetInputList" => json!({ "inputs": inputs }),
+                "GetInputMute" => {
+                    thread::sleep(Duration::from_millis(400));
+                    json!({"inputMuted": false})
+                }
+                _ => json!({}),
+            };
+            let _ = told.send(name);
+            send(
+                &mut stream,
+                json!({"op":7, "d":{"requestId":asked["d"]["requestId"], "responseData":data,
+                    "requestStatus":{"result":true, "code":100}}}),
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_does_not_wait_for_all_the_names() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (told, hear) = mpsc::channel();
+        thread::spawn(move || slow_obs(listener, told));
+        let folder = std::env::temp_dir().join(format!("masterhub-obs-{}", std::process::id()));
+        let store = Box::new(MemorySecretStore::new());
+        let mut obs = ObsConnection::new(folder.join("obs-local.json"), store).unwrap();
+        (obs.configure(json!({ "port": port }).to_string().as_bytes())).unwrap();
+        while hear.recv_timeout(Duration::from_secs(5)).unwrap() != "GetInputMute" {}
+        for _ in 0..3 {
+            obs.names();
+        }
+        let started = Instant::now();
+        let scene = ObsAction::SetProgramScene {
+            scene: "Game".into(),
+        };
+        (obs.sender().run(IntegrationAction::Obs(scene))).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(1500));
+        assert!(hear.try_iter().any(|name| name == "SetCurrentProgramScene"));
+        obs.shutdown();
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
