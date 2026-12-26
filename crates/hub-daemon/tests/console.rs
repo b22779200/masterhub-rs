@@ -18,6 +18,7 @@ fn modules_sit_only_where_their_contacts_meet() {
         std::fs::create_dir_all(copy).unwrap();
         std::fs::write(copy.join("package.json"), r#"{"type":"module"}"#).unwrap();
         for file in [
+            "app.css",
             "lang.js",
             "mount.js",
             "boards.js",
