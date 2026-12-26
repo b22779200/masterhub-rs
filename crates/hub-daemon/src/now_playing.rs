@@ -161,7 +161,9 @@ mod tests {
         assert_eq!(face["key"], reader.state()["key"]);
         assert_eq!(face["frames"], icon.frames().len());
         assert_eq!(face["delay_ms"], icon.frames()[0].delay_ms);
-        assert!(icon.frames().len() > 1, "a long title moves");
+        // Only Windows draws text.
+        let moves = icon.frames().len() > 1;
+        assert_eq!(moves, cfg!(windows), "a long title moves");
 
         // Width and height as the head of a PNG has them.
         let size = |name: &str| {

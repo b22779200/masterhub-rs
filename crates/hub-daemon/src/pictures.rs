@@ -2520,6 +2520,8 @@ mod tests {
         assert_eq!(bench.keeper.panels[DIAL].turns, 0, "as it is mounted");
     }
 
+    /// Only Windows draws text.
+    #[cfg(windows)]
     #[test]
     fn a_title_moves_as_fast_whatever_its_length() {
         let song = |title: String| NowPlaying {

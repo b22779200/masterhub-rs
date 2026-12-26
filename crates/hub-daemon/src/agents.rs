@@ -516,8 +516,11 @@ mod tests {
         let usage = Usage::of(&limits, now).unwrap();
         let (session, week) = (usage.session.unwrap(), usage.week.unwrap());
         assert_eq!((session.left, week.left), (74, 7));
-        assert!(matches!(session.resets, Some(Reset::Time(..))), "{usage:?}");
-        assert!(matches!(week.resets, Some(Reset::Date(..))), "{usage:?}");
+        // Only Windows is asked for the local time.
+        if cfg!(windows) {
+            assert!(matches!(session.resets, Some(Reset::Time(..))), "{usage:?}");
+            assert!(matches!(week.resets, Some(Reset::Date(..))), "{usage:?}");
+        }
         let only = json!({"session": {"usedPercent": 140, "resetsAt": now - 1}, "weekly": null});
         let left = |left| Limit { left, resets: None };
         let only = Usage::of(&only, now).unwrap();
