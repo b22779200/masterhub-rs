@@ -1,4 +1,4 @@
-# 取得協助 / Getting help
+# Starlatch：取得協助 / Getting help
 
 ## 先看這裡 / Look here first
 

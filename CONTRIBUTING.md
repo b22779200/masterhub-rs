@@ -1,4 +1,4 @@
-# Contributing to masterhub-rs
+# Contributing to Starlatch
 
 Thank you for helping build an open, lightweight, clean-room controller for Cooler Master MasterHUB!
 

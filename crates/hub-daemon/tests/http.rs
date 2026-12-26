@@ -1440,6 +1440,7 @@ fn every_file_of_the_console_is_served_with_its_type_and_licence() {
             "css" => "text/css",
             "js" => "text/javascript",
             "json" => "application/json",
+            "svg" => "image/svg+xml",
             _ => "text/plain",
         };
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
@@ -2666,7 +2667,7 @@ impl Daemon {
         let mut message = String::new();
         let mut stderr = self.process.stderr.take().unwrap();
         stderr.read_to_string(&mut message).unwrap();
-        assert!(message.contains("MasterHub läuft bereits"), "{message}");
+        assert!(message.contains("Starlatch läuft bereits"), "{message}");
         assert!(!message.contains("panicked") && !message.contains("profiles.json"));
         assert!(!self.path.exists());
     }

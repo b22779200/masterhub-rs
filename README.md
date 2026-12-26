@@ -1,4 +1,9 @@
-# masterhub-rs
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner.en.dark.svg">
+    <img src="docs/images/banner.en.light.svg" alt="Starlatch">
+  </picture>
+</h1>
 
 **English** | [繁體中文](README.zh-TW.md)
 
@@ -9,16 +14,16 @@
 
 **Turn a Cooler Master MasterHUB into a desk console that shows what is left of your AI limits and how your computer is doing.**
 
-An unofficial open-source controller, written in Rust. No administrator rights, no account, and the keys can keep working after you close the window. Without a device, you can try it with simulated modules.
+**Starlatch** is an unofficial open-source controller, written in Rust. No administrator rights, no account, and the keys can keep working after you close the window. Without a device, you can try it with simulated modules.
 
 **[Download the latest preview](https://github.com/b22779200/masterhub-rs/releases)** · [Start in 30 seconds](#start-in-30-seconds) · [User guide](docs/USER_GUIDE.en.md) · [Changelog](CHANGELOG.md)
 
-![The MasterHub console: keys show what is left of the Claude, Codex and Antigravity limits, and the dial shows the 5-hour and weekly limits of Claude](docs/images/overview.en.webp)
+![The Starlatch console: keys show what is left of the Claude, Codex and Antigravity limits, and the dial shows the 5-hour and weekly limits of Claude](docs/images/overview.en.webp)
 
 > [!NOTE]
 > This is an independent community project. It is **not affiliated with, authorised, endorsed or sponsored by** Cooler Master Technology Inc. It is a preview: the newer functions have been tried only with simulated modules, see [what was tested on real hardware](#modules-and-what-was-tested-on-real-hardware).
 
-*All pictures show preview 5 running with simulated modules; the values are examples.*
+*Starlatch was called MasterHub before, or masterhub-rs. The downloads, folders and the address of this project still have the old name. All pictures show it running with simulated modules; the values are examples.*
 
 ## Six things to try first
 
@@ -63,8 +68,8 @@ Virtual mode has all six modules built in. Choose "Try it" to press keys, turn k
 
 ## Start in 30 seconds
 
-1. Quit the official software. Download `MasterHub-Setup-x64.exe` from [Releases](https://github.com/b22779200/masterhub-rs/releases) and double-click it. It installs for you only, and a newer version goes over the old one and keeps your settings.
-2. Open **MasterHub** from the Start menu. It has a window of its own.
+1. Quit the official software. Download `MasterHub-Setup-x64.exe` from [Releases](https://github.com/b22779200/masterhub-rs/releases) and double-click it. It installs for you only, and a newer version goes over the old one and keeps your settings. If that page has no installer yet (up to preview 5 there was only a ZIP), use the ZIP below.
+2. Open **Starlatch** from the Start menu (older versions call it **MasterHub**). It has a window of its own.
 3. Click any key in the picture and choose an action. It is done when the page says "Saved automatically".
 
 **Without a device, or without installing:** download `masterhub-rs-windows-x64.zip` from the same page, **extract all of it** to any folder, and double-click **`Try without a device.cmd`** for simulated modules or **`Start MasterHub.cmd`** for the real ones.
@@ -76,7 +81,9 @@ Virtual mode has all six modules built in. Choose "Try it" to press keys, turn k
 > Get-FileHash .\MasterHub-Setup-x64.exe -Algorithm SHA256
 > ```
 
-The first time you close the window, you choose whether MasterHub keeps running beside the clock or quits completely; after that it does the same every time. When it quits, the screens go back to their built-in mode.
+The first time you close the window, you choose whether Starlatch keeps running beside the clock or quits completely; after that it does the same every time. When it quits, the screens go back to their built-in mode.
+
+![The question when the window is closed for the first time: keep running beside the clock, or quit completely](docs/images/closing.en.webp)
 
 ## Everything else
 
@@ -97,7 +104,7 @@ The [user guide](docs/USER_GUIDE.en.md) explains all of it.
 
 ## Why you can leave it running
 
-- **Small**: no Electron. The background program is one file of about 7.1 MiB. The window is a separate one of about 1.6 MiB that uses the WebView2 of Windows and runs only while it is open. The installer is about 5.2 MiB.
+- **Small**: no Electron. The background program is one file of about 7.2 MiB. The window is a separate one of about 1.6 MiB that uses the WebView2 of Windows and runs only while it is open. The installer is about 5.2 MiB.
 - **Cannot reach the firmware**: only pictures, screen brightness and lights that are not stored permanently can be sent to a module. There is no command for firmware updates, permanent memory or factory reset.
 - **Makes way for the official software**: while that runs, no module is touched.
 - **Stays on this computer**: the console accepts only local connections, and there is no telemetry. The only displays that need the internet are weather (after you choose a place) and AI limits (asked through the official programs).
@@ -163,7 +170,7 @@ This command uses simulated modules unless you add `-Mode native -Tray` for a re
 <details>
 <summary><strong>Where are my settings, and how do I remove everything?</strong></summary>
 
-Settings are in `%LOCALAPPDATA%\masterhub-rs`. To remove everything, clear saved passwords under "Connected services", and remove *MasterHub (masterhub-rs)* under **Settings → Apps** in Windows. That keeps the settings folder; delete it yourself if you do not want it any more. Without the installer, switch off starting with Windows, quit completely, and delete the extracted folder.
+Settings are in `%LOCALAPPDATA%\masterhub-rs`. To remove everything, clear saved passwords under "Connected services", and remove *Starlatch* under **Settings → Apps** in Windows (older versions are listed as *MasterHub (masterhub-rs)*). That keeps the settings folder; delete it yourself if you do not want it any more. Without the installer, switch off starting with Windows, quit completely, and delete the extracted folder.
 
 </details>
 
@@ -250,6 +257,6 @@ flowchart LR
 
 ## Licence
 
-The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device and all icons are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for all notices.
+The code is under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), as you prefer. The pictures of the device, the logo and all icons are drawn by this project; the device communication and contact data come from [cmh-sdk](https://github.com/infinitygp/cmh-sdk). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the other works in it and all notices.
 
-This repository is developed clean-room and holds no vendor binaries, DLLs, ASAR archives or source code. Cooler Master and MasterHUB are trademarks of Cooler Master Technology Inc.
+This repository is developed clean-room and holds no vendor binaries, DLLs, ASAR archives or source code. Cooler Master and MasterHUB are trademarks of Cooler Master Technology Inc.; the name and sign of Starlatch have nothing to do with that company.

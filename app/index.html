@@ -3,14 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MasterHub · 我的控制桌</title>
+<title>Starlatch · 我的控制桌</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>
 <body>
 <div id="app" class="easy edit">
 <header id="top">
-  <a class="brand" href="/"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="8" fill="#ffb057"/><rect x="6" y="6" width="8" height="8" rx="2.5"/><rect x="6" y="16" width="8" height="8" rx="2.5"/><circle cx="20.5" cy="11" r="4.5"/><rect x="16.5" y="18" width="8" height="5" rx="2.5"/></svg>MasterHub</a>
+  <a class="brand" href="/"><svg width="30" height="30" viewBox="3 3 26 26" aria-hidden="true"><path fill="#ffb057" d="M4 9.52A5.52 5.52 0 0 1 9.52 4L22.48 4A5.52 5.52 0 0 1 28 9.52L28 10.4A0.6 0.6 0 0 1 27.4 11L22 11L22 15L21.02 15L18.35 13.65L16 7.19L13.65 13.65L10.98 15L8 15L8 18.4A0.6 0.6 0 0 1 7.4 19L4.6 19A0.6 0.6 0 0 1 4 18.4Z"/><path fill="#f4f2f7" d="M28 22.48A5.52 5.52 0 0 1 22.48 28L9.52 28A5.52 5.52 0 0 1 4 22.48L4 21.6A0.6 0.6 0 0 1 4.6 21L10 21L10 17L10.98 17L13.65 18.35L16 24.81L18.35 18.35L21.02 17L24 17L24 13.6A0.6 0.6 0 0 1 24.6 13L27.4 13A0.6 0.6 0 0 1 28 13.6Z"/></svg>Starlatch</a>
   <label class="pagepick">現在這組<select id="profiles" disabled aria-label="現在這組按鍵"></select></label>
   <span class="gap"></span>
   <span id="save-status" role="status"></span>
@@ -77,7 +78,7 @@
 <section data-view="computer" aria-labelledby="computer-title">
   <h2 id="computer-title" tabindex="-1">電腦與引擎</h2>
   <div class="card"><h3>開機自動啟動</h3><label class="check"><input id="autostart" type="checkbox" role="switch" aria-describedby="autostart-status">登入電腦後自動準備好按鍵</label><p id="autostart-status" role="status">正在確認目前狀態…</p></div>
-  <div class="card"><h3>視窗與背景執行</h3><p id="running-note" role="status"></p><label class="field">按下視窗的 X 時<select id="on-close"><option value="ask">先問我</option><option value="keep">縮到右下角繼續執行</option><option value="quit">完全結束</option></select></label><p>要再打開視窗，點兩下右下角的 MasterHub 圖示。</p><div class="row-buttons"><button data-do="quit"></button></div></div>
+  <div class="card"><h3>視窗與背景執行</h3><p id="running-note" role="status"></p><label class="field">按下視窗的 X 時<select id="on-close"><option value="ask">先問我</option><option value="keep">縮到右下角繼續執行</option><option value="quit">完全結束</option></select></label><p>要再打開視窗，點兩下右下角的 Starlatch 圖示。</p><div class="row-buttons"><button data-do="quit"></button></div></div>
   <div class="card"><h3>編輯保護</h3><label class="check"><input id="preview" type="checkbox" role="switch">真的按下按鍵時，先不執行動作</label><p>適合一邊改設定、一邊按裝置確認位置。改完記得關掉。</p></div>
   <div class="card"><h3>和裝置的連線</h3><p id="tray-modules">正在確認模組…</p><p id="tray-official" role="status"></p><div class="row-buttons"><button id="reload">重新連線</button></div></div>
   <div class="card"><h3>引擎測試</h3><p id="test-note"></p><div class="row-buttons"><button id="test">送一次給虛擬引擎</button></div><p id="result" class="lines" role="status"></p></div>
@@ -93,7 +94,7 @@
 
 <section data-view="about" aria-labelledby="about-title">
   <h2 id="about-title" tabindex="-1">關於</h2><p id="about-version"></p>
-  <p>MasterHub 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。</p>
+  <p>Starlatch 是社群自己做的開放原始碼軟體，和 Cooler Master 沒有關係。程式以 MIT 或 Apache-2.0 授權。</p>
   <p>裝置外觀圖和所有圖示都是本專案自己畫的，邏輯接點位置取自 cmh-sdk（MIT）。</p>
   <details class="card"><summary>完整授權聲明</summary><pre id="notice-text">正在讀取…</pre></details>
 </section>

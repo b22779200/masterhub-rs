@@ -42,7 +42,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 | `GET /api/language` | `{chosen, system, languages:[{code,name}], texts}`；`chosen` 是 `auto` 或使用者選的語言，`texts` 是目前語言的全部文字，沒翻到的已補上英文 |
 | `GET /api/language/<code>` | 某一種語言的 `texts`，只看不選；沒有這種語言時回傳 `404` |
 | `PUT /api/language` | `{"language":"de"}` 或 `{"language":"auto"}`。立刻換掉引擎、系統匣與裝置圖的語言，程式自己取的按鍵名稱一起換，使用者取的不動；存在設定檔旁的 `language.json` |
-| `GET /api/window` | `{"on_close":"ask"}`：按下 MasterHub 視窗的 X 時要做什麼。`ask` 先問、`keep` 只關視窗、`quit` 連引擎一起結束 |
+| `GET /api/window` | `{"on_close":"ask"}`：按下 Starlatch 視窗的 X 時要做什麼。`ask` 先問、`keep` 只關視窗、`quit` 連引擎一起結束 |
 | `PUT /api/window` | 同樣的內容，存在設定檔旁的 `window.json`；其他值回傳 `400` |
 | `GET /api/config` | 完整 `AppConfig` |
 | `PUT /api/config` | 接受完整 `AppConfig`，原子存檔並熱更新 dispatcher，保留編輯保護模式與自動切換的手動退回目標；回傳含新 revision 的設定 |

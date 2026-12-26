@@ -186,14 +186,23 @@ mod native {
         }
     }
 
-    /// The icon of the program, or the usual one if it has none. Windows owns both.
+    /// The icon of the program, or the usual one if it has none. Windows owns both. In the size of
+    /// the place beside the clock: `LoadIconW` gives the large one, which would be scaled down.
     fn icon() -> HICON {
         // SAFETY: Resource 1 of this program, by number; a missing one is an error only.
         unsafe {
             GetModuleHandleW(None)
                 .and_then(|own| {
-                    LoadIconW(Some(own.into()), PCWSTR(std::ptr::without_provenance(1)))
+                    LoadImageW(
+                        Some(own.into()),
+                        PCWSTR(std::ptr::without_provenance(1)),
+                        IMAGE_ICON,
+                        GetSystemMetrics(SM_CXSMICON),
+                        GetSystemMetrics(SM_CYSMICON),
+                        LR_SHARED,
+                    )
                 })
+                .map(|image| HICON(image.0))
                 .or_else(|_| LoadIconW(None, IDI_APPLICATION))
                 .unwrap_or_default()
         }

@@ -1,5 +1,5 @@
 name: Bug Report / 問題回報
-description: Report a bug in masterhub-rs (with privacy-scrubbed diagnostics).
+description: Report a bug in Starlatch (with privacy-scrubbed diagnostics).
 labels: ["bug"]
 body:
   - type: markdown
@@ -39,7 +39,7 @@ body:
     id: environment
     attributes:
       label: 作業系統與版本 / OS & Version
-      placeholder: "Windows 11 24H2 x64 / masterhub-rs commit or release tag"
+      placeholder: "Windows 11 24H2 x64 / Starlatch commit or release tag"
     validations:
       required: true
   - type: textarea

@@ -39,7 +39,7 @@ pub(crate) fn status(summary: &StatusSummary) -> String {
 }
 
 pub(crate) fn tooltip(summary: &StatusSummary) -> String {
-    let mut text = format!("masterhub-rs: {}", status(summary));
+    let mut text = format!("Starlatch: {}", status(summary));
     if summary.official_software_running && !summary.is_shutting_down {
         text += tr_in(summary.language, "，官方軟體也在執行");
     }

@@ -81,7 +81,7 @@ mod native {
 
     /// Says something before there is a window. With `ask`, tells whether the answer was OK.
     pub fn say(text: &str, ask: bool) -> bool {
-        let (text, title) = (HSTRING::from(text), HSTRING::from("MasterHub"));
+        let (text, title) = (HSTRING::from(text), HSTRING::from("Starlatch"));
         let kind = if ask {
             MB_OKCANCEL | MB_ICONINFORMATION
         } else {

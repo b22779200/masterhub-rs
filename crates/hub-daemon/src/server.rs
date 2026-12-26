@@ -2006,6 +2006,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
             "text/css; charset=utf-8",
             include_bytes!("../../../app/app.css"),
         ),
+        "/logo.svg" => ("image/svg+xml", include_bytes!("../../../app/logo.svg")),
         "/lang.js" => (SCRIPT, include_bytes!("../../../app/lang.js")),
         "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
         "/device-spec.json" => (
@@ -2233,11 +2234,11 @@ fn claim_instance(name: &str) -> Result<SingleInstanceGuard, &'static str> {
     SingleInstanceGuard::acquire_named(name).map_err(|error| {
         hub_lang::tr(match error {
             InstanceError::AlreadyRunning => {
-                "MasterHub 已經在執行，這次不再多開一份，以免兩份程式同時控制裝置。\
+                "Starlatch 已經在執行，這次不再多開一份，以免兩份程式同時控制裝置。\
              請使用原本那一份；想重新啟動，請先結束它。"
             }
             InstanceError::InvalidName | InstanceError::Unavailable => {
-                "無法確認 MasterHub 是否已經在執行，為了保護裝置先不啟動。請重新登入電腦後再試。"
+                "無法確認 Starlatch 是否已經在執行，為了保護裝置先不啟動。請重新登入電腦後再試。"
             }
         })
     })

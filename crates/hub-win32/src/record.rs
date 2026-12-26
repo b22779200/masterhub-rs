@@ -276,7 +276,7 @@ mod windows_side {
             let window = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 CLASS,
-                &windows::core::HSTRING::from(hub_lang::tr("MasterHub 正在錄製")),
+                &windows::core::HSTRING::from(hub_lang::tr("Starlatch 正在錄製")),
                 WS_POPUP,
                 left,
                 0,

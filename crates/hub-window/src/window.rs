@@ -90,14 +90,19 @@ pub fn run(engine: Engine) {
     let events = events.build();
     let own = engine::base().map(|base| base.join("window"));
     let places = own.as_ref().map(|own| own.join("window.json"));
-    let icon = || Icon::from_resource(1, None).ok();
+    // The title takes the small icon and the taskbar the large one, each drawn for its size.
+    let scale = events.primary_monitor().map_or(1.0, |m| m.scale_factor());
+    let icon = |side: f64| {
+        let side = (side * scale).round() as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(side, side))).ok()
+    };
     let mut builder = WindowBuilder::new()
-        .with_title("MasterHub")
+        .with_title("Starlatch")
         .with_theme(Some(Theme::Dark))
         .with_background_color(DARK)
         .with_min_inner_size(SMALLEST)
-        .with_window_icon(icon())
-        .with_taskbar_icon(icon())
+        .with_window_icon(icon(16.0))
+        .with_taskbar_icon(icon(32.0))
         // The page has its own, for the modules and for pictures.
         .with_drag_and_drop(false)
         .with_window_classname(console_window::class(engine.port));
@@ -230,7 +235,7 @@ fn first_time(engine: Engine) -> Result<(), engine::Trouble> {
         return Ok(());
     }
     let text = [
-        hub_lang::tr("第一次使用。MasterHub 會把 15 鍵螢幕和螢幕旋鈕切到由電腦控制，並送出圖示、燈光和亮度。"),
+        hub_lang::tr("第一次使用。Starlatch 會把 15 鍵螢幕和螢幕旋鈕切到由電腦控制，並送出圖示、燈光和亮度。"),
         hub_lang::tr("畫面會先黑一下，這是正常的。不會更新韌體，也不會永久改寫裝置；結束時會還給裝置自己。"),
         hub_lang::tr("請先關掉原廠軟體。"),
     ];

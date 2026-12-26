@@ -83,4 +83,4 @@ jobs:
         run: |
           # A version with a hyphen, such as v0.1.0-preview.1, is not a finished one.
           case "$RELEASE_TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release create "$RELEASE_TAG" dist/MasterHub-Setup-x64.exe dist/masterhub-rs-windows-x64.zip dist/SHA256SUMS.txt --verify-tag --generate-notes "$kind"
+          gh release create "$RELEASE_TAG" dist/MasterHub-Setup-x64.exe dist/masterhub-rs-windows-x64.zip dist/SHA256SUMS.txt --verify-tag --title "Starlatch ${RELEASE_TAG#v}" --generate-notes "$kind"

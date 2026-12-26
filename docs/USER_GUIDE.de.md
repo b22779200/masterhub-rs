@@ -1,4 +1,4 @@
-# MasterHub: Schnellstart
+# Starlatch: Schnellstart
 
 [繁體中文](USER_GUIDE.md) · [English](USER_GUIDE.en.md) · [简体中文](USER_GUIDE.zh-Hans.md) · [日本語](USER_GUIDE.ja.md) · Deutsch
 
@@ -6,7 +6,7 @@ Du brauchst weder die Hardware noch Entwicklerwerkzeuge. Lerne das Programm zuer
 
 ## In drei Schritten starten
 
-**Am einfachsten**: Lade `MasterHub-Setup-x64.exe` von den [Releases](https://github.com/b22779200/masterhub-rs/releases) herunter, schließe die Originalsoftware und doppelklicke darauf. Es wird nur für den aktuellen Benutzer installiert und braucht keine Administratorrechte. Zum Aktualisieren installierst du die neue Version genauso; deine Einstellungen bleiben. Zum Entfernen wählst du in Windows unter „Einstellungen → Apps“ „MasterHub (masterhub-rs)“. Die Einstellungen bleiben in `%LOCALAPPDATA%\masterhub-rs`. Das Programm ist nicht signiert; Windows oder dein Virenschutz fragt vielleicht nach.
+**Am einfachsten**: Lade `MasterHub-Setup-x64.exe` von den [Releases](https://github.com/b22779200/masterhub-rs/releases) herunter, schließe die Originalsoftware und doppelklicke darauf. Es wird nur für den aktuellen Benutzer installiert und braucht keine Administratorrechte. Zum Aktualisieren installierst du die neue Version genauso; deine Einstellungen bleiben. Zum Entfernen wählst du in Windows unter „Einstellungen → Apps“ „Starlatch“. Die Einstellungen bleiben in `%LOCALAPPDATA%\masterhub-rs`. Das Programm ist nicht signiert; Windows oder dein Virenschutz fragt vielleicht nach.
 
 Ohne Installation oder zum Ausprobieren mit virtuellen Modulen nimm die portable Version:
 
@@ -17,7 +17,7 @@ Ohne Installation oder zum Ausprobieren mit virtuellen Modulen nimm die portable
    Get-Content .\SHA256SUMS.txt
    ```
 
-2. Mit Gerät: Schließe die Originalsoftware und doppelklicke auf „Start MasterHub.cmd“. Ohne Gerät: „Try without a device.cmd“. Das Programm läuft mit normalen Rechten und öffnet das MasterHub-Fenster, sobald es bereit ist (ohne WebView2 den Browser), meist nach wenigen Sekunden, höchstens nach 30. Es ist nicht signiert; Windows fragt beim ersten Mal vielleicht nach. Einstellungen einer Testversion werden beim ersten Start kopiert, die Originale bleiben unverändert.
+2. Mit Gerät: Schließe die Originalsoftware und doppelklicke auf „Start MasterHub.cmd“. Ohne Gerät: „Try without a device.cmd“. Das Programm läuft mit normalen Rechten und öffnet das Starlatch-Fenster, sobald es bereit ist (ohne WebView2 den Browser), meist nach wenigen Sekunden, höchstens nach 30. Es ist nicht signiert; Windows fragt beim ersten Mal vielleicht nach. Einstellungen einer Testversion werden beim ersten Start kopiert, die Originale bleiben unverändert.
 
    Die Demo lässt sich auch aus PowerShell starten:
 
@@ -37,7 +37,7 @@ Beim Start aus PowerShell gibt es das Symbol mit `-Tray`:
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 ```
 
-Pro Anmeldung läuft nur ein MasterHub. Ein erneuter Start öffnet die vorhandene Konsole. Für einen anderen Modus wähle zuerst „Ganz beenden“ im Infobereich. Ohne Symbol nimm den angezeigten Befehl `taskkill /PID <PID>` mit der Nummer dieses Laufs. Das ist ein normales Ende: Einstellungen sind gespeichert, gehaltene Tasten werden losgelassen, die Module steuern sich wieder selbst. Hänge kein `/F` an; das erzwingt das Ende und ist nur für den Notfall.
+Pro Anmeldung läuft nur ein Starlatch. Ein erneuter Start öffnet die vorhandene Konsole. Für einen anderen Modus wähle zuerst „Ganz beenden“ im Infobereich. Ohne Symbol nimm den angezeigten Befehl `taskkill /PID <PID>` mit der Nummer dieses Laufs. Das ist ein normales Ende: Einstellungen sind gespeichert, gehaltene Tasten werden losgelassen, die Module steuern sich wieder selbst. Hänge kein `/F` an; das erzwingt das Ende und ist nur für den Notfall.
 
 ## Das Fenster
 
@@ -133,12 +133,12 @@ Schlägt eine Aktion fehl, blinkt die Taste zwei Sekunden rot und die Seite nenn
 
 Klicke auf einen Drehknopf oder Regler und wähle unter „Licht“:
 
-- **Nicht festlegen**: MasterHub lässt das Licht in Ruhe. Es leuchtet, wie das Modul will, nach dem Einstecken meist im Regenbogen.
+- **Nicht festlegen**: Starlatch lässt das Licht in Ruhe. Es leuchtet, wie das Modul will, nach dem Einstecken meist im Regenbogen.
 - **Eine feste Farbe, Atmen**: Farbe wählen oder im letzten Feld selbst mischen.
 - **Langsamer Farbwechsel, Regenbogen**: Das Modul wechselt die Farben selbst.
 - **Aus**.
 
-Jeder Tastensatz kann eigenes Licht haben, oder ein ganzes Modul ist gleich. Nichts davon wird im Modul gespeichert; MasterHub stellt es beim Anschließen neu ein. Nach dem Beenden bleibt der letzte Stand, bis du neu einsteckst.
+Jeder Tastensatz kann eigenes Licht haben, oder ein ganzes Modul ist gleich. Nichts davon wird im Modul gespeichert; Starlatch stellt es beim Anschließen neu ein. Nach dem Beenden bleibt der letzte Stand, bis du neu einsteckst.
 
 ### Schieberegler
 
@@ -232,7 +232,7 @@ Jeder Stil hat eigene Symbole für 33 Aktionen. Andere Symbole aus der Liste wer
 - Videos dauern bis 30 Sekunden, haben keinen Ton und wiederholen sich. Wähle 10, 15 oder 20 Bilder pro Sekunde; 15 reichen meist, mehr belastet den Computer stärker. Bei längeren Videos wählst du den Anfang.
 - Was der Browser nicht lesen kann (WMV, AVI und andere), wandelt Windows um: die ersten 5 Minuten, Dateien bis 1 GB; Zwischendateien werden danach gelöscht. Fehlt Windows der Decoder, geht es nicht, und die Seite sagt es.
 - Jedes Display hat nur 72 × 72 Punkte, und die Lücken verdecken etwas; kleine Schrift ist schwer lesbar.
-- Der Computer sendet ständig, daher stoppt das Video im Energiesparmodus oder wenn MasterHub endet. Viele Stunden Dauerbetrieb sind nicht getestet.
+- Der Computer sendet ständig, daher stoppt das Video im Energiesparmodus oder wenn Starlatch endet. Viele Stunden Dauerbetrieb sind nicht getestet.
 - Wird das Modul später gedreht, wähle die Datei neu.
 - Mit „Bearbeitungsschutz“ oder Pause holen Tasten die Symbole nicht zurück; drücke „Zurück zu den Symbolen“ auf der Seite.
 
@@ -291,7 +291,7 @@ Unter „Erweitert → Teilen und sichern“:
 
 ## Mit Windows starten
 
-Schalte „Tasten nach der Anmeldung automatisch bereitmachen“ unter „Erweitert → Computer und Engine“ ein. Ab der nächsten Anmeldung startet MasterHub im echten Modus im Hintergrund, ohne schwarzes Fenster; bedient und beendet wird es über das Symbol im Infobereich. Das ist anfangs aus und braucht keine Administratorrechte.
+Schalte „Tasten nach der Anmeldung automatisch bereitmachen“ unter „Erweitert → Computer und Engine“ ein. Ab der nächsten Anmeldung startet Starlatch im echten Modus im Hintergrund, ohne schwarzes Fenster; bedient und beendet wird es über das Symbol im Infobereich. Das ist anfangs aus und braucht keine Administratorrechte.
 
 Nach einem Update oder Verschieben des Ordners wirst du gebeten, es neu einzuschalten. Schaltest du es im Task-Manager aus, meldet Windows das nicht, und die Konsole zeigt es weiter als eingeschaltet.
 
@@ -309,7 +309,7 @@ Ein Import fügt Tastensätze hinzu. Gleichnamige werden umbenannt, deine bleibe
 
 Du siehst Name, Zahl der Aktionen, verlangte Rechte und ob es riskant ist. Das gilt für Plugins, die das Netzwerk nutzen, Programme starten oder Dateien lesen oder schreiben. Falsches Format, Zugriff auf andere Ordner und verschwiegene Risiken werden blockiert.
 
-Geprüft wird nur der Text. Nichts wird geladen, installiert oder ausgeführt, und MasterHub kann noch keine Plugins ausführen. Das Manifest stammt vom Autor, daher **macht eine bestandene Prüfung ein Plugin nicht sicher**. Nutze nur Quellen, denen du vertraust.
+Geprüft wird nur der Text. Nichts wird geladen, installiert oder ausgeführt, und Starlatch kann noch keine Plugins ausführen. Das Manifest stammt vom Autor, daher **macht eine bestandene Prüfung ein Plugin nicht sicher**. Nutze nur Quellen, denen du vertraust.
 
 ## OBS auf diesem Computer
 
@@ -327,19 +327,19 @@ Das Passwort liegt in der Anmeldeinformationsverwaltung dieses Windows-Kontos, g
 2. Drücke unter „Erweitert → Verbundene Dienste“ bei „Streamlabs-Verbindung auf diesem Computer“ auf „Speichern und verbinden“. Meist ist kein Token nötig.
 3. Steht die Verbindung, gib einer Taste eine Streamlabs-Aktion: Szene, Stream, Aufnahme oder Stumm. Namen müssen genau wie in Streamlabs sein.
 
-Wird Streamlabs später geöffnet oder zwischendurch geschlossen, versucht MasterHub es alle 10 Sekunden erneut. „Trennen“ beendet das.
+Wird Streamlabs später geöffnet oder zwischendurch geschlossen, versucht Starlatch es alle 10 Sekunden erneut. „Trennen“ beendet das.
 
 ## Discord auf diesem Computer
 
 Discord schränkt die Sprachsteuerung stark ein. Lies das zuerst:
 
-- Du brauchst die ID einer Anwendung, die du auf der Discord-Entwicklerseite angelegt hast, und ein Token mit `rpc`, `rpc.voice.read` und `rpc.voice.write`. MasterHub besorgt das Token nicht für dich.
+- Du brauchst die ID einer Anwendung, die du auf der Discord-Entwicklerseite angelegt hast, und ein Token mit `rpc`, `rpc.voice.read` und `rpc.voice.write`. Starlatch besorgt das Token nicht für dich.
 - Nur von Discord zugelassene Partner dürfen das allen anbieten. Jede andere Anwendung geht nur für Konten auf ihrer Testerliste.
 - Token laufen ab. Dann meldet die Konsole, dass Discord es nicht akzeptiert, und du speicherst ein neues.
 
 Trage beides unter „Erweitert → Verbundene Dienste“ bei „Discord-Sprachverbindung“ ein und drücke „Speichern und verbinden“. Danach können Tasten Mikrofon und Ton stummschalten und den Sprachmodus wechseln.
 
-**Ohne Token:** Lege in Discord unter „Benutzereinstellungen → Tastenkürzel“ ein Kürzel fest und gib in MasterHub einer Taste „Eigenes Tastenkürzel“ mit demselben Kürzel. Dafür ist keine Verbindung nötig.
+**Ohne Token:** Lege in Discord unter „Benutzereinstellungen → Tastenkürzel“ ein Kürzel fest und gib in Starlatch einer Taste „Eigenes Tastenkürzel“ mit demselben Kürzel. Dafür ist keine Verbindung nötig.
 
 Beide Verbindungen nutzen nur Programme auf diesem Computer. Token liegen in der Anmeldeinformationsverwaltung, nie in Profil oder Export, und werden nicht wieder angezeigt. Beides wurde mit simulierten Programmen getestet, noch nicht mit dem echten Discord und Streamlabs; Berichte ohne persönliche Daten sind willkommen.
 
@@ -369,11 +369,11 @@ Ohne Skript startest du in PowerShell im entpackten Ordner so und öffnest den B
 .\hub-daemon.exe --serve --mode virtual --port 17890
 ```
 
-Fehler stehen in diesem Fenster. `Strg+C` beendet es; Schließen des Fensters beendet auch die Engine. Läuft MasterHub schon, erklärt das die zweite Kopie und endet. Die Dateien sind noch nicht signiert. Fragt Windows nach, prüfe zuerst Quelle und Hash; ein Hash ersetzt keine vertrauenswürdige Quelle.
+Fehler stehen in diesem Fenster. `Strg+C` beendet es; Schließen des Fensters beendet auch die Engine. Läuft Starlatch schon, erklärt das die zweite Kopie und endet. Die Dateien sind noch nicht signiert. Fragt Windows nach, prüfe zuerst Quelle und Hash; ein Hash ersetzt keine vertrauenswürdige Quelle.
 
 ## Mehr
 
-Für den Alltag musst du die Bestandteile von MasterHub nicht kennen. Falls du neugierig bist:
+Für den Alltag musst du die Bestandteile von Starlatch nicht kennen. Falls du neugierig bist:
 
 - [Alle Bestandteile](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
 - [`hub-probe`, Hardwaredaten aufzeichnen](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md): ein Werkzeug für die Kommandozeile, nicht in der portablen Version

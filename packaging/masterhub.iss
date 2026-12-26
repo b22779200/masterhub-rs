@@ -12,18 +12,19 @@
 [Setup]
 ; Never change this: Windows knows the program by it, and an update finds the version before.
 AppId={{6F0B0B52-5C0E-4B0B-9C53-7A1D2F1C8E41}
-AppName=MasterHub
+AppName=Starlatch
 AppVersion={#AppVersion}
-AppVerName=MasterHub (masterhub-rs) {#AppVersion}
+AppVerName=Starlatch {#AppVersion}
 AppPublisher=masterhub-rs contributors
 AppPublisherURL=https://github.com/b22779200/masterhub-rs
 AppSupportURL=https://github.com/b22779200/masterhub-rs/issues
 AppUpdatesURL=https://github.com/b22779200/masterhub-rs/releases
-; The vendor's software is called MasterHUB, so this has to look different in the list.
-UninstallDisplayName=MasterHub (masterhub-rs)
+UninstallDisplayName=Starlatch
 UninstallDisplayIcon={app}\{#Window}
 VersionInfoVersion={#FileVersion}
 PrivilegesRequired=lowest
+; The folder keeps the name it had before the program was called Starlatch: pinned icons and starting
+; with Windows point into it.
 DefaultDirName={localappdata}\Programs\MasterHub
 DirExistsWarning=no
 DisableProgramGroupPage=yes
@@ -46,11 +47,11 @@ Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [CustomMessages]
-en.StillRuns=MasterHub is still running. Choose “Quit completely” from its icon beside the clock, then try again.
-zhtw.StillRuns=MasterHub 還在執行。請從右下角的圖示選「完全結束」，再試一次。
-zhcn.StillRuns=MasterHub 还在运行。请从右下角的图标选“完全结束”，再试一次。
-ja.StillRuns=MasterHub がまだ動作しています。右下のアイコンから「完全に終了」を選び、もう一度お試しください。
-de.StillRuns=MasterHub läuft noch. Wähle „Ganz beenden“ beim Symbol neben der Uhr und versuche es noch einmal.
+en.StillRuns=Starlatch is still running. Choose “Quit completely” from its icon beside the clock, then try again.
+zhtw.StillRuns=Starlatch 還在執行。請從右下角的圖示選「完全結束」，再試一次。
+zhcn.StillRuns=Starlatch 还在运行。请从右下角的图标选“完全结束”，再试一次。
+ja.StillRuns=Starlatch がまだ動作しています。右下のアイコンから「完全に終了」を選び、もう一度お試しください。
+de.StillRuns=Starlatch läuft noch. Wähle „Ganz beenden“ beim Symbol neben der Uhr und versuche es noch einmal.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -70,17 +71,20 @@ Type: files; Name: "{app}\開始使用.cmd"
 Type: files; Name: "{app}\沒有裝置先試用.cmd"
 Type: files; Name: "{app}\Start MasterHub.cmd"
 Type: files; Name: "{app}\Try without a device.cmd"
-Type: files; Name: "{userprograms}\MasterHub 控制台.lnk"
+; The icons were called MasterHub before. The one of the vendor may have the same name, so only ours.
+Type: files; Name: "{userprograms}\MasterHub 控制台.lnk"; Check: OpensThis('{userprograms}\MasterHub 控制台.lnk')
+Type: files; Name: "{userprograms}\MasterHub.lnk"; Check: OpensThis('{userprograms}\MasterHub.lnk')
+Type: files; Name: "{userdesktop}\MasterHub.lnk"; Check: OpensThis('{userdesktop}\MasterHub.lnk'); Tasks: desktopicon
 
 [Files]
 Source: "{#Stage}\*"; Excludes: "*.cmd"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\MasterHub"; Filename: "{app}\{#Window}"
-Name: "{userdesktop}\MasterHub"; Filename: "{app}\{#Window}"; Tasks: desktopicon
+Name: "{userprograms}\Starlatch"; Filename: "{app}\{#Window}"
+Name: "{userdesktop}\Starlatch"; Filename: "{app}\{#Window}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#Window}"; Description: "{cm:LaunchProgram,MasterHub}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Window}"; Description: "{cm:LaunchProgram,Starlatch}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
@@ -95,6 +99,26 @@ begin
   Result := Exec(Program_, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
   { It does not answer any more, but the program may need a moment to be gone. }
   if Result then Sleep(1500);
+end;
+
+{ Whether an icon opens something in the folder of this installation. It is read from a copy, because
+  WScript.Shell cannot open a Chinese file name on a Windows of another language. }
+function OpensThis(const Icon: String): Boolean;
+var
+  Shell: Variant;
+  Copied, Folder, Target: String;
+begin
+  Result := False;
+  Copied := ExpandConstant('{tmp}\icon.lnk');
+  if not FileExists(ExpandConstant(Icon)) or not FileCopy(ExpandConstant(Icon), Copied, False) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Folder := ExpandConstant('{app}\');
+    Target := Shell.CreateShortcut(Copied).TargetPath;
+    Result := CompareText(Copy(Target, 1, Length(Folder)), Folder) = 0;
+  except
+    { It stays, which does no harm. }
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

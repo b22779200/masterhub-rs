@@ -6,8 +6,8 @@ fn main() {
         let mut resource = winresource::WindowsResource::new();
         resource
             .set_icon_with_id("../../packaging/masterhub.ico", "1")
-            .set("ProductName", "MasterHub")
-            .set("FileDescription", "MasterHub engine")
+            .set("ProductName", "Starlatch")
+            .set("FileDescription", "Starlatch engine")
             .set(
                 "LegalCopyright",
                 "masterhub-rs contributors, MIT OR Apache-2.0",

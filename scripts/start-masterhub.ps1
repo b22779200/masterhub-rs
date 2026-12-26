@@ -26,7 +26,7 @@ if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
 
 function Open-Console([string]$Url) {
     if ($NoBrowser) { return }
-    # The window of MasterHub, or the browser in a folder without it.
+    # The window of Starlatch, or the browser in a folder without it.
     $window = Join-Path $root 'masterhub-window.exe'
     if (Test-Path -LiteralPath $window -PathType Leaf) {
         $windowArgs = @('--port', ([Uri]$Url).Port)
@@ -68,7 +68,7 @@ if (-not $AllowMultipleInstances -and @(Get-Engine).Count -gt 0) {
         Start-Sleep -Milliseconds 300
     } while (@(Get-Engine).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
     if ($console) {
-        Write-Host (T 'MasterHub 已經在執行，直接開啟原本的控制台：{0}' $console.Url)
+        Write-Host (T 'Starlatch 已經在執行，直接開啟原本的控制台：{0}' $console.Url)
         if ($console.Mode -ne $Mode) {
             Write-Host (T '目前是「{0}」。要改用「{1}」，請先結束它，再執行一次。' $modeNames[$console.Mode] $modeNames[$Mode])
         }
@@ -77,7 +77,7 @@ if (-not $AllowMultipleInstances -and @(Get-Engine).Count -gt 0) {
         exit 0
     }
     if (@(Get-Engine).Count -gt 0) {
-        throw (T 'MasterHub 已經在執行，但控制台沒有回應。請從系統匣圖示選「完全結束」，或重新登入電腦後再試。')
+        throw (T 'Starlatch 已經在執行，但控制台沒有回應。請從系統匣圖示選「完全結束」，或重新登入電腦後再試。')
     }
 }
 
@@ -121,7 +121,7 @@ try {
     if (-not $daemon.HasExited) { $daemon.Kill() }
     throw
 }
-Write-Host (T 'MasterHub 已準備好：{0}（{1}，PID {2}）' $url $modeNames[$Mode] $daemon.Id)
+Write-Host (T 'Starlatch 已準備好：{0}（{1}，PID {2}）' $url $modeNames[$Mode] $daemon.Id)
 Write-Host (T '設定資料夾：{0}' $data)
 Write-Host (T '結束方式：系統匣圖示選「完全結束」；沒有圖示時執行 taskkill /PID {0}' $daemon.Id)
 Open-Console $url

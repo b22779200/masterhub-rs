@@ -68,7 +68,7 @@ impl Engine {
 
     fn start(self) -> Result<Child, Trouble> {
         let missing =
-            || Trouble(hub_lang::tr("找不到 hub-daemon.exe，請重新安裝 MasterHub。").into());
+            || Trouble(hub_lang::tr("找不到 hub-daemon.exe，請重新安裝 Starlatch。").into());
         let own = std::env::current_exe().map_err(|_| missing())?;
         let folder = self.folder().ok_or_else(missing)?;
         std::fs::create_dir_all(&folder)
@@ -99,7 +99,7 @@ impl Engine {
             }
             if matches!(child.try_wait(), Ok(Some(_))) {
                 // It refuses a second one in the same session, whatever its port.
-                return Err(Trouble(hub_lang::tr("MasterHub 沒有啟動成功。可能已經有另一份在執行：請從右下角圖示選「完全結束」，再打開一次。").into()));
+                return Err(Trouble(hub_lang::tr("Starlatch 沒有啟動成功。可能已經有另一份在執行：請從右下角圖示選「完全結束」，再打開一次。").into()));
             }
             std::thread::sleep(Duration::from_millis(150));
         }
