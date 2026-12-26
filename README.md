@@ -125,7 +125,7 @@ All six modules are supported. This was tried on real modules on 25 and 26 Decem
 
 > [!IMPORTANT]
 > - **The part that talks to the modules was rewritten afterwards**: preview 4 has new code for listing, reading and writing devices, and it has not been tested on hardware since. The table above is from before that.
-> - What previews 2 to 6 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
+> - What previews 2 to 7 added (board builder, icon styles, several AI accounts, several dial views, USB port mark) was tried only with simulated modules.
 > - Discord and Streamlabs were tested only against simulated programs, not the real ones.
 > - Temperature and load of the graphics card work only with NVIDIA. A real sign-out or shutdown of Windows, and the brightness of a built-in laptop screen, are not confirmed either.
 >
