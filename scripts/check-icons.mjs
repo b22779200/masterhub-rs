@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { ICONS } from '../app/icons.js';
 import { KEY_STYLES, keyArt } from '../app/key-art.js';
+import { DIAL_SKINS, dialArt, valueBack, AI_MARKS, aiMark } from '../app/dial-art.js';
 
 const names = `moon arrow-left-right repeat chevron-right chevron-left chevrons-left mic mic-off volume-2
 volume-x volume-1 play pause skip-forward skip-back headphones globe app-window keyboard copy
@@ -27,8 +28,8 @@ key-set board-builder usb-port light-ring video-wall temperature processor memor
 ai-limits limit-reset accounts-compare language icon-style`.split(/\s+/);
 assert.equal(names.length,153);
 assert.deepEqual(Object.keys(ICONS).sort(), [...names].sort());
-assert.equal(KEY_STYLES.length,10);
-assert.equal(new Set(KEY_STYLES.map(s => s.id)).size,10);
+assert.equal(KEY_STYLES.length,20);
+assert.equal(new Set(KEY_STYLES.map(s => s.id)).size,20);
 for (const svg of Object.values(ICONS)) assert.match(svg,/^(?:<path d="[MmZzLlHhVvCcSsQqTtAa0-9 .,\-]+"\/>)+$/);
 const [browser, out] = process.argv.slice(2);
 assert(browser, 'Pass a Chromium executable path');
@@ -103,6 +104,57 @@ async function sheet(style, entries, save) {
   return {errors,png:save?canvas.toDataURL().split(',')[1]:null};
 }
 
+function screens() {
+  assert.deepEqual(Object.keys(DIAL_SKINS).sort(), KEY_STYLES.map(s=>s.id).sort());
+  assert.deepEqual(Object.keys(AI_MARKS).sort(), ['antigravity','claude','codex']);
+  const samples = [];
+  for (const style of ['plain', ...Object.keys(DIAL_SKINS)]) {
+    const {ink,soft} = DIAL_SKINS[style] ?? {ink:'#f4f1ec',soft:'#b4b0bd'};
+    for (const kind of ['gauge','open','key']) {
+      const size = kind==='key'?72:240, uid = 'screen-'+samples.length;
+      const base = style==='plain'?{defs:'',back:'<rect width="100%" height="100%" fill="#111015"/>'}
+        : size===72?valueBack({style,uid}):dialArt({style,kind,uid});
+      for (const service of ['', ...Object.keys(AI_MARKS)]) {
+        const mark = service?aiMark({service,style,size,uid}):{defs:'',back:''};
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><defs>${base.defs}${mark.defs}</defs>${base.back}${mark.back}</svg>`;
+        assert.doesNotMatch(svg,/<(?:text|filter|image|foreignObject|script|use|animate)|href=|NaN|undefined/i);
+        for (const [,id] of svg.matchAll(/\bid="([^"]+)"/g)) assert.ok(id.startsWith(uid));
+        samples.push({name:[style,kind,service].join('/'),size,ink,soft,svg});
+      }
+    }
+  }
+  return samples;
+}
+
+// Test rasterized output including compositing, gradients and antialiasing.
+async function contrast(samples) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d',{willReadFrequently:true});
+  const linear = Array.from({length:256},(_,i)=>i<=10?i/3294.6:((i/255+.055)/1.055)**2.4);
+  const luminance = (r,g,b)=>.2126*linear[r]+.7152*linear[g]+.0722*linear[b];
+  const color = hex=>luminance(...hex.slice(1).match(/../g).map(s=>parseInt(s,16)));
+  const ratio = (a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  let main=Infinity, secondary=Infinity;
+  for (const {name,size,ink,soft,svg} of samples) {
+    canvas.width=canvas.height=size;
+    const image = new Image();
+    image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    await image.decode();
+    ctx.drawImage(image,0,0);
+    const bytes=ctx.getImageData(0,0,size,size).data, a=color(ink), b=color(soft);
+    const dx=size===72?4:26, dy=size===72?4:28;
+    for(let y=dy;y<size-dy;y++) for(let x=dx;x<size-dx;x++) {
+      if(size===240 && (x+.5-120)**2+(y+.5-120)**2>=118**2) continue;
+      const k=(y*size+x)*4, bg=luminance(bytes[k],bytes[k+1],bytes[k+2]);
+      const m=ratio(a,bg), s=ratio(b,bg);
+      if(!bytes[k+3] || m<7 || s<4.5) throw Error(`${name} (${x},${y}) ink=${m} soft=${s}`);
+      main=Math.min(main,m);
+      secondary=Math.min(secondary,s);
+    }
+  }
+  return `${samples.length} screens, minimum ink ${main.toFixed(2)}, soft ${secondary.toFixed(2)}`;
+}
+
 const profile = mkdtempSync(join(tmpdir(),'check-icons-'));
 const proc = spawn(browser,['--headless=new','--no-first-run','--disable-sync','--disable-extensions',
   '--disable-background-networking','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],
@@ -120,14 +172,18 @@ try {
   const ws = new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
   await once(ws,'open');
   let id = 0;
-  for (const style of ['ui','plain',...KEY_STYLES.map(s=>s.id)]) {
-    const entries = names.map(name=>[name,sample(style,name)]);
-    const expression = `(${sheet})(${JSON.stringify(style)},${JSON.stringify(entries)},${!!out})`;
+  async function evaluate(expression) {
     ws.send(JSON.stringify({id:++id,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));
     let reply;
     do { reply = JSON.parse((await once(ws,'message'))[0].data); } while (reply.id!==id);
     if (reply.error || reply.result.exceptionDetails) throw Error(JSON.stringify(reply));
-    const {errors,png} = reply.result.result.value;
+    return reply.result.result.value;
+  }
+  console.log(await evaluate(`(${contrast})(${JSON.stringify(screens())})`));
+  for (const style of ['ui','plain',...KEY_STYLES.map(s=>s.id)]) {
+    const entries = names.map(name=>[name,sample(style,name)]);
+    const expression = `(${sheet})(${JSON.stringify(style)},${JSON.stringify(entries)},${!!out})`;
+    const {errors,png} = await evaluate(expression);
     if (png) writeFileSync(join(out,style+'.png'),Buffer.from(png,'base64'));
     if (errors.length) process.exitCode = 1;
     console.log(style,errors.length?errors:'153 OK');
