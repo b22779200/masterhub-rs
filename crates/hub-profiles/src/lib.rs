@@ -61,20 +61,16 @@ impl ImportError {
     /// What to tell the user.
     pub fn message(&self) -> LocalizedText {
         match self {
-            Self::TooLarge { max, .. } => {
-                let kib = max / 1024;
-                LocalizedText::new(
-                    format!("這個檔案太大，超過 {kib} KB 的上限，沒有匯入。"),
-                    format!("This file is over the {kib} KB limit. Nothing was imported."),
-                )
-            }
-            Self::InvalidJson { line, column } => LocalizedText::new(
-                format!("這個檔案不完整或已損壞（第 {line} 行第 {column} 字），沒有匯入。"),
-                format!(
-                    "This file is incomplete or damaged (line {line}, column {column}). \
-                     Nothing was imported."
-                ),
-            ),
+            Self::TooLarge { max, .. } => LocalizedText::each(|tongue| {
+                let zh = "這個檔案太大，超過 {0} KB 的上限，沒有匯入。";
+                let en = "This file is over the {0} KB limit. Nothing was imported.";
+                tongue.say(zh, en, &[&(max / 1024)])
+            }),
+            Self::InvalidJson { line, column } => LocalizedText::each(|tongue| {
+                let zh = "這個檔案不完整或已損壞（第 {0} 行第 {1} 字），沒有匯入。";
+                let en = "This file is incomplete or damaged (line {0}, column {1}). Nothing was imported.";
+                tongue.say(zh, en, &[line, column])
+            }),
             Self::NewerSchemaVersion { .. } => LocalizedText::new(
                 "這個檔案來自較新的版本，請先更新程式再匯入。",
                 "This file comes from a newer version. Update this program, then import it again.",
@@ -87,10 +83,11 @@ impl ImportError {
                 "這個檔案裡沒有任何設定頁。",
                 "There is no profile in this file.",
             ),
-            Self::TooManyProfiles { max, .. } => LocalizedText::new(
-                format!("這個檔案的設定頁超過 {max} 個，沒有匯入。"),
-                format!("This file has more than {max} profiles. Nothing was imported."),
-            ),
+            Self::TooManyProfiles { max, .. } => LocalizedText::each(|tongue| {
+                let zh = "這個檔案的設定頁超過 {0} 個，沒有匯入。";
+                let en = "This file has more than {0} profiles. Nothing was imported.";
+                tongue.say(zh, en, &[max])
+            }),
             Self::UnknownItem(_) => LocalizedText::new(
                 "選擇的項目和審查清單對不上，請重新匯入一次。",
                 "The selection does not match the review. Please import the file again.",

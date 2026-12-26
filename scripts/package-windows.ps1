@@ -11,6 +11,8 @@ $stage = $null
 try {
     python scripts/check-public-safety.py
     if ($LASTEXITCODE -ne 0) { throw 'Public safety gate failed; no package created.' }
+    python scripts/check-languages.py
+    if ($LASTEXITCODE -ne 0) { throw 'A language is incomplete; no package created.' }
     cargo build --locked --release --package hub-daemon --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
@@ -28,7 +30,9 @@ try {
     $appFiles = @(git ls-files -- app/)
     if ($LASTEXITCODE -ne 0 -or $appFiles.Count -eq 0) { throw 'Tracked app files unavailable.' }
     $files = $appFiles + @('config/quirks.toml', 'scripts/start-masterhub.ps1', 'scripts/start-native.ps1',
-        'README.md', 'docs/USER_GUIDE.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD_PARTY_NOTICES.md')
+        'scripts/language.ps1',
+        'README.md', 'docs/USER_GUIDE.md', 'docs/USER_GUIDE.en.md', 'docs/USER_GUIDE.zh-Hans.md',
+        'docs/USER_GUIDE.ja.md', 'docs/USER_GUIDE.de.md', 'LICENSE-MIT', 'LICENSE-APACHE', 'THIRD_PARTY_NOTICES.md')
     foreach ($file in $files) {
         $destination = Join-Path $stage $file
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null

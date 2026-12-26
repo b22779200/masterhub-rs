@@ -16,6 +16,7 @@ pub mod foreground;
 pub mod hid;
 pub mod input;
 pub mod keys;
+pub mod language;
 pub mod media;
 pub mod privacy;
 pub mod record;
@@ -47,7 +48,7 @@ impl ActionBackend for Win32ActionBackend {
                 keys::send_hotkey_chord(keys)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: format!("已按 {}", keys.join(" + ")),
+                    summary: hub_lang::fill("已按 {0}", &[&(keys.join(" + "))]),
                 })
             }
             ActionKind::Media { command } => {
@@ -58,11 +59,11 @@ impl ActionBackend for Win32ActionBackend {
                 Ok(ActionOutcome {
                     executed: true,
                     summary: match command {
-                        MediaCommand::PlayPause => "已按播放／暫停",
-                        MediaCommand::NextTrack => "已跳到下一首",
-                        MediaCommand::PrevTrack => "已回到上一首",
-                        MediaCommand::Stop => "已按停止",
-                        MediaCommand::VolumeMute => "已切換電腦靜音",
+                        MediaCommand::PlayPause => hub_lang::tr("已按播放／暫停"),
+                        MediaCommand::NextTrack => hub_lang::tr("已跳到下一首"),
+                        MediaCommand::PrevTrack => hub_lang::tr("已回到上一首"),
+                        MediaCommand::Stop => hub_lang::tr("已按停止"),
+                        MediaCommand::VolumeMute => hub_lang::tr("已切換電腦靜音"),
                     }
                     .into(),
                 })
@@ -83,7 +84,7 @@ impl ActionBackend for Win32ActionBackend {
                 open_url_safely(url)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "已打開網頁".to_string(),
+                    summary: hub_lang::tr("已打開網頁").to_string(),
                 })
             }
             ActionKind::LaunchApp { program, args } => {
@@ -95,16 +96,16 @@ impl ActionBackend for Win32ActionBackend {
                 apps::open(program, args)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "已打開程式".to_string(),
+                    summary: hub_lang::tr("已打開程式").to_string(),
                 })
             }
             ActionKind::SwitchProfile { profile_id } => Ok(ActionOutcome {
                 executed: true,
                 summary: format!("profile switch handled by flow ({profile_id})"),
             }),
-            ActionKind::Alternate { .. } => {
-                Err(ActionError::ExecutionFailed("這裡不能放輪流的動作".into()))
-            }
+            ActionKind::Alternate { .. } => Err(ActionError::Told(
+                hub_lang::tr("這裡不能放輪流的動作").into(),
+            )),
             ActionKind::KeyPage { .. } => Ok(ActionOutcome {
                 executed: true,
                 summary: "page of keys handled by flow".into(),
@@ -121,15 +122,15 @@ impl ActionBackend for Win32ActionBackend {
                 keys::send_unicode_text(text)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "已輸入常用文字".to_string(),
+                    summary: hub_lang::tr("已輸入常用文字").to_string(),
                 })
             }
-            ActionKind::ScreensOff => {
-                Err(ActionError::ExecutionFailed("這個動作要由引擎執行".into()))
-            }
+            ActionKind::ScreensOff => Err(ActionError::Told(
+                hub_lang::tr("這個動作要由引擎執行").into(),
+            )),
             ActionKind::Timer { .. } => Ok(ActionOutcome {
                 executed: true,
-                summary: "計時器已切換".to_string(),
+                summary: hub_lang::tr("計時器已切換").to_string(),
             }),
             ActionKind::ExternalPlugin { plugin_id, .. } => Err(ActionError::ExecutionFailed(
                 format!("external plugin '{plugin_id}' requires Phase 2 plugin host"),

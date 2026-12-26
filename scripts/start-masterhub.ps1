@@ -14,11 +14,14 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($env:OS -ne 'Windows_NT') { throw '這個啟動腳本只能在 Windows 使用。' }
+$data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "masterhub-rs/$Mode-$Port"
+. (Join-Path $PSScriptRoot 'language.ps1')
+Set-Language $data
+if ($env:OS -ne 'Windows_NT') { throw (T '這個啟動腳本只能在 Windows 使用。') }
 $root = Split-Path -Parent $PSScriptRoot
 $binary = Join-Path $root 'hub-daemon.exe'
 if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
-    throw '找不到 hub-daemon.exe。請先將 ZIP 完整解壓，再執行 scripts/start-masterhub.ps1。'
+    throw (T '找不到 hub-daemon.exe。請先將 ZIP 完整解壓，再執行 scripts/start-masterhub.ps1。')
 }
 
 function Open-Console([string]$Url) {
@@ -47,7 +50,7 @@ function Find-Console {
     }
 }
 
-$modeNames = @{ virtual = '虛擬體驗'; native = '實機控制' }
+$modeNames = @{ virtual = (T '虛擬體驗'); native = (T '實機控制') }
 if (-not $AllowMultipleInstances -and @(Get-Engine).Count -gt 0) {
     # It may have been started a moment ago.
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -57,16 +60,16 @@ if (-not $AllowMultipleInstances -and @(Get-Engine).Count -gt 0) {
         Start-Sleep -Milliseconds 300
     } while (@(Get-Engine).Count -gt 0 -and [DateTime]::UtcNow -lt $deadline)
     if ($console) {
-        Write-Host "MasterHub 已經在執行，直接開啟原本的控制台：$($console.Url)"
+        Write-Host (T 'MasterHub 已經在執行，直接開啟原本的控制台：{0}' $console.Url)
         if ($console.Mode -ne $Mode) {
-            Write-Host "目前是「$($modeNames[$console.Mode])」。要改用「$($modeNames[$Mode])」，請先結束它，再執行一次。"
+            Write-Host (T '目前是「{0}」。要改用「{1}」，請先結束它，再執行一次。' $modeNames[$console.Mode] $modeNames[$Mode])
         }
-        Write-Host "結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID $($console.Id)"
+        Write-Host (T '結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID {0}' $console.Id)
         Open-Console $console.Url
         exit 0
     }
     if (@(Get-Engine).Count -gt 0) {
-        throw 'MasterHub 已經在執行，但控制台沒有回應。請從系統匣圖示選「結束」，或重新登入電腦後再試。'
+        throw (T 'MasterHub 已經在執行，但控制台沒有回應。請從系統匣圖示選「結束」，或重新登入電腦後再試。')
     }
 }
 
@@ -77,11 +80,10 @@ try {
     try { $null = $pending.Wait(500) } catch { }
     if ($probe.Connected) {
         $other = if ($Port -eq 17891) { 17892 } else { 17891 }
-        throw "連接埠 $Port 已被另一個程式使用，請換一個連接埠，例如加上 -Port $other。"
+        throw (T '連接埠 {0} 已被另一個程式使用，請換一個連接埠，例如加上 -Port {1}。' $Port $other)
     }
 } finally { $probe.Dispose() }
 
-$data = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "masterhub-rs/$Mode-$Port"
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 $config = Join-Path $data 'profiles.json'
 $daemonArgs = @('--serve', '--mode', $Mode, '--port', "$Port", '--config', ('"' + $config + '"'))
@@ -95,7 +97,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($daemon.HasExited) {
-            throw "引擎沒有啟動成功（代碼 $($daemon.ExitCode)）。請在終端機執行 hub-daemon.exe --serve --console 查看原因。"
+            throw (T '引擎沒有啟動成功（代碼 {0}）。請在終端機執行 hub-daemon.exe --serve --console 查看原因。' $daemon.ExitCode)
         }
         try {
             $health = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 1
@@ -106,12 +108,12 @@ try {
         } catch { }
         Start-Sleep -Milliseconds 200
     }
-    if (-not $ready) { throw '引擎在 30 秒內沒有準備好。' }
+    if (-not $ready) { throw (T '引擎在 30 秒內沒有準備好。') }
 } catch {
     if (-not $daemon.HasExited) { $daemon.Kill() }
     throw
 }
-Write-Host "MasterHub 已準備好：${url}（$($modeNames[$Mode])，PID $($daemon.Id)）"
-Write-Host "設定資料夾：$data"
-Write-Host "結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID $($daemon.Id)"
+Write-Host (T 'MasterHub 已準備好：{0}（{1}，PID {2}）' $url $modeNames[$Mode] $daemon.Id)
+Write-Host (T '設定資料夾：{0}' $data)
+Write-Host (T '結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID {0}' $daemon.Id)
 Open-Console $url

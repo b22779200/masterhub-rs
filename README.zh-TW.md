@@ -24,7 +24,7 @@
 ## 目錄
 
 - [為什麼打造這套軟體？](#為什麼打造這套軟體)
-- [核心功能全覽（`v0.1.0-preview.1`）](#核心功能全覽v010-preview1)
+- [核心功能全覽（`v0.1.0-preview.2`）](#核心功能全覽v010-preview2)
   - [視覺化磁吸底座與按鍵組管理](#視覺化磁吸底座與按鍵組管理)
   - [智慧動態按鍵與螢幕旋鈕](#智慧動態按鍵與螢幕旋鈕)
   - [十五屏動態拼圖牆與連動燈光](#十五屏動態拼圖牆與連動燈光)
@@ -52,7 +52,7 @@
 
 ---
 
-## 核心功能全覽（`v0.1.0-preview.1`）
+## 核心功能全覽（`v0.1.0-preview.2`）
 
 ### 視覺化磁吸底座與按鍵組管理
 
@@ -217,7 +217,8 @@ flowchart LR
 
 | 文件 | 說明 |
 | --- | --- |
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 繁體中文完整上手指南、智慧數值、拼圖牆、巨集、OBS／Discord／Streamlabs 與故障排除 |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 繁體中文完整上手指南、智慧數值、拼圖牆、巨集、OBS／Discord／Streamlabs 與故障排除。另有 [English](docs/USER_GUIDE.en.md)、[简体中文](docs/USER_GUIDE.zh-Hans.md)、[日本語](docs/USER_GUIDE.ja.md)、[Deutsch](docs/USER_GUIDE.de.md) |
+| [docs/languages.md](docs/languages.md) | 可選繁體中文、英文、簡體中文、日文、德文；這裡說明怎麼增加語言 |
 | [docs/cmh-sdk-review.md](docs/cmh-sdk-review.md) | `cmh-sdk` 0.1.1 審查結果、實機測試紀錄、記憶體實測與完整裝置指令清單 |
 | [docs/HARDWARE_CAPTURE_GUIDE.md](docs/HARDWARE_CAPTURE_GUIDE.md) | 使用 `hub-probe` 安全錄製六模組去敏封包指南 |
 | [docs/daemon-ipc.md](docs/daemon-ipc.md) | 本機 Loopback HTTP/JSON API 規格與安全邊界 |

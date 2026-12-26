@@ -1,4 +1,4 @@
-use crate::text::{self, Language};
+use crate::text;
 use std::fmt;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -11,7 +11,8 @@ pub struct TrayProfile {
 /// names are the user's own words.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct TrayState {
-    pub language: Language,
+    /// A code of `hub-lang`; empty for Traditional Chinese.
+    pub language: &'static str,
     /// Port of the settings page, or `None` while it is not running.
     pub console_port: Option<u16>,
     pub modules_detected: usize,
@@ -55,7 +56,7 @@ impl fmt::Debug for TrayState {
 /// `Display` gives one sentence that fits the 127 characters of a Windows tray tooltip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusSummary {
-    pub language: Language,
+    pub language: &'static str,
     pub modules_detected: usize,
     pub official_software_running: bool,
     pub paused: bool,

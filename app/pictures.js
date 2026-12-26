@@ -1,5 +1,6 @@
 // Pictures for the keys that have a screen: the usual picture of an action drawn into pixels, and the
 // user's own pictures cut to size. Everything happens in this page; the engine keeps the result.
+import { FONT, T } from './lang.js';
 import { ICONS } from './icons.js';
 import { blockOf, nameOn } from './model.js';
 import { COLORS, nameLayout, backTones, iconPlace, shadeOf } from './deck.js';
@@ -45,7 +46,7 @@ function writeName(pen, label, round, style) {
   if (label) {
     pen.save(); if (round) shrink(pen);
     const { size, lines } = nameLayout(label, style);
-    Object.assign(pen, { font: `600 ${size}px "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",sans-serif`, textAlign: 'center', lineJoin: 'round', lineWidth: 2.4, strokeStyle: '#0009', fillStyle: '#fff' });
+    Object.assign(pen, { font: `600 ${size}px ${FONT}`, textAlign: 'center', lineJoin: 'round', lineWidth: 2.4, strokeStyle: '#0009', fillStyle: '#fff' });
     for (const { text, y } of lines) { pen.strokeText(text, 36, y); pen.fillText(text, 36, y); } pen.restore();
   }
 }
@@ -76,11 +77,11 @@ function kindOf(bytes) {
 }
 /** Reads a picture and returns how it is cut at first. Throws a sentence for the user. */
 export async function openPicture(file) {
-  if (file.size > MAX_FILE_MB * 1048576) throw Error(`這張圖有 ${Math.ceil(file.size / 1048576)} MB，太大了。請選 ${MAX_FILE_MB} MB 以內的圖。`);
+  if (file.size > MAX_FILE_MB * 1048576) throw Error(T('這張圖有 {0} MB，太大了。請選 {1} MB 以內的圖。', Math.ceil(file.size / 1048576), MAX_FILE_MB));
   const kind = kindOf(new Uint8Array(await file.arrayBuffer()));
-  if (!kind) throw Error('這不是可以用的圖片。請選 PNG、JPG、WebP、GIF 或 BMP。');
+  if (!kind) throw Error(T('這不是可以用的圖片。請選 PNG、JPG、WebP、GIF 或 BMP。'));
   let bitmap;
-  try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw Error('這張圖打不開，可能壞掉了，或尺寸大到瀏覽器讀不了。請換一張。'); }
+  try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw Error(T('這張圖打不開，可能壞掉了，或尺寸大到瀏覽器讀不了。請換一張。')); }
   const shrink = Math.min(1, WORK / Math.max(bitmap.width, bitmap.height)), image = canvasOf(Math.max(1, Math.round(bitmap.width * shrink)), Math.max(1, Math.round(bitmap.height * shrink)));
   const pen = image.getContext('2d'); pen.imageSmoothingQuality = 'high'; pen.drawImage(bitmap, 0, 0, image.width, image.height); bitmap.close();
   // See-through parts get a background that the visible ones stand out from.

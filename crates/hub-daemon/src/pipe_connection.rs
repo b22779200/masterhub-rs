@@ -204,14 +204,14 @@ pub(crate) struct PipeSender(mpsc::SyncSender<Command>);
 impl PipeSender {
     pub(crate) fn run(&self, action: IntegrationAction) -> Result<ActionOutcome, ActionError> {
         let (send, receive) = mpsc::sync_channel(1);
-        let failed = |text: &str| ActionError::ExecutionFailed(text.into());
+        let failed = |text: &'static str| ActionError::Told(hub_lang::tr(text).into());
         self.0
             .try_send(Command::Run(action, Instant::now(), send))
             .map_err(|_| failed("連線忙碌中，請稍後再試"))?;
         match receive.recv_timeout(ANSWER_LIMIT) {
             Ok(Ok(summary)) => Ok(ActionOutcome {
                 executed: true,
-                summary: summary.into(),
+                summary: hub_lang::tr(summary).into(),
             }),
             Ok(Err(reason)) => Err(failed(reason)),
             Err(_) => Err(failed("對方沒有及時回應，請稍後再試")),
@@ -483,7 +483,7 @@ impl PipeConnection {
             "enabled": self.local.enabled,
             "token_configured": configured,
             "state": snapshot.state,
-            "last_error": snapshot.last_error,
+            "last_error": snapshot.last_error.map(hub_lang::tr),
         });
         if self.app == App::Discord {
             status["application_id"] = json!(self.local.application_id);
@@ -666,7 +666,7 @@ mod tests {
 
     fn reason(result: Result<ActionOutcome, ActionError>) -> String {
         match result.unwrap_err() {
-            ActionError::ExecutionFailed(reason) => reason,
+            ActionError::Told(reason) => reason,
             other => panic!("{other:?}"),
         }
     }

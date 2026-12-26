@@ -216,12 +216,12 @@ impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
                     summary: format!("switched profile to {profile_id}"),
                 })
             } else {
-                Err(ActionError::ExecutionFailed("找不到設定頁".into()))
+                Err(ActionError::Told(hub_lang::tr("找不到設定頁").into()))
             }
         } else if let ActionKind::KeyPage { go } = action {
             match self.config.page_after(&self.config.active_profile_id, *go) {
                 Some((_, 1, _)) | None => {
-                    Err(ActionError::ExecutionFailed("這一組只有一頁".into()))
+                    Err(ActionError::Told(hub_lang::tr("這一組只有一頁").into()))
                 }
                 Some((number, count, id)) => {
                     // A set that a program brought still leaves together with the program.
@@ -231,7 +231,7 @@ impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
                     self.config.active_profile_id = id;
                     Ok(ActionOutcome {
                         executed: true,
-                        summary: format!("第 {number} 頁，共 {count} 頁"),
+                        summary: hub_lang::fill("第 {0} 頁，共 {1} 頁", &[&number, &count]),
                     })
                 }
             }

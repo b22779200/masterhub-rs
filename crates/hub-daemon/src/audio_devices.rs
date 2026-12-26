@@ -36,7 +36,7 @@ fn unavailable() -> ActionError {
 
 /// Invented devices for virtual mode, which never looks at the real ones.
 fn samples(flow: AudioFlow) -> Vec<AudioEndpoint> {
-    let names: &[(&str, &str)] = match flow {
+    let names: &[(&str, &'static str)] = match flow {
         AudioFlow::Output => &[
             ("virtual-speakers", "主喇叭（模擬）"),
             ("virtual-headphones", "耳機（模擬）"),
@@ -47,7 +47,7 @@ fn samples(flow: AudioFlow) -> Vec<AudioEndpoint> {
         .iter()
         .map(|(id, name)| AudioEndpoint {
             id: (*id).into(),
-            name: (*name).into(),
+            name: hub_lang::tr(name).into(),
             flow,
         })
         .collect()

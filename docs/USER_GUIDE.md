@@ -1,5 +1,7 @@
 # MasterHub 使用者快速上手
 
+繁體中文 · [English](USER_GUIDE.en.md) · [简体中文](USER_GUIDE.zh-Hans.md) · [日本語](USER_GUIDE.ja.md) · [Deutsch](USER_GUIDE.de.md)
+
 不必先買硬體，也不必安裝開發工具。先用虛擬積木熟悉畫面，再決定是否連接實體裝置。本指南適用 Windows x64 免安裝包。
 
 ## 三步開始
@@ -20,6 +22,8 @@
    ```
 
 3. 點圖上的一顆按鍵或旋鈕，選一個想做的動作，看到「已自動存好」就完成了。想看效果，切到上方的「試按看看」。
+
+**語言：** 第一次開啟會跟著 Windows 的語言。右上角地球圖示旁可以改成 English、繁體中文、简体中文、日本語或 Deutsch。畫面、按鍵上的名字、右下角選單和所有訊息會一起換；你自己取的名字不會變。
 
 關閉網頁後，背景引擎仍在運作。啟動視窗會顯示 PID（這次執行的編號）及停止指令。建議用系統匣模式啟動，在圖示選單按「結束」正常退出：
 
@@ -341,15 +345,3 @@ MasterHub 由 15 個元件組成，一般使用不需要認識它們。想進一
 - [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
 - [`hub-plugins` 外掛開發契約](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)：外掛清單的格式與規則。
 - [本機 API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)：給想自行整合的開發者。
-
-## English quick guide
-
-1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from this project's Releases. Compare `Get-FileHash` output and extract the whole archive.
-2. In the extracted folder run `powershell -NoProfile -File .\scripts\start-masterhub.ps1`. The launcher waits for local health before opening your browser. No administrator rights or developer tools are required.
-3. Select a control in the picture and choose an action; it is saved when 已自動存好 appears. Switch to 試按看看 to try your settings: that happens only in the page and never runs an action. 進階 holds connections, sharing, diagnostics and multi-step keys. Virtual mode simulates actions. For hardware, close the vendor software and use `-Mode native -Tray`; the key panel turns black when the engine takes over, until you send pictures. A normal exit gives it back; after a forced end, unplug the base and plug it in again. A base that stands has not been tried on hardware yet.
-
-Use safe import to review community JSON before committing it. Prefer safe-only import; approve external actions only after review and share only clean exports. Enable the local OBS WebSocket v5 server with authentication, enter its port and password in the console, then check status. For Streamlabs Desktop, open it and save the connection; a token is usually not needed. Discord limits voice control to approved partners: others need their own application, an access token with the `rpc`, `rpc.voice.read` and `rpc.voice.write` scopes, and an account on that application's tester list. Without one, bind a shortcut in Discord and use a hotkey action. Neither has been tried with the real apps yet. Windows Credential Manager keeps passwords and tokens separate from shared profiles.
-
-Pictures of your own are kept on this computer and come back after a replug or a restart. Module positions are remembered only in the browser. A sequence can be recorded in any window (stop with Ctrl+F12) or built step by step, repeated, and share parts with other keys; pressing its key again stops it and lets go of everything. Recorded clicks go to fixed places on the screen. Never record passwords. Paste a plugin manifest into 檢查外掛清單 to see the permissions it asks for; nothing is downloaded or run, and passing the check does not make a plugin safe.
-
-Settings live under `%LOCALAPPDATA%\masterhub-rs\<mode>-<port>\`. Closing the browser leaves the engine running; exit from the tray. Only one copy runs per sign-in: starting the script again opens the console that is already there. Use `-Port 17891` when another program holds the port, and `-AllowMultipleInstances` only to run a second copy on purpose. Starting at sign-in is off until you switch it on in the console, and opens no console window. Follow organization policy for restricted scripts, or run `hub-daemon.exe --serve --mode virtual --port 17890` directly and open the browser yourself. Direct mode saves in the current folder and supports `Ctrl+C`. Never post secrets, serials or personal paths in reports.

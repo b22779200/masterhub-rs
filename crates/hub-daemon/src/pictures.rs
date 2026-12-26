@@ -85,7 +85,16 @@ pub const BLOCKS: [(&str, &str); 46] = [
     ("other", "其他動作"),
 ];
 /// Made by `scripts/draw-default-faces.mjs`: for every block one picture without its name and one with it.
-static BUILT_IN: &[u8] = include_bytes!("../assets/default-faces.png");
+/// One sheet for each language, because the names are on it.
+fn built_in() -> &'static [u8] {
+    match hub_lang::current() {
+        "en" => include_bytes!("../assets/default-faces.en.png"),
+        "zh-Hans" => include_bytes!("../assets/default-faces.zh-Hans.png"),
+        "ja" => include_bytes!("../assets/default-faces.ja.png"),
+        "de" => include_bytes!("../assets/default-faces.de.png"),
+        _ => include_bytes!("../assets/default-faces.png"),
+    }
+}
 const BUILT_IN_COLUMNS: u32 = 10;
 
 /// The modules that show pictures.
@@ -164,6 +173,13 @@ pub fn block_of(action: &BindingAction) -> &'static str {
     };
     debug_assert!(BLOCKS.iter().any(|(block, _)| *block == id));
     id
+}
+
+/// What the program calls a key that does this, before it is translated.
+pub(crate) fn usual_name(action: &BindingAction) -> &'static str {
+    let id = block_of(action);
+    let block = BLOCKS.iter().find(|(block, _)| *block == id);
+    block.map_or("", |(_, name)| name)
 }
 
 /// The name as the key shows it, like `nameOn` in `app/model.js`.
@@ -252,7 +268,7 @@ pub fn moved_face(page: &Profile, gesture: Gesture) -> Option<Binding> {
     if !named {
         let id = block_of(&shown.action);
         let name = BLOCKS.iter().find(|(block, _)| *block == id)?.1;
-        shown.label = name.into();
+        shown.label = hub_lang::key(name).into();
     }
     shown.picture = shown.moved_picture.take();
     shown.hide_name = face.hide_name;
@@ -599,7 +615,7 @@ impl Wanted {
         Self::Key {
             look: look_of(binding),
             block,
-            named: name_on(binding) == BLOCKS[block].1,
+            named: name_on(binding) == hub_lang::key(BLOCKS[block].1),
             own: binding.picture.clone(),
             active_own: binding.active_picture.clone(),
             state_kind,
@@ -850,7 +866,7 @@ impl Artist {
 
     fn built_in(&mut self, block: usize, named: bool, side: u32) -> Option<RenderedFrame> {
         if self.0.is_none() {
-            self.0 = decode_png(BUILT_IN).ok();
+            self.0 = decode_png(built_in()).ok();
         }
         let at = block as u32 * 2 + u32::from(named);
         let all = self.0.as_ref()?;
@@ -1041,7 +1057,7 @@ fn compose_dial_cover_animation(
     }
 
     let display_title = if title.trim().is_empty() {
-        "目前沒有播歌"
+        hub_lang::tr("目前沒有播歌")
     } else {
         title.trim()
     };

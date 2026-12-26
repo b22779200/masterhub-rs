@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+hub-lang = { path = "../hub-lang" }
 hub-actions = { path = "../hub-actions" }
 hub-flow = { path = "../hub-flow" }
 hub-hal = { path = "../hub-hal" }

@@ -19,4 +19,3 @@ pub use command::{TrayCommand, TrayEngine};
 pub use controller::{TrayController, TrayUpdate};
 pub use menu::{TrayMenu, TrayMenuItem, MAX_LISTED_PROFILES};
 pub use state::{StatusSummary, TrayProfile, TrayState};
-pub use text::Language;

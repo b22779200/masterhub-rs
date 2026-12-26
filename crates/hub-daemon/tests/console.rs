@@ -17,7 +17,7 @@ fn modules_sit_only_where_their_contacts_meet() {
     for (reversed, copy) in copies.iter().enumerate() {
         std::fs::create_dir_all(copy).unwrap();
         std::fs::write(copy.join("package.json"), r#"{"type":"module"}"#).unwrap();
-        for file in ["mount.js", "model.js", "deck.js", "icons.js"] {
+        for file in ["lang.js", "mount.js", "model.js", "deck.js", "icons.js"] {
             let mut text = std::fs::read_to_string(root.join("../../app").join(file)).unwrap();
             if reversed == 1 && file == "model.js" {
                 let start = text.find("KNOB_PLACES = [").unwrap();
@@ -53,7 +53,9 @@ fn page_and_engine_agree_on_the_picture_of_a_key() {
     let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("console-looks");
     std::fs::create_dir_all(&copy).unwrap();
     std::fs::write(copy.join("package.json"), r#"{"type":"module"}"#).unwrap();
-    std::fs::copy(root.join("../../app/model.js"), copy.join("model.js")).unwrap();
+    for file in ["lang.js", "model.js"] {
+        std::fs::copy(root.join("../../app").join(file), copy.join(file)).unwrap();
+    }
     let output = Command::new("node")
         .arg(root.join("tests/console/looks.mjs"))
         .arg(&copy)

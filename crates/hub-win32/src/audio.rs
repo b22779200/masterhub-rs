@@ -25,7 +25,7 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
     unsafe {
         let _com = crate::audio_endpoints::native::ComGuard::new()?;
 
-        let result = (|| -> Result<String, ActionError> {
+        (|| -> Result<String, ActionError> {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                     .map_err(|_| ActionError::ExecutionFailed("COM enumerator failed".into()))?;
@@ -46,8 +46,8 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
                 return computer_volume(&enumerator, &device, volume, op);
             }
             let who = match target {
-                AudioTarget::NamedEndpoint(name) => format!("「{name}」"),
-                _ => "麥克風".into(),
+                AudioTarget::NamedEndpoint(name) => hub_lang::fill("「{0}」", &[name]),
+                _ => hub_lang::tr("麥克風").into(),
             };
             match op {
                 AudioOp::SetPercent(pct) => {
@@ -55,7 +55,7 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
                     volume
                         .SetMasterVolumeLevelScalar(scalar, std::ptr::null())
                         .map_err(|_| ActionError::ExecutionFailed("set volume failed".into()))?;
-                    Ok(format!("{who}音量 {}%", (*pct).min(100)))
+                    Ok(hub_lang::fill("{0}音量 {1}%", &[&who, &((*pct).min(100))]))
                 }
                 AudioOp::StepPercent(delta) => {
                     let current = volume
@@ -65,7 +65,10 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
                     volume
                         .SetMasterVolumeLevelScalar(next, std::ptr::null())
                         .map_err(|_| ActionError::ExecutionFailed("step volume failed".into()))?;
-                    Ok(format!("{who}音量 {}%", (next * 100.0).round() as u8))
+                    Ok(hub_lang::fill(
+                        "{0}音量 {1}%",
+                        &[&who, &((next * 100.0).round() as u8)],
+                    ))
                 }
                 AudioOp::ToggleMute => {
                     let muted = volume
@@ -75,7 +78,12 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
                     volume
                         .SetMute(!muted, std::ptr::null())
                         .map_err(|_| ActionError::ExecutionFailed("set mute failed".into()))?;
-                    Ok(format!("{who}{}", if muted { "恢復了" } else { "靜音了" }))
+                    let text = if muted {
+                        "{0}恢復了"
+                    } else {
+                        "{0}靜音了"
+                    };
+                    Ok(hub_lang::fill(text, &[&who]))
                 }
                 AudioOp::SwitchDefaultOutput(_) | AudioOp::SwapDefaultOutput(..) => {
                     Err(ActionError::ExecutionFailed(
@@ -83,9 +91,7 @@ fn apply_endpoint_action(target: &AudioTarget, op: &AudioOp) -> Result<String, A
                     ))
                 }
             }
-        })();
-
-        result
+        })()
     }
 }
 
@@ -377,7 +383,7 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
                         volume
                             .SetMasterVolume(percent_scalar(*percent), std::ptr::null())
                             .map_err(|e| failure("set session volume", e))?;
-                        result = format!("程式音量 {}%", percent.min(&100));
+                        result = hub_lang::fill("程式音量 {0}%", &[&(percent.min(&100))]);
                     }
                     AudioOp::StepPercent(delta) => {
                         let current = volume
@@ -387,7 +393,7 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
                         volume
                             .SetMasterVolume(next, std::ptr::null())
                             .map_err(|e| failure("step session volume", e))?;
-                        result = format!("程式音量 {}%", (next * 100.0).round());
+                        result = hub_lang::fill("程式音量 {0}%", &[&((next * 100.0).round())]);
                     }
                     AudioOp::ToggleMute => {
                         let muted = volume
@@ -397,14 +403,12 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
                         volume
                             .SetMute(!muted, std::ptr::null())
                             .map_err(|e| failure("set session mute", e))?;
-                        result = format!(
-                            "程式{}",
-                            if muted {
-                                "恢復聲音了"
-                            } else {
-                                "靜音了"
-                            }
-                        );
+                        let text = if muted {
+                            "程式恢復聲音了"
+                        } else {
+                            "程式靜音了"
+                        };
+                        result = hub_lang::tr(text).into();
                     }
                     AudioOp::SwitchDefaultOutput(_) | AudioOp::SwapDefaultOutput(..) => {
                         return Err(ActionError::ExecutionFailed(
@@ -416,8 +420,8 @@ pub fn apply_audio_action(target: &AudioTarget, op: &AudioOp) -> Result<String, 
             }
         }
         if matched == 0 {
-            Err(ActionError::ExecutionFailed(
-                "那個程式現在沒有在播放聲音，所以沒有調整".into(),
+            Err(ActionError::Told(
+                hub_lang::tr("那個程式現在沒有在播放聲音，所以沒有調整").into(),
             ))
         } else {
             Ok(result)
@@ -501,7 +505,7 @@ mod tests {
     fn missing_session_returns_clear_error_without_echoing_target() {
         let target = AudioTarget::NamedApp("masterhub-nonexistent-test-process.exe".into());
         let error = apply_audio_action(&target, &AudioOp::SetPercent(50)).unwrap_err();
-        assert!(matches!(error, ActionError::ExecutionFailed(_)));
+        assert!(matches!(error, ActionError::Told(_)));
         assert!(!error
             .to_string()
             .contains("masterhub-nonexistent-test-process"));

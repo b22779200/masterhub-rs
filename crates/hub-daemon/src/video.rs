@@ -135,7 +135,7 @@ impl Converter {
             None if job.file.is_some() => json!({"state": "receiving"}),
             None => json!({"state": "converting"}),
             Some(Ok(())) => json!({"state": "ready"}),
-            Some(Err(text)) => json!({"state": "failed", "error": text}),
+            Some(Err(text)) => json!({"state": "failed", "error": hub_lang::tr(text)}),
         })
     }
 

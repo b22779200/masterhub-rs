@@ -1,5 +1,5 @@
 use hub_tray::{
-    Language, TrayCommand, TrayController, TrayMenu, TrayMenuItem, TrayProfile, TrayState,
+    TrayCommand, TrayController, TrayMenu, TrayMenuItem, TrayProfile, TrayState,
     MAX_LISTED_PROFILES,
 };
 
@@ -98,7 +98,7 @@ fn the_everyday_menu_in_both_languages() {
 
     let english = controller
         .update(TrayState {
-            language: Language::English,
+            language: "en",
             modules_detected: 1,
             paused: true,
             official_software_running: true,
@@ -109,9 +109,9 @@ fn the_everyday_menu_in_both_languages() {
         read(&english.menu.items),
         [
             "(Paused, 1 module found)",
-            "(The official software is also running, so keys may act twice)",
+            "(The official software is running, too; keys may act twice)",
             "---",
-            "Open control panel",
+            "Open console",
             "Switch profile >",
             "  一般",
             "  ✓ 遊戲",
@@ -161,7 +161,7 @@ fn only_visible_changes_lead_to_an_update() {
         |state| state.paused = true,
         |state| state.active_profile_id = "default".to_string(),
         |state| state.console_port = None,
-        |state| state.language = Language::English,
+        |state| state.language = "en",
     ];
     for change in changes {
         let mut controller = TrayController::new(state());
@@ -309,7 +309,7 @@ fn the_summary_says_what_matters_and_nothing_private() {
 
 #[test]
 fn every_summary_fits_a_windows_tooltip() {
-    for language in [Language::TraditionalChinese, Language::English] {
+    for language in ["zh-Hant", "en"] {
         for modules_detected in [0, 1, usize::MAX] {
             for paused in [false, true] {
                 let state = TrayState {

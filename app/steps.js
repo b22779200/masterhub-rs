@@ -1,9 +1,10 @@
 // What is behind a sequence: reading, moving and unpacking its steps, and making steps out of a recording.
+import { T } from './lang.js';
 import { blockOf, describe, waitText } from './model.js';
 
 // The same limits as hub-macros.
 export const recordLimits = { sequenceSteps: 512, delayMs: 60000, totalDelayMs: 300000, rounds: 9999, nesting: 4 };
-export const BUTTONS = { left: '左鍵', right: '右鍵', middle: '中鍵', back: '側邊的上一頁鍵', forward: '側邊的下一頁鍵' };
+export const BUTTONS = { left: T('左鍵'), right: T('右鍵'), middle: T('中鍵'), back: T('側邊的上一頁鍵'), forward: T('側邊的下一頁鍵') };
 export const totalDelay = steps => steps.reduce((sum, step) => sum + (step.delay_ms || 0), 0);
 export const doesSomething = step => !!(step.action || step.input || step.snippet !== undefined);
 
@@ -41,22 +42,22 @@ export const unpack = (steps, parts = []) => steps.flatMap(step => step.snippet 
 /** Every single action that belongs to what a key does. */
 export const actionsIn = (action, parts) => action.steps ? unpack(action.steps, parts).map(step => step.action).filter(Boolean) : [action];
 
-const where = at => at ? `（${at[0]}, ${at[1]}）` : '';
+const where = at => at ? T('（{0}）', `${at[0]}, ${at[1]}`) : '';
 export function stepText(step, config) {
   if (step.action) return describe(step.action, config);
   if (step.delay_ms !== undefined) return waitText(step.delay_ms);
-  if (step.repeat !== undefined) return step.repeat ? `下面這段做 ${step.repeat} 次` : '下面這段一直重複，到再按一次為止';
-  if (step.repeat_end) return '重複到這裡';
-  if (step.snippet !== undefined) return `片段「${config.snippets?.find(part => part.id === step.snippet)?.name || '找不到了'}」`;
+  if (step.repeat !== undefined) return step.repeat ? T('下面這段做 {0} 次', step.repeat) : T('下面這段一直重複，到再按一次為止');
+  if (step.repeat_end) return T('重複到這裡');
+  if (step.snippet !== undefined) return T('片段「{0}」', config.snippets?.find(part => part.id === step.snippet)?.name || T('找不到了'));
   const [[kind, what]] = Object.entries(step.input);
   switch (kind) {
-    case 'key_down': return `按住 ${what} 不放`;
-    case 'key_up': return `放開 ${what}`;
-    case 'click': return `${['', '點一下', '點兩下', '點三下'][what.count]}滑鼠${BUTTONS[what.button]}${where(what.at)}`;
-    case 'button_down': return `按住滑鼠${BUTTONS[what.button]}不放${where(what.at)}`;
-    case 'button_up': return `放開滑鼠${BUTTONS[what.button]}${where(what.at)}`;
-    case 'move_to': return `滑鼠移到${where(what)}`;
-    default: return `滾輪往${what > 0 ? '上' : '下'}滾 ${Math.abs(what)} 格`;
+    case 'key_down': return T('按住 {0} 不放', what);
+    case 'key_up': return T('放開 {0}', what);
+    case 'click': return [, T('點一下滑鼠{0}{1}', BUTTONS[what.button], where(what.at)), T('點兩下滑鼠{0}{1}', BUTTONS[what.button], where(what.at)), T('點三下滑鼠{0}{1}', BUTTONS[what.button], where(what.at))][what.count];
+    case 'button_down': return T('按住滑鼠{0}不放{1}', BUTTONS[what.button], where(what.at));
+    case 'button_up': return T('放開滑鼠{0}{1}', BUTTONS[what.button], where(what.at));
+    case 'move_to': return T('滑鼠移到{0}', where(what));
+    default: return what > 0 ? T('滾輪往上滾 {0} 格', Math.abs(what)) : T('滾輪往下滾 {0} 格', Math.abs(what));
   }
 }
 export const stepIcon = step => step.delay_ms !== undefined ? 'timer' : step.repeat !== undefined || step.repeat_end ? 'repeat' : step.snippet !== undefined ? 'puzzle' : step.input.key_down || step.input.key_up ? 'keyboard' : 'mouse';

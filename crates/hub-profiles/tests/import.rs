@@ -207,12 +207,12 @@ fn the_report_can_be_sent_to_the_interface() {
         json!({
             "id": 1,
             "profile_name": "直播",
-            "position": { "zh_tw": "15 鍵面板的按鍵 3", "en": "15-key pad, key 3" },
+            "position": { "zh_tw": "15 鍵面板的按鍵 3", "en": "15-key pad, key 3", "text": "15 鍵面板的按鍵 3" },
             "label": "K2",
             "risks": [{
                 "step": 3,
                 "kind": "obs",
-                "action": { "zh_tw": "OBS：切換場景", "en": "OBS: switches the scene" },
+                "action": { "zh_tw": "OBS：切換場景", "en": "OBS: switches the scene", "text": "OBS：切換場景" },
                 "target": "開場",
             }],
         })

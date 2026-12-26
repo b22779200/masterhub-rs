@@ -175,8 +175,9 @@ dependencies = [
 
 [[package]]
 name = "hub-actions"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
+ "hub-lang",
  "serde",
  "serde_json",
  "thiserror",
@@ -184,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "hub-autostart"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "hub-daemon",
@@ -201,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "hub-cmh"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "cmh-sdk",
  "hub-cmh",
@@ -211,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "hub-daemon"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "hub-autostart",
@@ -220,6 +221,7 @@ dependencies = [
  "hub-flow",
  "hub-hal",
  "hub-integrations",
+ "hub-lang",
  "hub-macros",
  "hub-modules",
  "hub-plugins",
@@ -234,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "hub-display"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "gif",
  "image",
@@ -245,10 +247,11 @@ dependencies = [
 
 [[package]]
 name = "hub-flow"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "hub-hal",
+ "hub-lang",
  "hub-macros",
  "hub-modules",
  "serde",
@@ -258,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "hub-hal"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "serde",
  "thiserror",
@@ -267,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "hub-integrations"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "serde",
@@ -278,8 +281,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hub-lang"
+version = "0.1.0-preview.2"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "hub-macros"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "serde",
@@ -289,7 +299,7 @@ dependencies = [
 
 [[package]]
 name = "hub-modules"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-display",
  "hub-hal",
@@ -300,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "hub-plugins"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -308,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "hub-probe"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-cmh",
  "hub-display",
@@ -320,12 +330,13 @@ dependencies = [
 
 [[package]]
 name = "hub-profiles"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "hub-flow",
  "hub-hal",
  "hub-integrations",
+ "hub-lang",
  "hub-macros",
  "hub-modules",
  "serde",
@@ -335,14 +346,18 @@ dependencies = [
 
 [[package]]
 name = "hub-tray"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
+dependencies = [
+ "hub-lang",
+]
 
 [[package]]
 name = "hub-win32"
-version = "0.1.0-preview.1"
+version = "0.1.0-preview.2"
 dependencies = [
  "hub-actions",
  "hub-hal",
+ "hub-lang",
  "hub-tray",
  "serde",
  "serde_json",

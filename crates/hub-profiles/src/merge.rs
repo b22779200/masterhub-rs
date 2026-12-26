@@ -145,8 +145,8 @@ fn rename_if_taken(page: &mut Profile, taken: &[(String, String)]) -> bool {
     }
     page.name = first_free(
         page.name.trim(),
-        " (匯入)",
-        |n| format!(" (匯入 {n})"),
+        hub_lang::tr(" (匯入)"),
+        |n| hub_lang::fill(" (匯入 {0})", &[&n]),
         name_taken,
     );
     true

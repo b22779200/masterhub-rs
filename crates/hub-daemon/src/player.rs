@@ -22,7 +22,7 @@ impl<B: ActionBackend> ActionBackend for PlayerBackend<B> {
             return self.backend.execute(action);
         }
         let Some(dispatcher) = self.dispatcher.upgrade() else {
-            return Err(ActionError::ExecutionFailed("引擎正在關閉".into()));
+            return Err(ActionError::Told(hub_lang::tr("引擎正在關閉").into()));
         };
         let mut dispatcher = dispatcher.lock().unwrap_or_else(PoisonError::into_inner);
         dispatcher.change_page(action)
@@ -60,31 +60,35 @@ pub(crate) fn player<B: ActionBackend + Send + 'static>(
             }
             let (text, ok) = match SequenceRunner::new().run(&sequence, &mut *backend, &own) {
                 Ok(summary) => match summary.status {
-                    RunStatus::Completed => ("全部完成".into(), true),
+                    RunStatus::Completed => (hub_lang::tr("全部完成").into(), true),
                     RunStatus::Cancelled(CancelReason::DeviceDisconnected) => {
-                        ("裝置拔掉了，已停止".into(), true)
+                        (hub_lang::tr("裝置拔掉了，已停止").into(), true)
                     }
-                    RunStatus::Cancelled(_) => ("已停止，按住的鍵都放開了".into(), true),
+                    RunStatus::Cancelled(_) => {
+                        (hub_lang::tr("已停止，按住的鍵都放開了").into(), true)
+                    }
                     RunStatus::Failed {
                         step_index,
                         message,
+                        told,
                     } => {
                         // Only texts that are meant for people; the others can name parts of the
                         // system.
-                        let why = if message.is_ascii() {
-                            String::new()
+                        let step = step_index + 1;
+                        if told {
+                            let text = hub_lang::fill("第 {0} 步沒有成功：{1}", &[&step, &message]);
+                            (text, false)
                         } else {
-                            format!("：{message}")
-                        };
-                        (format!("第 {} 步沒有成功{why}", step_index + 1), false)
+                            (hub_lang::fill("第 {0} 步沒有成功", &[&step]), false)
+                        }
                     }
                 },
-                Err(_) => ("這個組合不能執行".into(), false),
+                Err(_) => (hub_lang::tr("這個組合不能執行").into(), false),
             };
             control.has_ended(&own, &text, ok);
         });
         if started.is_err() {
-            unstarted.has_ended(&cancel, "電腦太忙，沒有開始", false);
+            unstarted.has_ended(&cancel, hub_lang::tr("電腦太忙，沒有開始"), false);
         }
     })
 }

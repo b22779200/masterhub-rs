@@ -1,19 +1,52 @@
 //! Words for the user, and safe display of words from a file.
 
 use serde::Serialize;
+use std::fmt::Display;
 
-/// The same sentence in both languages of the user interface.
+/// The same sentence in both languages that a review was first written in, and in the one in use.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LocalizedText {
     pub zh_tw: String,
     pub en: String,
+    /// In the language that the user has chosen.
+    pub text: String,
+}
+
+/// Which of the three texts is being written.
+#[derive(Clone, Copy)]
+pub(crate) enum Tongue {
+    Chinese,
+    English,
+    Chosen,
+}
+
+impl Tongue {
+    /// `{0}` stands for the first value.
+    pub fn say(self, zh: &'static str, en: &'static str, values: &[&dyn Display]) -> String {
+        match self {
+            Self::Chinese => hub_lang::fill_in(hub_lang::ORIGINAL, zh, values),
+            Self::English => hub_lang::fill_in(hub_lang::ORIGINAL, en, values),
+            Self::Chosen => hub_lang::fill(zh, values),
+        }
+    }
+    pub fn of(self, text: &LocalizedText) -> &str {
+        match self {
+            Self::Chinese => &text.zh_tw,
+            Self::English => &text.en,
+            Self::Chosen => &text.text,
+        }
+    }
 }
 
 impl LocalizedText {
-    pub(crate) fn new(zh_tw: impl Into<String>, en: impl Into<String>) -> Self {
+    pub(crate) fn new(zh: &'static str, en: &'static str) -> Self {
+        Self::each(|tongue| tongue.say(zh, en, &[]))
+    }
+    pub(crate) fn each(write: impl Fn(Tongue) -> String) -> Self {
         Self {
-            zh_tw: zh_tw.into(),
-            en: en.into(),
+            zh_tw: write(Tongue::Chinese),
+            en: write(Tongue::English),
+            text: write(Tongue::Chosen),
         }
     }
 }
