@@ -107,7 +107,7 @@ impl ActionBackend for Win32ActionBackend {
             ActionKind::Alternate { .. } => Err(ActionError::Told(
                 hub_lang::tr("這裡不能放輪流的動作").into(),
             )),
-            ActionKind::KeyPage { .. } => Ok(ActionOutcome {
+            ActionKind::KeyPage { .. } | ActionKind::DialPage { .. } => Ok(ActionOutcome {
                 executed: true,
                 summary: "page of keys handled by flow".into(),
             }),

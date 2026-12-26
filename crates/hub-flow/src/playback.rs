@@ -197,6 +197,7 @@ pub(crate) struct ProfileBackend<'a, B> {
     pub config: &'a mut super::AppConfig,
     pub fallback: &'a mut String,
     pub automatic: &'a mut bool,
+    pub dial: &'a mut super::DialTurns,
     pub reports: &'a mut Vec<StepReport>,
     pub steps: &'a [SequenceStep],
     pub cursor: usize,
@@ -234,6 +235,23 @@ impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
                         summary: hub_lang::fill("第 {0} 頁，共 {1} 頁", &[&number, &count]),
                     })
                 }
+            }
+        } else if let ActionKind::DialPage { go } = action {
+            let id = &self.config.active_profile_id;
+            let page = self.config.profiles.iter().find(|p| p.id == *id);
+            let set = self.config.set_of(id);
+            let now = std::time::Instant::now();
+            match page.and_then(|page| self.dial.turn(set, page, *go, now)) {
+                Some((number, count)) => Ok(ActionOutcome {
+                    executed: true,
+                    summary: hub_lang::fill(
+                        "螢幕旋鈕：第 {0} 個畫面，共 {1} 個",
+                        &[&number, &count],
+                    ),
+                }),
+                None => Err(ActionError::Told(
+                    hub_lang::tr("螢幕旋鈕平常只顯示一個畫面，請先多加幾個").into(),
+                )),
             }
         } else {
             self.backend.execute(action)

@@ -185,6 +185,12 @@ impl Gesture {
                 let step = if self == Self::Increase { up } else { -up };
                 ActionKind::StepBrightness { step }
             }
+            (Self::Increase, ActionKind::DialPage { .. }) => ActionKind::DialPage {
+                go: hub_actions::PageStep::Next,
+            },
+            (Self::Decrease, ActionKind::DialPage { .. }) => ActionKind::DialPage {
+                go: hub_actions::PageStep::Previous,
+            },
             (_, action) => action,
         }
     }
@@ -227,6 +233,16 @@ pub struct Profile {
     /// What the screen dial shows while nobody turns it. Without it, its picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dial: Option<DialFace>,
+    /// Whose limits that shows, by the number of the account. Without it, those of the account
+    /// that is chosen for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial_account: Option<u32>,
+    /// What it shows after that, one after the other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dial_more: Vec<Shown>,
+    /// After how many seconds the next one comes by itself. Without it, only by [`ActionKind::DialPage`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dial_seconds: Option<u16>,
     /// Scroll speed for long titles on the Now Playing dial face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marquee_speed: Option<MarqueeSpeed>,
@@ -245,11 +261,22 @@ pub struct Profile {
     pub back_to_first: bool,
 }
 
+/// A value and, where it belongs to an account, which one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    pub face: DialFace,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<u32>,
+}
+
 /// One key with a screen that shows a value of this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyFace {
     pub slot: u8,
     pub face: DialFace,
+    /// As in [`Shown`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<u32>,
 }
 impl KeyFace {
     /// Whether every one of them is something that a key can show, and no key is there twice.
@@ -326,6 +353,11 @@ pub enum DialFace {
     ClaudeReset,
     CodexReset,
     AntigravityReset,
+    /// One limit of all accounts of a service, next to each other.
+    ClaudeCompareSession,
+    ClaudeCompareWeek,
+    CodexCompareSession,
+    CodexCompareWeek,
     /// Free space on the drive that Windows is on.
     DiskFree,
     Date,
@@ -383,6 +415,24 @@ impl Light {
     }
 }
 impl Profile {
+    /// How many things the screen dial can show in turn.
+    pub const DIAL_PAGES: usize = 10;
+    pub const DIAL_SECONDS: std::ops::RangeInclusive<u16> = 3..=3600;
+
+    /// What the screen dial shows by itself, in this order.
+    pub fn dial_pages(&self) -> Vec<Shown> {
+        let account = self.dial_account;
+        let first = self.dial.map(|face| Shown { face, account });
+        let more = self.dial_more.iter().copied();
+        first.into_iter().chain(more).collect()
+    }
+
+    pub fn dial_is_possible(&self) -> bool {
+        (self.dial.is_some() || self.dial_more.is_empty())
+            && self.dial_more.len() < Self::DIAL_PAGES
+            && (self.dial_seconds).is_none_or(|seconds| Self::DIAL_SECONDS.contains(&seconds))
+    }
+
     /// How many uses a knob can have.
     pub const MODES: u8 = 4;
 
@@ -467,6 +517,9 @@ pub struct AppConfig {
     /// How the icons on the keys are drawn: a style of the console. Empty for the usual one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key_art: String,
+    /// The USB port of the base that the cable is in, as the user has said: the base does not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_port: Option<String>,
 }
 
 /// Where one module of a saved arrangement sits, in the terms of `hub_hal::ModulePlacement`: seen
@@ -592,6 +645,9 @@ impl AppConfig {
                 bindings: Vec::new(),
                 lights: Vec::new(),
                 dial: None,
+                dial_account: None,
+                dial_more: Vec::new(),
+                dial_seconds: None,
                 marquee_speed: None,
                 key_faces: Vec::new(),
                 resting: None,
@@ -603,6 +659,7 @@ impl AppConfig {
             panels: Vec::new(),
             boards: Vec::new(),
             key_art: String::new(),
+            usb_port: None,
         }
     }
 
@@ -640,11 +697,7 @@ impl AppConfig {
     fn page_after(&self, id: &str, go: hub_actions::PageStep) -> Option<(usize, usize, String)> {
         let pages = self.pages_of(id);
         let (at, count) = (pages.iter().position(|page| *page == id)?, pages.len());
-        let next = match go {
-            hub_actions::PageStep::Next => (at + 1) % count,
-            hub_actions::PageStep::Previous => (at + count - 1) % count,
-            hub_actions::PageStep::First => 0,
-        };
+        let next = go.from(at, count);
         Some((next + 1, count, pages[next].to_owned()))
     }
 
@@ -671,7 +724,16 @@ impl AppConfig {
         // What somebody has put aside is theirs, and nothing of it is in use.
         self.panels.clear();
         self.boards.clear();
+        self.usb_port = None;
         for profile in &mut self.profiles {
+            // The accounts are those of another computer.
+            profile.dial_account = None;
+            let more = profile.dial_more.iter_mut().map(|one| &mut one.account);
+            let keys = profile.key_faces.iter_mut().map(|one| &mut one.account);
+            let resting = profile.resting.iter_mut().flat_map(|r| &mut r.faces);
+            for account in more.chain(keys).chain(resting.map(|one| &mut one.account)) {
+                *account = None;
+            }
             for binding in &mut profile.bindings {
                 // The file with the picture stays on the computer it belongs to.
                 binding.picture = None;
@@ -794,7 +856,48 @@ pub struct FlowDispatcher<B: ActionBackend> {
     second: HashSet<(String, ControlId, Option<Gesture>)>,
     /// The use that a knob is in now, by set of keys. Without an entry it is the first one.
     modes: HashMap<(String, ModuleModel, u8), u8>,
+    dial: DialTurns,
     player: Option<Player>,
+}
+
+/// Which of its values the screen dial shows. When they take turns by themselves this follows from
+/// the time, so nobody has to count.
+struct DialTurns {
+    begun: Instant,
+    /// The one that somebody has turned to and when, by set of keys.
+    chosen: HashMap<String, (usize, Instant)>,
+}
+impl DialTurns {
+    fn new() -> Self {
+        Self {
+            begun: Instant::now(),
+            chosen: HashMap::new(),
+        }
+    }
+    fn at(&self, set: &str, page: &Profile, now: Instant) -> usize {
+        let count = page.dial_pages().len().max(1);
+        let chosen = self.chosen.get(set).copied();
+        let (from, since) = chosen.unwrap_or((0, self.begun));
+        let passed = now.saturating_duration_since(since).as_secs();
+        let turns = (page.dial_seconds).map_or(0, |every| passed / u64::from(every.max(1)));
+        (from % count + (turns % count as u64) as usize) % count
+    }
+    /// The number of the one that comes, and how many there are. `None` when there is only one.
+    fn turn(
+        &mut self,
+        set: &str,
+        page: &Profile,
+        go: hub_actions::PageStep,
+        now: Instant,
+    ) -> Option<(usize, usize)> {
+        let (at, count) = (self.at(set, page, now), page.dial_pages().len());
+        if count < 2 {
+            return None;
+        }
+        let next = go.from(at, count);
+        self.chosen.insert(set.to_owned(), (next, now));
+        Some((next + 1, count))
+    }
 }
 
 /// Runs a sequence that takes longer on a thread of its own, until it ends or the token says so.
@@ -816,6 +919,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             slides: HashMap::new(),
             second: HashSet::new(),
             modes: HashMap::new(),
+            dial: DialTurns::new(),
             player: None,
         }
     }
@@ -839,6 +943,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
             config: &mut self.config,
             fallback: &mut self.fallback,
             automatic: &mut self.automatic,
+            dial: &mut self.dial,
             reports: &mut Vec::new(),
             steps: &[],
             cursor: 0,
@@ -926,6 +1031,22 @@ impl<B: ActionBackend> FlowDispatcher<B> {
 
     pub fn active_set(&self) -> &str {
         self.config.set_of(&self.config.active_profile_id)
+    }
+
+    /// What the screen dial shows by itself now, as the number in [`Profile::dial_pages`].
+    pub fn dial_page(&self, now: Instant) -> usize {
+        let page = self.page();
+        page.map_or(0, |page| self.dial.at(self.active_set(), page, now))
+    }
+
+    /// Whether there is such a one. It stays as long as one that somebody has turned to.
+    pub fn show_dial_page(&mut self, at: usize) -> bool {
+        let count = self.page().map_or(0, |page| page.dial_pages().len());
+        let set = self.active_set().to_owned();
+        if at < count {
+            self.dial.chosen.insert(set, (at, Instant::now()));
+        }
+        at < count
     }
 
     /// Which page of its set is in use, and how many it has.
@@ -1215,6 +1336,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                     config: &mut self.config,
                     fallback: &mut self.fallback,
                     automatic: &mut self.automatic,
+                    dial: &mut self.dial,
                     reports: &mut self.last_steps,
                     steps: &[],
                     cursor: 0,
@@ -1257,6 +1379,7 @@ impl<B: ActionBackend> FlowDispatcher<B> {
                     config: &mut self.config,
                     fallback: &mut self.fallback,
                     automatic: &mut self.automatic,
+                    dial: &mut self.dial,
                     reports: &mut self.last_steps,
                     steps: sequence.steps(),
                     cursor: 0,

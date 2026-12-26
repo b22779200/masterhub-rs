@@ -71,6 +71,8 @@ Die Konsole erkennt, welche Module angeschlossen sind, wo sie auf der Basis sitz
 - **Drehen**: „Drehen“ unter „Aufbau“ → „Von Hand“ oder der runde Pfeil unten rechts am Modul. Es dreht nur in passende Richtungen. Passt es dort nicht, rückt es an den nächsten freien Platz und du erfährst es.
 - **Tastatur**: Enter auf einem Modul neben der Basis, Platz mit den Pfeiltasten wählen, wieder Enter; Esc bricht ab. Module auf der Basis wählst du unter „Aufbau“ → „Von Hand“: Enter verschiebt, R dreht, Entf nimmt herunter. R geht auch bei der Platzwahl.
 
+**Wo das USB-Kabel steckt**: Die Basis meldet es nicht, deshalb markierst du es einmal. Klicke unter „Aufbau“ den Anschluss im Bild an oder wähle ihn darunter. Er leuchtet und bleibt gemerkt. Bei einem Wechsel den neuen anklicken; ein zweiter Klick auf denselben entfernt die Markierung.
+
 Auf eine Basis passen nicht alle Module. Ist etwas im Weg, erklärt die Seite den Grund und bietet einen Tausch an. Die Basis kann liegen oder stehen; die Module drehen sich mit.
 
 Ein Modul passt nur, wo die Kontakte sich treffen, also nicht überall und nicht in jeder Richtung. Die Lage der Kontakte stammt aus cmh-sdk; weicht deine Basis ab, gilt die echte. Angeboten werden nur Plätze, die ganz auf der Basis liegen. Ragt ein echtes Modul über den Rand, wird es am nächsten Platz gezeichnet und du erfährst es. Die Nummern von Drehknöpfen, Walzen und Reglern gehören zum Modul: Drehen ändert weder Nummern noch Einstellungen.
@@ -145,8 +147,17 @@ Die CPU-Temperatur ist die, die Windows für die Hauptplatine nennt, nicht die j
 - **Laufender Titel**: Cover und Name; lange Namen laufen durch, das Tempo ist wählbar. Ohne Musik erscheint das Symbol der Aktion.
 - **Wetter**: Wähle zuerst einen Ort; vorher geht nichts online. Solange Wetter angezeigt wird, kommt etwa alle 20 Minuten eine Anfrage, nur mit den ungefähren Koordinaten. Quelle: Open-Meteo.com (CC BY 4.0). „Kein Wetter abrufen“ beendet das.
 - **Claude Code und Codex**: arbeitet, wartet auf dich, fertig, ruht oder aus. Gelesen wird nur der Status, den diese Programme auf dem Computer hinterlassen, nie die Chats; ihre Einstellungen bleiben unberührt. Wartet eines auf dich, blinkt Taste oder Drehknopf orange, bis du antwortest.
-- **KI-Limits**: der Rest der 5 Stunden und der Woche für Claude, Codex und Antigravity, auch zusammen. Die Zahl ist, **was übrig ist**: ab 30 % orange, ab 10 % rot. Der Drehknopf zeigt auch den Reset. Die Reset-Zeiten gibt es auch einzeln, innerhalb eines Tages als Uhrzeit, danach als Datum. Gefragt wird direkt das offizielle Programm jedes Dienstes (Claude Code, Codex CLI, Antigravity CLI); es muss installiert und angemeldet sein. Auf der Seite „KI-Limits“ kannst du dich anmelden, ein weiteres Konto hinzufügen, das gezeigte Konto wählen, Unbenutztes abschalten und das Intervall festlegen: 1 bis 60 Minuten oder nur auf Knopfdruck; Antigravity höchstens alle 2 Minuten und vorerst mit einem Konto. Die Anmeldung läuft im offiziellen Programm; dieses Programm sieht und speichert weder Passwort noch Zugangsdaten. Nach einem Fehler bleibt die letzte Zahl, und die Seite nennt ihren Stand; ist ein Limit zurückgesetzt, erscheint „--“ statt einer alten Zahl.
+- **KI-Limits**: der Rest der 5 Stunden und der Woche für Claude, Codex und Antigravity, auch zusammen. Die Zahl ist, **was übrig ist**: ab 30 % orange, ab 10 % rot. Der Drehknopf zeigt auch, wie lange es bis zum Reset dauert. Das gibt es auch einzeln: `5D14H` sind 5 Tage und 14 Stunden, `3H07M` 3 Stunden und 7 Minuten, `45M` 45 Minuten. Gefragt wird direkt das offizielle Programm jedes Dienstes (Claude Code, Codex CLI, Antigravity CLI); es muss installiert und angemeldet sein. Auf der Seite „KI-Limits“ kannst du dich anmelden, ein weiteres Konto hinzufügen, das gezeigte Konto wählen, Unbenutztes abschalten und das Intervall festlegen: 1 bis 60 Minuten oder nur auf Knopfdruck; Antigravity höchstens alle 2 Minuten und vorerst mit einem Konto. Die Anmeldung läuft im offiziellen Programm; dieses Programm sieht und speichert weder Passwort noch Zugangsdaten. Nach einem Fehler bleibt die letzte Zahl, und die Seite nennt ihren Stand; ist ein Limit zurückgesetzt, erscheint „--“ statt einer alten Zahl.
+- **Mehrere Konten**: Ist unter „KI-Limits“ ein zweites Konto hinzugefügt, kann jede Taste und jede Anzeige des Display-Drehknopfs unter „Welches Konto?“ ein eigenes zeigen. Ohne Auswahl gilt die Seite „KI-Limits“. Jedes Konto hat einen Namen und eine Farbe; den Namen änderst du auf dieser Seite, bis zu acht Buchstaben sind am besten lesbar. Alle Konten zusammen, höchstens drei, gibt es ebenfalls als Anzeige.
 - **Freier Speicherplatz**: des Laufwerks mit Windows, in GB.
+
+### Mehrere Anzeigen auf dem Display-Drehknopf
+
+Nach der ersten Auswahl fügt „Anzeige hinzufügen“ weitere hinzu, bis zu 10. Die Reihenfolge lässt sich ändern.
+
+- **Mit Drehknopf oder Walze**: anklicken und „Zum Wechseln der Anzeige am Display-Drehknopf“ wählen. Im Uhrzeigersinn kommt die nächste, gegen den Uhrzeigersinn die vorige; nach der letzten folgt die erste. Der Display-Drehknopf selbst kann weiter die Lautstärke regeln.
+- **Automatisch**: wählen, nach wie vielen Sekunden (3 bis 60) die nächste kommt, oder „Nicht automatisch wechseln“. Nach dem Drehen beginnt die Zeit dort neu.
+- Auch eine Taste kann das; die Aktionen stehen unter „Mehr“.
 
 ### Werte auf Tasten und die Ruheanzeige
 

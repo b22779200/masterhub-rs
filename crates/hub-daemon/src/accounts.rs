@@ -100,28 +100,53 @@ fn user_folder() -> Option<PathBuf> {
 
 /* ---------- limits ---------- */
 
-/// When a limit begins again: the time if that is within a day, otherwise the date.
+/// How long it takes until a limit begins again, in minutes that have begun.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Reset {
-    Time(u8, u8),
-    Date(u8, u8),
-}
+pub(crate) struct Reset(pub u32);
 impl Reset {
     fn of(moment: u64, now: u64) -> Option<Self> {
-        let left = moment.checked_sub(now)?;
-        let there = clock_at(moment)?;
-        Some(if left < 24 * 60 * 60 * 1000 {
-            Self::Time(there.hour, there.minute)
-        } else {
-            Self::Date(there.month, there.day)
-        })
+        let left = moment.checked_sub(now)?.div_ceil(60 * 1000);
+        Some(Self(u32::try_from(left).ok()?))
     }
+    /// `5D14H`, `3H07M` or `45M`.
     pub fn text(self) -> String {
-        match self {
-            Self::Time(hour, minute) => format!("{hour:02}:{minute:02}"),
-            Self::Date(month, day) => format!("{month}/{day}"),
+        let (hours, minutes) = (self.0 / 60, self.0 % 60);
+        match (hours / 24, hours % 24) {
+            (0, 0) => format!("{minutes}M"),
+            (0, hours) => format!("{hours}H{minutes:02}M"),
+            (days, hours) => format!("{days}D{hours:02}H"),
         }
     }
+}
+
+/// The name of an account as far as there is room for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Nick([u8; 48], u8);
+impl Nick {
+    pub fn new(name: &str) -> Self {
+        let mut end = name.len().min(48);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut bytes = [0; 48];
+        bytes[..end].copy_from_slice(&name.as_bytes()[..end]);
+        Self(bytes, end as u8)
+    }
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.0[..usize::from(self.1)]).unwrap_or_default()
+    }
+}
+impl std::fmt::Debug for Nick {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.text().fmt(f)
+    }
+}
+
+/// One of several accounts of a service: its name, and its number for the colour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Whose {
+    pub name: Nick,
+    pub at: u8,
 }
 
 /// What is left of one limit of an account, in percent.
@@ -563,11 +588,11 @@ struct Account {
     folder: Option<PathBuf>,
 }
 impl Account {
-    fn usual(service: Service) -> Self {
+    fn usual(service: Service, name: &str) -> Self {
         Self {
             service,
             id: USUAL,
-            name: String::new(),
+            name: name.to_owned(),
             folder: None,
         }
     }
@@ -596,6 +621,8 @@ struct Settings {
     /// Which account the keys and the dial show.
     shown: [u32; 3],
     accounts: Vec<Account>,
+    /// What the user calls the account that each program itself uses.
+    usual_names: [String; 3],
     next_id: u32,
     /// The version of Claude Code that cannot tell its limits.
     refused: u64,
@@ -607,6 +634,7 @@ impl Default for Settings {
             on: [true; 3],
             shown: [USUAL; 3],
             accounts: Vec::new(),
+            usual_names: Default::default(),
             next_id: 1,
             refused: 0,
         }
@@ -627,6 +655,10 @@ impl Settings {
             shown: Service::ALL
                 .map(|service| value["shown"][service.name()].as_u64())
                 .map(|id| id.and_then(|id| u32::try_from(id).ok()).unwrap_or(USUAL)),
+            usual_names: Service::ALL.map(|service| {
+                let name = value["usual_names"][service.name()].as_str();
+                name.unwrap_or_default().chars().take(40).collect()
+            }),
             next_id: (value["next_id"].as_u64())
                 .and_then(|id| u32::try_from(id).ok())
                 .unwrap_or(1)
@@ -654,11 +686,15 @@ impl Settings {
         };
         json!({"minutes": self.minutes, "on": each(&|n| json!(self.on[n])),
             "shown": each(&|n| json!(self.shown[n])), "accounts": accounts,
+            "usual_names": each(&|n| json!(self.usual_names[n])),
             "next_id": self.next_id, "refused": self.refused})
+    }
+    fn usual(&self, service: Service) -> Account {
+        Account::usual(service, &self.usual_names[service as usize])
     }
     fn account(&self, service: Service, id: u32) -> Option<Account> {
         if id == USUAL {
-            return Some(Account::usual(service));
+            return Some(self.usual(service));
         }
         let mut accounts = self.accounts.iter();
         let account = accounts.find(|account| account.service == service && account.id == id);
@@ -667,7 +703,7 @@ impl Settings {
     fn all(&self) -> Vec<Account> {
         let of = |service: Service| {
             let more = self.accounts.iter().filter(move |a| a.service == service);
-            std::iter::once(Account::usual(service)).chain(more.cloned())
+            std::iter::once(self.usual(service)).chain(more.cloned())
         };
         Service::ALL.into_iter().flat_map(of).collect()
     }
@@ -865,19 +901,58 @@ impl Accounts {
         }
     }
 
-    /// What is left of the account that was chosen for the keys and the dial.
-    pub fn latest(&self, service: Service) -> Option<Usage> {
-        let mut inner = lock(&self.inner);
-        if !inner.settings.on[service as usize] {
-            return None;
+    /// What is left of this account, or of the one that was chosen for all keys and the dial.
+    /// Whose it is counts only where there are several.
+    pub fn latest(&self, service: Service, id: Option<u32>) -> (Option<Whose>, Option<Usage>) {
+        let inner = &mut *lock(&self.inner);
+        let id = id.unwrap_or(inner.settings.shown[service as usize]);
+        let all = self.of(inner, service, Some(id));
+        let one = all.iter().find(|(other, ..)| *other == id);
+        let several = all.len() > 1;
+        one.map_or((None, None), |(_, whose, usage)| {
+            (several.then_some(*whose), *usage)
+        })
+    }
+
+    /// What is left of the first accounts of this service.
+    pub fn compare(&self, service: Service) -> [Option<(Whose, Option<Usage>)>; 3] {
+        let inner = &mut *lock(&self.inner);
+        let mut all = self.of(inner, service, None).into_iter().take(3);
+        [(); 3].map(|()| all.next().map(|(_, whose, usage)| (whose, usage)))
+    }
+    /// `only`: the one that somebody wants to see. Without it, the first ones.
+    fn of(
+        &self,
+        inner: &mut Inner,
+        service: Service,
+        only: Option<u32>,
+    ) -> Vec<(u32, Whose, Option<Usage>)> {
+        let on = inner.settings.on[service as usize];
+        let all = inner.settings.all().into_iter();
+        let all: Vec<_> = all.filter(|a| a.service == service).collect();
+        let mut told = Vec::new();
+        for (at, account) in all.into_iter().enumerate() {
+            let name = match account.name.as_str() {
+                "" => hub_lang::tr("原本"),
+                name => name,
+            };
+            let whose = Whose {
+                name: Nick::new(name),
+                at: at as u8,
+            };
+            let wanted = only.map_or(at < 3, |id| id == account.id);
+            let usage = match (on && wanted, self.simulated) {
+                (false, _) => None,
+                (true, true) => Some(pretended(service, at)),
+                (true, false) => {
+                    let known = inner.known(service, account.id);
+                    known.asked = Some(Instant::now());
+                    known.usage(now())
+                }
+            };
+            told.push((account.id, whose, usage));
         }
-        if self.simulated {
-            return Some(pretended(service));
-        }
-        let id = inner.settings.shown[service as usize];
-        let known = inner.known(service, id);
-        known.asked = Some(Instant::now());
-        known.usage(now())
+        told
     }
 
     /// Where the programs write down what they do: the usual folder and those of the accounts.
@@ -903,12 +978,15 @@ impl Accounts {
             let known = inner.known(account.service, account.id);
             known.asked = Some(Instant::now());
             let (state, usage) = if self.simulated {
-                (State::Fine, Some(pretended(account.service)))
+                (
+                    State::Fine,
+                    Some(pretended(account.service, account.id as usize)),
+                )
             } else {
                 (known.state, known.usage(now))
             };
             let at = known.answer.and_then(|(at, _)| clock_at(at));
-            let at = at.map(|at| Reset::Time(at.hour, at.minute).text());
+            let at = at.map(|at| format!("{:02}:{:02}", at.hour, at.minute));
             accounts.push(json!({"service": account.service.name(), "id": account.id,
                 "name": account.name, "own": account.folder.is_none(), "state": state.name(),
                 "usage": usage.map(Usage::json), "at": at, "signing_in": signing_in}));
@@ -965,10 +1043,7 @@ impl Accounts {
         let service = Service::named(&body["service"]).ok_or((400, "沒有這種設定"))?;
         let variable = service.variable();
         variable.ok_or((400, "反重力目前只能用一個帳號"))?;
-        let name = body["name"].as_str().unwrap_or_default().trim();
-        if name.is_empty() || name.chars().count() > 40 {
-            return Err((400, "請幫這個帳號取個名字"));
-        }
+        let name = name_in(&body)?;
         let folder = match body["folder"].as_str().map(str::trim) {
             None | Some("") => None,
             Some(folder) => Some(existing_folder(service, folder)?),
@@ -984,7 +1059,7 @@ impl Accounts {
         let mut account = Account {
             service,
             id: settings.next_id,
-            name: name.to_owned(),
+            name,
             folder,
         };
         if account.folder.is_none() {
@@ -1003,6 +1078,24 @@ impl Accounts {
         let mut all = self.describe();
         all["added"] = json!(id);
         Ok(all)
+    }
+
+    pub fn rename(&self, raw: &[u8]) -> ApiResult {
+        let account = self.named(raw)?;
+        let body: Value = serde_json::from_slice(raw).unwrap_or_default();
+        let name = name_in(&body)?;
+        let mut inner = lock(&self.inner);
+        let mut settings = inner.settings.clone();
+        if account.id == USUAL {
+            settings.usual_names[account.service as usize] = name;
+        } else {
+            let mut all = settings.accounts.iter_mut();
+            let one = all.find(|a| (a.service, a.id) == (account.service, account.id));
+            one.ok_or((404, "找不到這個帳號，請重新整理"))?.name = name;
+        }
+        inner.change(settings)?;
+        drop(inner);
+        Ok(self.describe())
     }
 
     /// Opens the program where the user signs in. Nothing of that passes through here.
@@ -1096,6 +1189,15 @@ impl Drop for Accounts {
     }
 }
 
+fn name_in(body: &Value) -> Result<String, (u16, &'static str)> {
+    let name = body["name"].as_str().unwrap_or_default().trim();
+    let fits = !name.is_empty() && name.chars().count() <= 40;
+    let plain = fits && !name.chars().any(char::is_control);
+    plain
+        .then(|| name.to_owned())
+        .ok_or((400, "請幫這個帳號取個名字"))
+}
+
 /// A folder on this computer in which the program has been used.
 fn existing_folder(service: Service, folder: &str) -> Result<PathBuf, (u16, &'static str)> {
     let path = PathBuf::from(folder.trim_matches('"'));
@@ -1114,8 +1216,10 @@ fn existing_folder(service: Service, folder: &str) -> Result<PathBuf, (u16, &'st
     Ok(path)
 }
 
-fn pretended(service: Service) -> Usage {
+/// `at`: a further account of the service, which has other numbers.
+fn pretended(service: Service, at: usize) -> Usage {
     let (session, week) = match service {
+        _ if at > 0 => (33, 64),
         Claude => (58, 71),
         Codex => (96, 22),
         Antigravity => (84, 7),
@@ -1125,8 +1229,8 @@ fn pretended(service: Service) -> Usage {
         Some(Limit { left, resets })
     };
     Usage {
-        session: limit(session, Reset::Time(18, 30)),
-        week: limit(week, Reset::Date(12, 31)),
+        session: limit(session, Reset(3 * 60 + 7)),
+        week: limit(week, Reset((5 * 24 + 14) * 60)),
     }
 }
 
@@ -1314,13 +1418,8 @@ mod tests {
             (usage.session.unwrap().left, usage.week.unwrap().left),
             (20, 70)
         );
-        if cfg!(windows) {
-            assert!(matches!(usage.week.unwrap().resets, Some(Reset::Date(..))));
-            assert!(matches!(
-                usage.session.unwrap().resets,
-                Some(Reset::Time(..))
-            ));
-        }
+        assert_eq!(usage.week.unwrap().resets, Some(Reset(3 * 24 * 60)));
+        assert_eq!(usage.session.unwrap().resets, Some(Reset(1)));
         // What was heard stays when the next question fails, but not for ever.
         known.take(Err(State::Failed), NOW + 2000);
         let usage = known.usage(NOW + 2000).unwrap();
@@ -1328,7 +1427,11 @@ mod tests {
         assert_eq!(known.usage(NOW + DAY), None);
         known.take(Err(State::SignedOut), NOW + 3000);
         assert_eq!(known.usage(NOW + 3000), None);
-        assert_eq!(Reset::Time(9, 5).text(), "09:05");
+        let texts = [1, 59, 60, 187, 1439, 1440, 8040].map(|minutes| Reset(minutes).text());
+        assert_eq!(
+            texts,
+            ["1M", "59M", "1H00M", "3H07M", "23H59M", "1D00H", "5D14H"]
+        );
     }
 
     #[test]
@@ -1353,7 +1456,7 @@ mod tests {
         let accounts = open(&folder, false);
         let next = || lock(&accounts.inner).next().map(|account| account.service);
         assert_eq!(next(), None);
-        assert_eq!(accounts.latest(Codex), None);
+        assert_eq!(accounts.latest(Codex, None), (None, None));
         assert_eq!(next(), Some(Codex));
         accounts
             .configure(&say(json!({"on": {"codex": false}})))
@@ -1559,13 +1662,56 @@ mod tests {
         let folder = folder("virtual");
         let accounts = open(&folder, true);
         assert!(accounts.thread.is_none());
-        assert_eq!(accounts.latest(Claude), Some(pretended(Claude)));
+        assert_eq!(
+            accounts.latest(Claude, None),
+            (None, Some(pretended(Claude, 0)))
+        );
         let usual = say(json!({"service": "claude", "id": 0}));
         assert_eq!(accounts.sign_in(&usual).unwrap_err().0, 422);
         accounts
             .configure(&say(json!({"on": {"claude": false}})))
             .unwrap();
-        assert_eq!(accounts.latest(Claude), None);
+        assert_eq!(accounts.latest(Claude, None), (None, None));
+        drop(accounts);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn every_key_can_show_an_account_of_its_own() {
+        let folder = folder("own");
+        let accounts = open(&folder, true);
+        // There is only one, so nothing says whose it is.
+        assert_eq!(accounts.latest(Claude, Some(USUAL)).0, None);
+        let id = add_id(&accounts) as u32;
+        let name = |id| {
+            let (whose, usage) = accounts.latest(Claude, id);
+            (usage.unwrap().session.unwrap().left, whose.unwrap())
+        };
+        let (first, second) = (name(None), name(Some(id)));
+        assert_eq!((first.0, first.1.at), (58, 0));
+        assert_eq!((second.0, second.1.at), (33, 1));
+        assert_eq!(
+            (first.1.name.text(), second.1.name.text()),
+            ("原本", "next")
+        );
+        let call = |id: u32, name: &str| {
+            accounts.rename(&say(json!({"service": "claude", "id": id, "name": name})))
+        };
+        call(USUAL, " 公司 ").unwrap();
+        call(id, &"長".repeat(40)).unwrap();
+        for wrong in ["", " ", "a\nb", &"長".repeat(41)] {
+            assert_eq!(call(id, wrong).unwrap_err().0, 400);
+        }
+        assert_eq!(call(77, "x").unwrap_err().0, 404);
+        assert_eq!(name(Some(id)).1.name.text(), "長".repeat(16));
+        let all = accounts.compare(Claude);
+        assert!(all[2].is_none() && all[1].unwrap().0.at == 1);
+        // One that is gone shows nothing, not somebody else's.
+        assert_eq!(accounts.latest(Claude, Some(77)), (None, None));
+        drop(accounts);
+        let accounts = open(&folder, true);
+        let (whose, _) = accounts.latest(Claude, Some(USUAL));
+        assert_eq!(whose.unwrap().name.text(), "公司");
         drop(accounts);
         fs::remove_dir_all(folder).unwrap();
     }

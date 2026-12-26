@@ -110,7 +110,9 @@ const list = [
   ['page-first', T('回第一頁'), Tk('第一頁'), 'chevrons-left', 'amber', T('分頁'), () => ({ type: 'key_page', go: 'first' })],
   ['swap-output', T('喇叭和耳機來回換'), Tk('喇叭耳機'), 'arrow-left-right', 'cyan', T('聲音'), () => audio('DefaultOutput', { SwapDefaultOutput: ['', ''] }), true],
   ['alternate', T('兩個動作輪流做'), Tk('輪流'), 'repeat', 'amber', T('更多'), () => ({ type: 'alternate', first: hotkey(), second: hotkey() }), true],
-  ['screens-off', T('關掉裝置的螢幕和燈'), Tk('關螢幕'), 'moon', 'violet', T('更多'), () => ({ type: 'screens_off' })]
+  ['screens-off', T('關掉裝置的螢幕和燈'), Tk('關螢幕'), 'moon', 'violet', T('更多'), () => ({ type: 'screens_off' })],
+  ['dial-next', T('螢幕旋鈕換下一個畫面'), Tk('下個畫面'), 'chevron-right', 'cyan', T('更多'), () => ({ type: 'dial_page', go: 'next' })],
+  ['dial-prev', T('螢幕旋鈕換上一個畫面'), Tk('上個畫面'), 'chevron-left', 'cyan', T('更多'), () => ({ type: 'dial_page', go: 'previous' })]
 ];
 export const ACTIONS = Object.fromEntries(list.map(([id, name, short, icon, color, group, make, ask]) => [id, { id, name, short, icon: icon === 'music-stop' ? 'pause' : icon, color, group, make, ask: !!ask, app: SERVICES[id.split('-')[0]] }]));
 export const UNKNOWN = { id: 'other', name: T('其他動作'), icon: 'zap', color: 'white' };
@@ -132,6 +134,7 @@ export function blockOf(action) {
   if (action.type === 'step_brightness') return action.step < 0 ? ACTIONS.dimmer : ACTIONS.brighter;
   if (action.type === 'key_page') return ACTIONS[{ next: 'page-next', previous: 'page-prev', first: 'page-first' }[action.go]] || UNKNOWN;
   if (action.type === 'screens_off') return ACTIONS['screens-off'];
+  if (action.type === 'dial_page') return ACTIONS[action.go === 'previous' ? 'dial-prev' : 'dial-next'];
   return { open_url: ACTIONS.web, switch_profile: ACTIONS.page }[action.type] || ACTIONS[action.type] || UNKNOWN;
 }
 /** The name as the key shows it, empty if the user does not want it there. */
@@ -146,6 +149,7 @@ export const faceOf = (bindings, model, index) => [undefined, ...WAYS.M131E].map
 /** What an action for every movement does on one of them: a step follows the direction. The same as `Gesture::turned` in hub-flow. */
 export function turnedAction(action, way) {
   if (action.type === 'step_brightness' && TURN.includes(way)) return { ...action, step: way === 'increase' ? Math.abs(action.step) : -Math.abs(action.step) };
+  if (action.type === 'dial_page' && TURN.includes(way)) return { ...action, go: way === 'increase' ? 'next' : 'previous' };
   const step = action.type === 'audio' && action.op.StepPercent;
   return step && TURN.includes(way) ? { ...action, op: { StepPercent: way === 'increase' ? Math.abs(step) : -Math.abs(step) } } : structuredClone(action);
 }
@@ -179,6 +183,8 @@ export function editControl(bindings, id, config, edit) {
 /** What the screen dial shows for a moment after a movement, as if it were a control of its own; undefined if there is nothing to tell. The same as `moved_face` in pictures.rs. */
 export function movedFace(bindings, way) {
   const own = gesture => bindings.find(b => b.model === 'M131E' && (b.gesture ?? undefined) === gesture), face = faceOf(bindings, 'M131E', 0), mine = own(way), all = own(undefined); if (!face) return undefined;
+  // What it brings is already the answer.
+  if ((mine || all)?.action.type === 'dial_page') return undefined;
   let shown = mine && { ...mine };
   if (!mine) { if (!all || HOLD.includes(way)) return undefined; shown = { ...all, action: turnedAction(all.action, way) }; if (blockOf(shown.action) === blockOf(all.action)) return undefined; }
   // The name of the whole dial says nothing about one movement.
@@ -192,13 +198,30 @@ export function movedLevel(bindings, way) {
   if (!action || mine?.moved_picture) return null;
   return action.type === 'audio' && (action.op.SetPercent !== undefined || action.op.StepPercent !== undefined) ? 'volume' : /_brightness$/.test(action.type) ? 'brightness' : null;
 }
+/** What the screen dial shows by itself, one after the other: `[{ face, account }]`. The same as `Profile::dial_pages` in hub-flow. */
+export const dialPages = p => p?.dial ? [{ face: p.dial, account: p.dial_account }, ...p.dial_more || []] : [];
+export const MAX_DIAL_PAGES = 10, DIAL_FIELDS = ['dial', 'dial_account', 'dial_more', 'dial_seconds', 'marquee_speed'];
+export function setDialPages(p, pages) {
+  const [first, ...more] = pages; for (const name of ['dial', 'dial_account', 'dial_more']) delete p[name];
+  if (first) { p.dial = first.face; if (first.account !== undefined) p.dial_account = first.account; }
+  if (more.length) p.dial_more = more.map(({ face, account }) => account === undefined ? { face } : { face, account }); else delete p.dial_seconds;
+}
+/** Which of them it is while trying. `turned`: where somebody turned to and when. */
+export function dialAt(p, turned = { from: 0, since: Date.now() }) {
+  const count = dialPages(p).length || 1; return (turned.from + (p?.dial_seconds ? Math.floor((Date.now() - turned.since) / 1000 / p.dial_seconds) : 0)) % count;
+}
+/** The service of a face that shows an account, and whether it shows all of them. */
+export const accountOf = face => /^(claude|codex|antigravity)_(session|week|usage|reset)$/.exec(face)?.[1];
+export const comparedOf = face => /^(claude|codex)_compare_(session|week)$/.exec(face)?.[1];
+/** One for each account of a service, in this order. The same as `HUES` in gauges.rs. */
+export const HUES = ['#ff9f43', '#4aa8ff', '#ff6fb5', '#a98bff', '#3fce78', '#e8d44d'];
 /** What the screen dial can show by itself, as the engine calls it (`DialFace` in hub-flow). */
-const FACES = [['clock', T('時鐘')], ['volume', T('目前音量')], ['now_playing', T('正在播的歌名和封面')], ['temperatures', T('CPU 和 GPU 溫度')], ['cpu_temperature', T('CPU 溫度')], ['gpu_temperature', T('GPU 溫度')], ['cpu_load', T('CPU 使用率')], ['gpu_load', T('GPU 使用率')], ['memory', T('記憶體用量')], ['download', T('下載速度')], ['upload', T('上傳速度')], ['date', T('日期')], ['weather', T('天氣')], ['claude', T('Claude Code 在做什麼')], ['codex', T('Codex 在做什麼')], ['claude_session', T('Claude 額度：5 小時剩餘')], ['claude_week', T('Claude 額度：本週剩餘')], ['claude_usage', T('Claude 額度：兩個一起')], ['claude_reset', T('Claude 額度：重置時間')], ['codex_session', T('Codex 額度：5 小時剩餘')], ['codex_week', T('Codex 額度：本週剩餘')], ['codex_usage', T('Codex 額度：兩個一起')], ['codex_reset', T('Codex 額度：重置時間')], ['antigravity_session', T('反重力額度：5 小時剩餘')], ['antigravity_week', T('反重力額度：本週剩餘')], ['antigravity_usage', T('反重力額度：兩個一起')], ['antigravity_reset', T('反重力額度：重置時間')], ['disk_free', T('硬碟剩餘空間')], ['page_number', T('第幾頁')]];
+const FACES = [['clock', T('時鐘')], ['volume', T('目前音量')], ['now_playing', T('正在播的歌名和封面')], ['temperatures', T('CPU 和 GPU 溫度')], ['cpu_temperature', T('CPU 溫度')], ['gpu_temperature', T('GPU 溫度')], ['cpu_load', T('CPU 使用率')], ['gpu_load', T('GPU 使用率')], ['memory', T('記憶體用量')], ['download', T('下載速度')], ['upload', T('上傳速度')], ['date', T('日期')], ['weather', T('天氣')], ['claude', T('Claude Code 在做什麼')], ['codex', T('Codex 在做什麼')], ['claude_session', T('Claude 額度：5 小時剩餘')], ['claude_week', T('Claude 額度：本週剩餘')], ['claude_usage', T('Claude 額度：兩個一起')], ['claude_reset', T('Claude 額度：重置倒數')], ['codex_session', T('Codex 額度：5 小時剩餘')], ['codex_week', T('Codex 額度：本週剩餘')], ['codex_usage', T('Codex 額度：兩個一起')], ['codex_reset', T('Codex 額度：重置倒數')], ['claude_compare_session', T('Claude 額度：各帳號 5 小時')], ['claude_compare_week', T('Claude 額度：各帳號本週')], ['codex_compare_session', T('Codex 額度：各帳號 5 小時')], ['codex_compare_week', T('Codex 額度：各帳號本週')], ['antigravity_session', T('反重力額度：5 小時剩餘')], ['antigravity_week', T('反重力額度：本週剩餘')], ['antigravity_usage', T('反重力額度：兩個一起')], ['antigravity_reset', T('反重力額度：重置倒數')], ['disk_free', T('硬碟剩餘空間')], ['page_number', T('第幾頁')]];
 /** What a single key can show: the same without those that have no room (`DialFace::fits_key`). */
 /** Where most users are: name, latitude, longitude. Everything else is looked up. */
 export const PLACES = [[T('基隆市'), 25.13, 121.74], [T('臺北市'), 25.04, 121.56], [T('新北市'), 25.01, 121.46], [T('桃園市'), 24.99, 121.3], [T('新竹市'), 24.8, 120.97], [T('新竹縣'), 24.84, 121.01], [T('苗栗縣'), 24.56, 120.82], [T('臺中市'), 24.15, 120.67], [T('彰化縣'), 24.08, 120.54], [T('南投縣'), 23.91, 120.68], [T('雲林縣'), 23.71, 120.54], [T('嘉義市'), 23.48, 120.45], [T('嘉義縣'), 23.46, 120.25], [T('臺南市'), 22.99, 120.21], [T('高雄市'), 22.63, 120.3], [T('屏東縣'), 22.67, 120.49], [T('宜蘭縣'), 24.76, 121.75], [T('花蓮縣'), 23.99, 121.6], [T('臺東縣'), 22.76, 121.14], [T('澎湖縣'), 23.57, 119.58], [T('金門縣'), 24.43, 118.32], [T('連江縣（馬祖）'), 26.16, 119.95]].map(([name, latitude, longitude]) => ({ name, latitude, longitude }));
 /** The same in groups, for choosing one of them. */
-export const FACE_GROUPS = [[T('時間和天氣'), ['clock', 'date', 'weather']], [T('電腦狀態'), ['cpu_temperature', 'gpu_temperature', 'temperatures', 'cpu_load', 'gpu_load', 'memory', 'disk_free', 'download', 'upload']], [T('AI 狀態'), ['claude', 'codex']], [T('AI 額度'), ['claude', 'codex', 'antigravity'].flatMap(name => ['session', 'week', 'usage', 'reset'].map(what => `${name}_${what}`))], [T('聲音和其他'), ['volume', 'now_playing', 'page_number']]];
+export const FACE_GROUPS = [[T('時間和天氣'), ['clock', 'date', 'weather']], [T('電腦狀態'), ['cpu_temperature', 'gpu_temperature', 'temperatures', 'cpu_load', 'gpu_load', 'memory', 'disk_free', 'download', 'upload']], [T('AI 狀態'), ['claude', 'codex']], [T('AI 額度'), ['claude', 'codex', 'antigravity'].flatMap(name => ['session', 'week', 'usage', 'reset', ...name === 'antigravity' ? [] : ['compare_session', 'compare_week']].map(what => `${name}_${what}`))], [T('聲音和其他'), ['volume', 'now_playing', 'page_number']]];
 export const DIAL_FACES = FACES.filter(([face]) => face !== 'page_number');
 export const KEY_FACES = FACES.filter(([face]) => face !== 'temperatures' && face !== 'now_playing');
 /** Bytes a second as gauges.rs writes them: thousands, or tenths of a million. */
@@ -223,11 +246,13 @@ export function readingOf(face, { volume, readings, nowPlaying }, now = new Date
   if (face === 'download' || face === 'upload') return speedReading(face === 'upload', get(face));
   const account = face.match(/^(claude|codex|antigravity)_(session|week|usage|reset)$/);
   if (account) {
-    const { usage } = readings || {}, name = { claude: 'Claude', codex: 'Codex', antigravity: T('反重力') }[account[1]], of = which => leftReading(usage?.[which]?.left ?? null, '%');
-    if (account[2] === 'reset') return { resetsAt: [[T('5 小時'), 'session'], [T('本週'), 'week']].map(([word, which]) => ({ word, text: usage?.[which]?.resets ?? '--' })), word: name };
-    if (account[2] === 'usage') return { both: [{ word: T('5 小時'), ...of('session') }, { word: T('本週'), ...of('week') }], word: name, resets: usage?.session?.resets };
-    return { limit: true, word: name, below: account[2] === 'week' ? T('本週剩餘') : T('5 小時剩餘'), ...of(account[2]), resets: usage?.[account[2]]?.resets };
+    const { usage, account: whose } = readings || {}, name = whose?.name || { claude: 'Claude', codex: 'Codex', antigravity: T('反重力') }[account[1]], hue = whose && HUES[whose.at % HUES.length], of = which => leftReading(usage?.[which]?.left ?? null, '%');
+    if (account[2] === 'reset') return { resetsAt: [[T('5 小時'), 'session'], [T('本週'), 'week']].map(([word, which]) => ({ word, text: usage?.[which]?.resets ?? '--' })), word: name, hue };
+    if (account[2] === 'usage') return { both: [{ word: T('5 小時'), ...of('session') }, { word: T('本週'), ...of('week') }], word: name, hue, resets: usage?.session?.resets };
+    return { limit: true, word: name, hue, below: account[2] === 'week' ? T('本週剩餘') : T('5 小時剩餘'), ...of(account[2]), resets: usage?.[account[2]]?.resets };
   }
+  const compared = comparedOf(face);
+  if (compared) return { all: (readings?.compare || []).map(({ name, at, left }) => ({ word: name, hue: HUES[at % HUES.length], ...leftReading(left, '%') })), word: compared === 'claude' ? 'Claude' : 'Codex', below: /week$/.test(face) ? T('本週剩餘') : T('5 小時剩餘') };
   if (face === 'disk_free') { const { free_gb = null, free_percent = null } = readings?.disk || {}; return { word: T('硬碟剩餘 GB'), ...leftReading(free_percent, ''), text: free_gb === null ? '--' : String(free_gb) }; }
   if (face === 'claude' || face === 'codex') {
     const { doing = 'closed', count = 0 } = readings?.agent || {}, [text, color] = { waiting: [T('等您確認'), 'amber'], busy: [T('執行中'), 'cyan'], done: [T('已完成'), 'green'], idle: [T('閒置'), 'soft'] }[doing] || [T('沒在執行'), 'soft'];
@@ -246,6 +271,8 @@ export function readingOf(face, { volume, readings, nowPlaying }, now = new Date
 export const slides = action => !!action && (action.type === 'audio' && action.op.SetPercent !== undefined || action.type === 'set_brightness');
 /** The lights that can have a colour, including the base, knobs and faders. The same as `Light::all_exist` in hub-flow. */
 export const HAS_LIGHTS = ['M0064', 'M003K', 'M005S'];
+/** A knob or roller that brings the next and the previous thing on the screen dial. */
+export const dialWays = () => TURN.map(way => ({ gesture: way, label: way === 'increase' ? Tk('換畫面') : Tk('上個畫面'), action: { type: 'dial_page', go: way === 'increase' ? 'next' : 'previous' } }));
 /** A knob or roller for the volume: right or up is louder, left or down is quieter, pressing mutes. */
 export const volumeWays = model => baseWays(model).map(way => way === 'press' ? { gesture: way, label: Tk('靜音'), action: media('VolumeMute') } : { gesture: way, label: way === 'increase' ? Tk('音量') : Tk('小聲'), action: audio('DefaultOutput', { StepPercent: way === 'increase' ? 5 : -5 }) });
 /** The same for how bright the screens of the computer are. Pressing keeps what it does. */
@@ -260,7 +287,7 @@ export function sharePages(config, id) {
   const from = config.profiles.find(p => p.id === id), rest = from?.bindings.filter(b => b.model !== 'M4315');
   for (const p of pagesOf(config, id)) if (p !== from) {
     p.bindings = [...p.bindings.filter(b => b.model === 'M4315'), ...structuredClone(rest)];
-    for (const name of ['lights', 'dial', 'marquee_speed', 'resting', 'back_to_first']) if (from[name] === undefined) delete p[name]; else p[name] = structuredClone(from[name]);
+    for (const name of ['lights', ...DIAL_FIELDS, 'resting', 'back_to_first']) if (from[name] === undefined) delete p[name]; else p[name] = structuredClone(from[name]);
   }
 }
 export const pageName = page => !page ? T('不存在的一組') : page.name === 'Default' ? T('我的日常') : page.name;
@@ -293,6 +320,7 @@ export function describe(action, config, model) {
     case 'switch_profile': return T('換到「{0}」', pageName(config.profiles.find(p => p.id === action.profile_id)));
     case 'launch_app': return action.program ? T('打開 {0}', programName(action.program) || T('選好的程式')) : T('打開程式');
     case 'set_brightness': return T('電腦螢幕亮度調到 {0}%', action.level);
+    case 'dial_page': return { next: T('螢幕旋鈕換到下一個畫面'), previous: T('螢幕旋鈕換到上一個畫面') }[action.go] || T('螢幕旋鈕回到第一個畫面');
     case 'screens_off': return T('關掉裝置的螢幕和燈，碰任何一顆就回來');
     case 'step_brightness': return action.step < 0 ? T('電腦螢幕調暗 {0}%', Math.abs(action.step)) : T('電腦螢幕調亮 {0}%', Math.abs(action.step));
     case 'type_text': return action.text ? T('打出「{0}{1}」', [...action.text].slice(0, 18).join(''), action.text.length > 18 ? '…' : '') : T('打出常用文字');
@@ -379,6 +407,12 @@ export function simulate(action, pc, config, at) {
     case 'switch_profile': {
       const page = config.profiles.find(p => p.id === action.profile_id);
       return page ? { text: T('整組按鍵換到「{0}」', pageName(page)), page: page.id } : { text: T('找不到要換過去的那一組'), stop: true };
+    }
+    case 'dial_page': {
+      const page = config.profiles.find(p => p.id === pc.page) || config.profiles.find(p => p.id === config.active_profile_id), count = dialPages(page).length, now = dialAt(page, pc.dial);
+      if (count < 2) return { text: T('螢幕旋鈕平常只顯示一個畫面，請先多加幾個') };
+      const next = action.go === 'first' ? 0 : (now + (action.go === 'next' ? 1 : count - 1)) % count; pc.dial = { from: next, since: Date.now() };
+      return { text: T('螢幕旋鈕：第 {0} 個畫面，共 {1} 個', next + 1, count) };
     }
     case 'key_page': {
       const pages = pagesOf(config, pc.page), now = pages.findIndex(p => p.id === pc.page), next = action.go === 'first' ? 0 : (now + (action.go === 'next' ? 1 : pages.length - 1)) % pages.length;

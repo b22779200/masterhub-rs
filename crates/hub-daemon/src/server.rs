@@ -857,6 +857,7 @@ impl Server {
             }
             ("POST", "/api/ai/refresh") => return self.accounts.refresh(),
             ("POST", "/api/ai/accounts") => return self.accounts.add(&req.body),
+            ("POST", "/api/ai/accounts/name") => return self.accounts.rename(&req.body),
             ("POST", "/api/ai/accounts/sign-in") => return self.accounts.sign_in(&req.body),
             ("POST", "/api/ai/accounts/remove") => {
                 let result = self.accounts.remove(&req.body)?;
@@ -1037,6 +1038,18 @@ impl Server {
                 self.look_at_pictures();
                 Ok(json!(self.config))
             }
+            ("POST", "/api/dial-page") => {
+                let body: Value =
+                    serde_json::from_slice(&req.body).map_err(|_| (400, "invalid JSON"))?;
+                let at = body["page"]
+                    .as_u64()
+                    .and_then(|at| usize::try_from(at).ok());
+                if !at.is_some_and(|at| dispatcher.show_dial_page(at)) {
+                    return Err((404, "螢幕旋鈕沒有這個畫面"));
+                }
+                self.look_at_pictures();
+                Ok(json!({"page": at}))
+            }
             ("POST", "/api/knob-mode") => {
                 let body: Value =
                     serde_json::from_slice(&req.body).map_err(|_| (400, "invalid JSON"))?;
@@ -1114,8 +1127,15 @@ impl Server {
     fn recent_activity(&self) -> Value {
         let volume = self.native.then(|| (self.volume)()).flatten();
         let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
+        let (at, pages) = self.dial_shows();
+        let shown = pages.get(at.unwrap_or(0)).copied();
+        let all = (pages.len() > 1).then(|| -> Vec<_> {
+            let all = pages.iter();
+            all.map(|shown| self.gauges.describe(Some(*shown)))
+                .collect()
+        });
         json!({"events": activity::describe(&self.activity), "volume": volume,
-            "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
+            "readings": self.gauges.describe(shown), "dial_page": at, "dial_readings": all, "panels": self.panels(),
             "dark": self.backlight.is_dark(), "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
             "knob_modes": self.knob_modes(), "playing": self.playing(),
             "ended": self.playback_control.ended()})
@@ -1150,9 +1170,13 @@ impl Server {
             .collect()
     }
 
-    fn dial_face(&self) -> Option<hub_flow::DialFace> {
+    /// What the screen dial shows by itself, and which of it now: `null` while a macro runs.
+    fn dial_shows(&self) -> (Option<usize>, Vec<hub_flow::Shown>) {
+        let now = self.dispatcher.try_lock().ok();
+        let at = now.map(|now| now.dial_page(std::time::Instant::now()));
         let id = &self.config.active_profile_id;
-        self.config.profiles.iter().find(|p| p.id == *id)?.dial
+        let page = self.config.profiles.iter().find(|p| p.id == *id);
+        (at, page.map(|p| p.dial_pages()).unwrap_or_default())
     }
 
     /// `computer`: the level of every screen that can be changed.
@@ -1860,6 +1884,9 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
         {
             return Err((400, "invalid or duplicate key value"));
         }
+        if !profile.dial_is_possible() {
+            return Err((400, "invalid values of the screen dial"));
+        }
         validate_bindings(&profile.bindings, config)?;
     }
     let mut panels = std::collections::HashSet::new();
@@ -1881,6 +1908,10 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     let art = config.key_art.as_bytes();
     if art.len() > 16 || !art.iter().all(u8::is_ascii_lowercase) {
         return Err((400, "invalid style of the icons"));
+    }
+    let ports = &hub_modules::device_spec::spec().usb_ports;
+    if (config.usb_port.as_ref()).is_some_and(|id| ports.iter().all(|port| port.id != *id)) {
+        return Err((400, "no such port on the base"));
     }
     Ok(())
 }
@@ -2339,6 +2370,9 @@ mod tests {
             bindings: config.profiles[0].bindings.clone(),
             lights: Vec::new(),
             dial: None,
+            dial_account: None,
+            dial_more: Vec::new(),
+            dial_seconds: None,
             marquee_speed: None,
             key_faces: Vec::new(),
             resting: None,

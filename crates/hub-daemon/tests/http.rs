@@ -748,6 +748,37 @@ fn a_page_says_what_the_dial_shows_and_how_the_lights_shine() {
 }
 
 #[test]
+fn the_dial_has_several_views_and_the_port_of_the_cable_is_kept() {
+    let mut f = Fixture::new(false);
+    let turn = |f: &mut Fixture, page: u32| {
+        let status = f.request("POST", "/api/dial-page", json!({"page": page})).0;
+        let activity = f.request("GET", "/api/activity", Value::Null).1;
+        (status, activity["dial_page"].clone())
+    };
+    let mut config = f.config();
+    config["usb_port"] = json!("U3");
+    config["profiles"][0]["dial"] = json!("clock");
+    config["profiles"][0]["dial_more"] =
+        json!([{"face": "codex_usage", "account": 0}, {"face": "memory"}]);
+    let (status, saved) = f.request("PUT", "/api/config", config);
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(f.config()["usb_port"], "U3");
+    assert_eq!(turn(&mut f, 2), (200, json!(2)));
+    assert_eq!(turn(&mut f, 3), (404, json!(2)));
+    for (name, wrong) in [
+        ("dial_seconds", json!(2)),
+        ("dial_more", json!(vec![json!({"face": "date"}); 10])),
+    ] {
+        let mut config = f.config();
+        config["profiles"][0][name] = wrong;
+        assert_eq!(f.request("PUT", "/api/config", config).0, 400, "{name}");
+    }
+    let mut config = f.config();
+    config["usb_port"] = json!("U9");
+    assert_eq!(f.request("PUT", "/api/config", config).0, 400);
+}
+
+#[test]
 fn a_page_says_which_values_its_keys_show() {
     let mut f = Fixture::new(false);
     let mut config = f.config();
@@ -843,6 +874,15 @@ fn ai_accounts_can_be_set_up_without_starting_a_program() {
     let (status, all) = f.request("POST", "/api/ai/accounts", new);
     assert_eq!((status, &all["added"]), (200, &json!(1)));
     let one = json!({"service": "codex", "id": 1});
+    let renamed = json!({"service": "codex", "id": 1, "name": "家裡"});
+    let (status, all) = f.request("POST", "/api/ai/accounts/name", renamed);
+    assert_eq!(status, 200);
+    assert!(all.to_string().contains("家裡"));
+    let nobody = json!({"service": "codex", "id": 9, "name": "x"});
+    let path = "/api/ai/accounts/name";
+    assert_eq!(f.request("POST", path, nobody).0, 404);
+    let own = "/api/key-faces/codex_usage:1,codex_compare_week";
+    assert_eq!(f.request("GET", own, Value::Null).0, 200);
     let sign_in = "/api/ai/accounts/sign-in";
     assert_eq!(f.request("POST", sign_in, one.clone()).0, 422);
     assert_eq!(f.request("POST", "/api/ai/refresh", Value::Null).0, 200);
