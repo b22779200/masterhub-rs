@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { ICONS } from '../app/icons.js';
 import { KEY_STYLES, keyArt } from '../app/key-art.js';
 import { DIAL_SKINS, dialArt, valueBack, AI_MARKS, aiMark } from '../app/dial-art.js';
+import { MOTION, keyMotion, dialMotion, sceneBack, sceneLevel, sceneMove, sceneText } from '../app/motion-art.js';
 
 const names = `moon arrow-left-right repeat chevron-right chevron-left chevrons-left mic mic-off volume-2
 volume-x volume-1 play pause skip-forward skip-back headphones globe app-window keyboard copy
@@ -28,8 +29,8 @@ key-set board-builder usb-port light-ring video-wall temperature processor memor
 ai-limits limit-reset accounts-compare language icon-style`.split(/\s+/);
 assert.equal(names.length,153);
 assert.deepEqual(Object.keys(ICONS).sort(), [...names].sort());
-assert.equal(KEY_STYLES.length,20);
-assert.equal(new Set(KEY_STYLES.map(s => s.id)).size,20);
+assert.equal(KEY_STYLES.length,30);
+assert.equal(new Set(KEY_STYLES.map(s => s.id)).size,30);
 for (const svg of Object.values(ICONS)) assert.match(svg,/^(?:<path d="[MmZzLlHhVvCcSsQqTtAa0-9 .,\-]+"\/>)+$/);
 const [browser, out] = process.argv.slice(2);
 assert(browser, 'Pass a Chromium executable path');
@@ -126,6 +127,41 @@ function screens() {
   return samples;
 }
 
+// Check complete composites so masks, gradients and moving objects are
+// included when measuring the contrast under each text run.
+function frames(style) {
+  const {keyFrames,dialFrames}=MOTION[style], {ink,soft}=DIAL_SKINS[style];
+  const samples=[], uid='loop-'+style;
+  function add(name,frame,part,cycle=false,size=240) {
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><defs>${part.defs}</defs>${part.back}</svg>`;
+    samples.push({name:style+'/'+name+'/'+frame,cycle:cycle?name:null,size,ink,soft,svg});
+  }
+  for(let frame=0;frame<keyFrames;frame++) {
+    const opts={style,icon:'play',color:'cyan',place:'bottom',frame,uid};
+    const k=keyArt(opts), m=keyMotion(opts);
+    add('button',frame,{defs:k.defs+m.defs,back:k.back+m.under+'<g transform="'+m.transform+'">'+k.icon+'</g>'+m.over},true,72);
+  }
+  for(let frame=0;frame<dialFrames;frame++){
+    const opts={style,frame,uid,kind:'volume',value:45};
+    add('open',frame,dialMotion({...opts,kind:'open'}),true);
+    add('sky',frame,sceneBack(opts),true);
+    const level=sceneLevel(opts), sky=sceneBack(opts);
+    add('assembled',frame,{defs:sky.defs+level.defs,back:sky.back+level.back},true);
+  }
+  // All pre-rendered levels and all eight frames of each gesture. The two
+  // runs have their own contrast targets, checked across the entire type box.
+  for(let v=0;v<=105;v+=5){
+    const opts={style,kind:'volume',value:v%105,muted:v===105,uid};
+    const level=sceneLevel(opts);
+    for(const move of ['right','left','press'])for(let frame=0;frame<8;frame++){
+      const bg=sceneBack({...opts,frame}), fx=sceneMove({...opts,move,frame});
+      add(move+'-'+v,frame,{defs:bg.defs+level.defs+fx.defs,back:bg.back+level.back+fx.back});
+      samples.at(-1).runs=sceneText(opts);
+    }
+  }
+  return samples;
+}
+
 // Test rasterized output including compositing, gradients and antialiasing.
 async function contrast(samples) {
   const canvas = document.createElement('canvas');
@@ -135,13 +171,34 @@ async function contrast(samples) {
   const color = hex=>luminance(...hex.slice(1).match(/../g).map(s=>parseInt(s,16)));
   const ratio = (a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);
   let main=Infinity, secondary=Infinity;
-  for (const {name,size,ink,soft,svg} of samples) {
+  const loops=new Map();
+  for (const {name,size,ink,soft,svg,cycle,runs} of samples) {
     canvas.width=canvas.height=size;
     const image = new Image();
     image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
     await image.decode();
     ctx.drawImage(image,0,0);
     const bytes=ctx.getImageData(0,0,size,size).data, a=color(ink), b=color(soft);
+    if(cycle) {
+      if(!loops.has(cycle))loops.set(cycle,[]);
+      loops.get(cycle).push(bytes);
+      if(cycle==='button'||cycle==='sky')continue;
+    }
+    if(runs||cycle==='assembled'){
+      for(const [role,run] of Object.entries(runs??samples.find(s=>s.runs&&s.name.includes('right-45/')).runs)){
+        const mainRun=role==='number', text=color(run.fill);
+        const left=run.anchor==='start'?run.x:run.x-run.maxWidth/2;
+        for(let y=Math.ceil(run.y-run.size*.8);y<run.y+run.size*.1;y++)
+          for(let x=Math.ceil(left);x<left+run.maxWidth;x++){
+            const k=(y*size+x)*4, bg=luminance(bytes[k],bytes[k+1],bytes[k+2]);
+            const value=ratio(text,bg);
+            if((x-120)**2+(y-120)**2>=118**2||!bytes[k+3]||value<(mainRun?7:4.5))
+              throw Error(`${name} ${role} (${x},${y}) contrast=${value}`);
+            if(mainRun)main=Math.min(main,value);else secondary=Math.min(secondary,value);
+          }
+      }
+      continue;
+    }
     const dx=size===72?4:26, dy=size===72?4:28;
     for(let y=dy;y<size-dy;y++) for(let x=dx;x<size-dx;x++) {
       if(size===240 && (x+.5-120)**2+(y+.5-120)**2>=118**2) continue;
@@ -152,7 +209,28 @@ async function contrast(samples) {
       secondary=Math.min(secondary,s);
     }
   }
-  return `${samples.length} screens, minimum ink ${main.toFixed(2)}, soft ${secondary.toFixed(2)}`;
+  // Sum absolute RGB differences, including the last-to-first transition.
+  // A 25% seam margin allows for antialiasing and subpixel rounding.
+  let worst=0, area=0;
+  for(const [name,frames] of loops) {
+    const diff=frames.map((p,i)=>{
+      const q=frames[(i+1)%frames.length];
+      let sum=0,changed=0;
+      for(let k=0;k<p.length;k+=4){
+        const delta=Math.abs(p[k]-q[k])+Math.abs(p[k+1]-q[k+1])+Math.abs(p[k+2]-q[k+2]);
+        sum+=delta;
+        if(delta>15)changed++;
+      }
+      if(name==='button')area=Math.max(area,changed*4/p.length);
+      return sum;
+    });
+    const seam=diff.pop(),max=Math.max(...diff);
+    if(!max||seam>max*1.25)throw Error(name+' seam '+seam+' vs '+max);
+    worst=Math.max(worst,seam/max);
+  }
+  if(area>.12)throw Error('key changes more than 12% of its area');
+  return `${samples.length} screens, minimum ink ${main.toFixed(2)}, soft ${secondary.toFixed(2)}`
+    +(loops.size?`, seam ${worst.toFixed(2)}, key ${(100*area).toFixed(1)}%`:'');
 }
 
 const profile = mkdtempSync(join(tmpdir(),'check-icons-'));
@@ -180,6 +258,9 @@ try {
     return reply.result.result.value;
   }
   console.log(await evaluate(`(${contrast})(${JSON.stringify(screens())})`));
+  for(const style of Object.keys(MOTION)) {
+    console.log(style,await evaluate(`(${contrast})(${JSON.stringify(frames(style))})`));
+  }
   for (const style of ['ui','plain',...KEY_STYLES.map(s=>s.id)]) {
     const entries = names.map(name=>[name,sample(style,name)]);
     const expression = `(${sheet})(${JSON.stringify(style)},${JSON.stringify(entries)},${!!out})`;

@@ -1,4 +1,5 @@
 ﻿// Static screen art. The renderer owns the readings, tracks and live progress.
+import { MOTION, dialMotion } from './motion-art.js';
 // Gaps are measured in degrees on the arc and in screen units on the bar.
 const cool = {cyan:'#55e3ff',green:'#66eb91',amber:'#ffbd48',red:'#ff716d'};
 const warm = {cyan:'#74e5eb',green:'#a3ef74',amber:'#ffb057',red:'#ff7161'};
@@ -19,7 +20,10 @@ export const DIAL_SKINS = {
   starlatch:skin('#f4f2f7','#ebdfe1','#514951',warm,12,0,0,0,'butt'),
   folio:day(6), sashiko:night(8,36,3,18), diner:day(13,9,2,9),
   plasma:night(6), pudding:day(14), seal:amber(11,0,0,0,'butt'),
-  summit:amber(8,18,2,12), marquee:amber(10,24,3,16), vinyl:night(7)
+  summit:amber(8,18,2,12), marquee:amber(10,24,3,16), vinyl:night(7),
+  latchlive:amber(12,32,1,16), tide:night(10), equalizer:night(12,25,2,20),
+  escapement:amber(12,40,1,16), bloom:day(10,24,2,12), starpath:night(7,30,1,15),
+  reel:amber(10,30,1,20), surge:night(12,32,1,16), iris:night(9,24,1,12), flight:day(9,36,2,18)
 };
 
 const field = {
@@ -114,8 +118,10 @@ function surface(style,uid,key,gauge) {
   defs+=`<clipPath id="${id}">${dot(120,120,119,ice)}</clipPath>`;
   return {defs,back:group(`clip-path="url(#${id})"`,group('transform="scale(3.3333333333)"',body))};
 }
-export const dialArt=({style,kind,uid})=>surface(style,uid,false,kind==='gauge');
-export const valueBack=({style,uid})=>surface(style,uid,true,false);
+export const dialArt=({style,kind,uid})=>Object.hasOwn(MOTION,style)
+  ?dialMotion({style,kind,uid,frame:0}):surface(style,uid,false,kind==='gauge');
+export const valueBack=({style,uid})=>Object.hasOwn(MOTION,style)
+  ?dialMotion({style,kind:'key',uid,frame:0}):surface(style,uid,true,false);
 
 // A writing bubble, a command window and a block lifting off its shadow.
 const mark=d=>`<path fill="currentColor" fill-rule="evenodd" d="${d}"/>`;

@@ -19,7 +19,17 @@ export const KEY_STYLES = [
   { id: 'seal' },
   { id: 'summit' },
   { id: 'marquee' },
-  { id: 'vinyl' }
+  { id: 'vinyl' },
+  { id: 'latchlive' },
+  { id: 'tide' },
+  { id: 'equalizer' },
+  { id: 'escapement' },
+  { id: 'bloom' },
+  { id: 'starpath' },
+  { id: 'reel' },
+  { id: 'surge' },
+  { id: 'iris' },
+  { id: 'flight' }
 ];
 
 const colors={red:'#ff514e',cyan:'#2ad2e4',green:'#35dd87',violet:'#ab77ff',amber:'#ffac30',blue:'#5295ff',pink:'#fa6aac',white:'#d5d8e0'};
@@ -1136,6 +1146,97 @@ function edition(style, t) {
       h+=dial?ring(36,36,27,.9,brass):s('M9 9H63V63H9Z',1,brass);
       shape=inset(.91,shift(0,2,drawing(2,'#a44523'))+drawing(2,grad(['#fffbd2',brass,light(.62)]),brass,velvet));
       if(!full&&!dial) { labelY=59; y=28; size=34; }
+      break;
+    }
+    case 'latchlive': {
+      const base=tint('#232228',.09),amber=tint('#ffb057',.11);
+      const clasp=p('M0 12Q0 1 12 1H27L24 7H13Q7 7 7 14V25H3V32H0Z',amber)
+        +p('M46 1H60Q72 1 72 13V18H65V14Q65 7 59 7H49Z',amber);
+      h=face(base)+clasp+rot(180,clasp.replaceAll(amber,chalk))+star(36,8,.52,amber);
+      shape=drawing(2,grad([amber,amber,chalk,chalk],'split'),chalk,base);
+      if(icon==='play')shape=p('M5 17V7Q5 2 10 4L31 16H19L15 10L12 17Z',amber)
+        +p('M5 20H12L15 26L19 19H33L10 32Q5 34 5 29Z',chalk);
+      y=full?36:29; size=full?40:dial?27:31;
+      break;
+    }
+    case 'tide': {
+      const sea=tint('#032233',.16);
+      h=face(grad([sea,tint('#075269',.25)]))
+        +p('M0 46Q9 40 18 46T36 46T54 46T72 46V72H0Z',tone(.54))
+        +p('M0 51Q12 46 24 51T48 51T72 51V72H0Z',sea)
+        +ring(62,16,4,1.6,light(.58))+c(58,9,1.8,light(.75));
+      if(full)h+=c(36,36,25,sea);
+      shape=drawing(0,light(.75),white,sea);
+      break;
+    }
+    case 'equalizer': {
+      const base=tint('#091f21',.13);
+      h=face(base)+repeat(12,k=>r(0,6*k,72,.7,0,tone(.32)))
+        +repeat(10,k=>r(7+k*6,4,4,3,0,k<7?a:'#ffe27b'));
+      if(!full)h+=r(12,48,48,17,3,ink)+r(22,67,28,2,1,a);
+      shape=drawing(1,light(.42),white,base);
+      size=full?39:dial?30:36;
+      break;
+    }
+    case 'escapement': {
+      const base=tint('#291c18',.1),brass=grad(['#ffedb0',tint('#df9742',.3),'#ffde94'],'d');
+      h=face(base)+ring(36,y,full?29:22,2,brass)
+        +repeat(24,k=>rot(k*15,r(35,full?5:3,2,4,0,'#c6945a'),36,y))
+        +c(63,60,5,brass)+square('M61 62L65 58',1.5,base);
+      shape=drawing(8,brass,light(.6),base);
+      size=full?44:34;
+      break;
+    }
+    case 'bloom': {
+      const stock=tint('#fff1ed',.1),berry=mix('#93234b',tone(.51),.37);
+      h=face(stock)+around(2,p('M0 0H42Q28 4 20 12Q18 24 0 33Z',light(.58))
+        +p('M0 22Q11 21 14 34Q3 34 0 22Z','#5a9988'));
+      text=berry;
+      if(!full)h+=r(12,47,48,18,9,stock);
+      shape=drawing(2,berry,'#ae4225',stock);
+      break;
+    }
+    case 'starpath': {
+      const base=tint('#101332',.15);
+      h=face(grad([base,'#0a0924'],'r'))+
+        repeat(12,k=>c(3+(k*17)%66,4+(k*29)%64,.8,light(.63)))+
+        s('M45 4L62 11L68 22M3 46L9 61L21 68',.9,light(.35))
+        +star(62,11,.5,light(.9))+star(9,61,.35,a);
+      shape=drawing(0,light(.8),a,base);
+      break;
+    }
+    case 'reel': {
+      const shell=tint('#482f38',.25),main='#fff1cc';
+      h=face(shell)+r(0,y-12,72,24,0,ink)+around(2,repeat(8,k=>r(3+9*k,3,4,4,1,main)));
+      if(!full)h+=r(9,48,54,16,2,'#241d26');
+      shape=drawing(5,main,a,ink);
+      size=full?39:dial?30:35;
+      break;
+    }
+    case 'surge': {
+      const base=tint('#1b0e32',.14);
+      h=face(base)+p('M0 0H45L30 8H15L9 44H0ZM72 15L59 38L65 37L53 72H72Z',tone(.58))
+        +p('M72 2L58 27H65L55 49L72 23H66Z',light(.45));
+      shape=drawing(7,light(.69),a,base);
+      break;
+    }
+    case 'iris': {
+      const base='#111820';
+      h=face(base)+around(8,p('M6 0H34L52 11L40 17L23 12Z',tone(.49)))
+        +c(36,36,full?26:29,base)+ring(36,36,30,1.1,light(.43));
+      if(!full)h+=r(10,46,52,18,6,base);
+      shape=drawing(8,light(.82),a,base);
+      size=full?43:36;
+      break;
+    }
+    case 'flight': {
+      const stock=tint('#e3f6ff',.1),navy=mix('#143f64',tone(.3),.35);
+      h=face(stock)+p('M0 38L25 55L0 47ZM72 26L47 47L72 39Z',light(.33))
+        +p('M0 52L22 63L0 58ZM72 46L54 57L72 51Z','#f5743c')
+        +op(.45,s('M9 6Q38 0 56 9T68 26',1.2,navy));
+      text=navy;
+      if(!full)h+=r(13,48,46,16,5,stock);
+      shape=drawing(9,navy,tone(.6),stock).replaceAll(B,tone(.44)).replaceAll(L,tone(.37));
       break;
     }
     case 'vinyl': {

@@ -6,7 +6,7 @@ const { artOf, ARTS, COLORS } = await import(pathToFileURL(`${process.argv[2]}/d
 const { ICONS } = await import(pathToFileURL(`${process.argv[2]}/icons.js`).href);
 const styles = ARTS.filter(id => id !== 'plain'), icons = Object.keys(ICONS);
 assert.ok([...Object.values(ACTIONS), UNKNOWN].every(b => ICONS[b.icon]), 'every action has an icon');
-assert.equal(styles.length, 20); assert.ok(styles.every(id => /^[a-z]{1,16}$/.test(id)), 'the engine takes nothing else');
+assert.equal(styles.length, 30); assert.ok(styles.every(id => /^[a-z]{1,16}$/.test(id)), 'the engine takes nothing else');
 let count = 0;
 for (const style of styles) for (const model of ['M4315', 'M131E']) for (const [label, place] of [['', ''], ['名', ''], ['名', 'top'], ['名', 'only']]) for (const back of [undefined, '000000', 'ffffff']) {
   const seen = new Set();
@@ -57,4 +57,42 @@ for (const style of ARTS) {
   }
   for (const service of Object.keys(AI_MARKS)) for (const size of [72,240]) check(aiMark({service,style,size,uid}),uid);
 }
-console.log('20 dial skins and 126 AI overlays checked');
+const { MOTION, keyMotion, dialMotion, sceneBack, sceneLevel, sceneText, sceneMove } = await import(pathToFileURL(`${process.argv[2]}/motion-art.js`).href);
+assert.equal(Object.keys(MOTION).length,10);
+const tracks = new Set();
+for (const [style,{keyFrames,keyDelay,dialFrames,dialDelay}] of Object.entries(MOTION)) {
+  assert.ok(styles.includes(style));
+  assert.ok([keyFrames,keyDelay,dialFrames,dialDelay].every(Number.isInteger));
+  assert.ok(keyFrames>1 && keyFrames<=12 && keyDelay>=100 && dialFrames>1 && dialFrames<=24 && dialDelay>=66);
+  const uid='test-'+style;
+  for(let frame=0;frame<keyFrames;frame++) for(const place of ['top','bottom','none','only']) {
+    const opts={style,icon:'mic',color:'cyan',place,frame,uid};
+    const k=keyMotion(opts);
+    check({defs:k.defs,back:k.under+k.over},uid);
+    assert.doesNotMatch(k.transform,/NaN|undefined/);
+    assert.deepEqual(keyMotion({...opts,frame:frame+keyFrames}),k);
+  }
+  for(let frame=0;frame<dialFrames;frame++) {
+    for(const kind of ['open','gauge']){
+      const opts={style,kind,frame,uid},part=dialMotion(opts);
+      check(part,uid);
+      if(!frame)assert.deepEqual(part,dialArt(opts));
+      assert.deepEqual(part,dialMotion({...opts,frame:frame+dialFrames}));
+    }
+    const opts={style,kind:'volume',frame,uid};
+    check(sceneBack(opts),uid);
+    assert.deepEqual(sceneBack(opts),sceneBack({...opts,frame:frame+dialFrames}));
+  }
+  for(let value=0;value<=100;value++){
+    const opts={style,kind:'volume',value,uid};
+    check(sceneLevel(opts),uid);
+    if(value===45)tracks.add(sceneLevel(opts).back);
+    for(const run of Object.values(sceneText(opts))){
+      assert.ok(run.x>0&&run.x<240&&run.y>0&&run.y<240&&run.maxWidth>0&&run.size>0);
+      assert.match(run.fill,/^#[a-f0-9]{6}$/i);
+    }
+    if(value%5===0)for(const move of ['right','left','press'])for(let frame=0;frame<8;frame++)check(sceneMove({...opts,move,frame}),uid);
+  }
+}
+assert.equal(tracks.size,10);
+console.log('30 dial skins, 186 AI overlays and 10 motion styles checked');
