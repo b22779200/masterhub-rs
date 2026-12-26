@@ -26,13 +26,18 @@ Explorer restart broadcasts re-add the icon. The icon is removed before its
 window is destroyed. Tray creation, message pumping and shutdown belong to
 the same server thread.
 
-`hub-daemon` stays a console program, so `--diagnose` and `--virtual-self-test`
-answer in the terminal. `hub-daemon-background` is a tiny second program without
-a console: it starts the `hub-daemon` next to it with the same arguments and
-`CREATE_NO_WINDOW`, then ends. The sign-in entry uses it, so no black window
-opens that somebody could close by mistake. The start script uses
-`-WindowStyle Hidden` for the same reason. Starting `hub-daemon.exe` directly
-still shows its console, and closing that ends the engine.
+`hub-daemon` is a program without a console window, so no black window opens at
+sign-in that somebody could close by mistake. `--diagnose` and
+`--virtual-self-test` answer in the terminal they were started from; a shell does
+not wait for such a program, so the answer can come after the next prompt.
+`--serve` stays out of the terminal, because closing that would end the engine.
+`--serve --console` uses it: messages are shown there, and Ctrl+C ends the engine.
+
+A second program, `hub-daemon-background`, used to start `hub-daemon` without a
+window. A program that shows nothing and only starts another one looks like a
+dropper: Kaspersky reported it as `VHO:Trojan-Dropper.Win32.Sysn.gen` on
+2026-12-26. It is gone. A sign-in entry of an older version still points to it;
+turning the switch off and on in the console replaces it.
 
 Native mode starts two small Rust threads: HID polling and action execution.
 Discovery runs every two seconds, with no-device waits of 250 ms and active
@@ -49,18 +54,21 @@ turns black until pictures are applied, and pictures have to be applied again
 after a replug.** After a crash or a forced end the modules stay under software
 control until the base is unplugged. While the official software runs, the
 engine leaves every module alone. See [the review of cmh-sdk](cmh-sdk-review.md)
-for every command that is sent; none of this has been verified on hardware yet.
+for every command that is sent and for what has been tried on real modules. A real
+sign-out or shutdown has not.
 
 Signing out and shutting down need a window: Windows does not send the console
 events for them to a program that has loaded `user32.dll`, as this one has for
 hotkeys. A hidden window on its own thread therefore answers `WM_ENDSESSION`,
-with or without a console and with or without `--tray`.
-`hub-daemon-background` has ended long before; it only starts `hub-daemon`. The
+with or without a console and with or without `--tray`. The
 answer waits until everything is cleaned up, 4.5 seconds at most, because
 Windows may end a program that needs about five. The modules are given back and
 the held keys released first and on another thread, so neither a slow HTTP
 request nor an open tray menu delays that. Nothing happens when another program
 cancels the sign-out.
+
+`taskkill /PID <id>` without `/F`, like any program that sends `WM_CLOSE`, ends
+the engine in the same orderly way, also through the window of the tray icon.
 
 Known limits: nothing is given back when Windows is forced to shut down without
 asking programs, on a power loss, when the process is killed, or when a module

@@ -50,6 +50,85 @@ pub enum AudioOp {
     StepPercent(i8),
     ToggleMute,
     SwitchDefaultOutput(String),
+    /// To the second of these if the first one is in use, otherwise to the first.
+    SwapDefaultOutput(String, String),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimerMode {
+    #[default]
+    Countdown,
+    Pomodoro,
+    /// Counts up from zero and never ends by itself.
+    Stopwatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+    Back,
+    Forward,
+}
+
+/// One movement of a key or of the mouse, for a sequence. `at` is a place on the screens in pixels,
+/// where the main one begins at 0, 0; without it the pointer stays where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputStep {
+    /// Stays down until `KeyUp`, or until the sequence ends.
+    KeyDown(String),
+    KeyUp(String),
+    Click {
+        button: MouseButton,
+        count: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+    },
+    ButtonDown {
+        button: MouseButton,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+    },
+    ButtonUp {
+        button: MouseButton,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<[i32; 2]>,
+    },
+    MoveTo([i32; 2]),
+    /// Notches of the wheel, up is positive.
+    Wheel(i32),
+}
+impl InputStep {
+    pub fn is_possible(&self) -> bool {
+        let near = |at: &[i32; 2]| at.iter().all(|n| (-100_000..=100_000).contains(n));
+        match self {
+            Self::KeyDown(key) | Self::KeyUp(key) => (1..=16).contains(&key.len()),
+            Self::Click { count, at, .. } => {
+                (1..=3).contains(count) && at.as_ref().is_none_or(near)
+            }
+            Self::ButtonDown { at, .. } | Self::ButtonUp { at, .. } => at.as_ref().is_none_or(near),
+            Self::MoveTo(at) => near(at),
+            Self::Wheel(notches) => *notches != 0 && (-100..=100).contains(notches),
+        }
+    }
+}
+
+/// Which page of the same set of keys comes next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageStep {
+    /// After the last one comes the first one, and the other way round.
+    Next,
+    Previous,
+    First,
+}
+
+fn default_flash_seconds() -> u8 {
+    6
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,8 +155,35 @@ pub enum ActionKind {
     SwitchProfile {
         profile_id: String,
     },
+    /// To another page of the set of keys that is in use.
+    KeyPage {
+        go: PageStep,
+    },
+    /// Of the screens of the computer, in percent.
     SetBrightness {
         level: u8,
+    },
+    StepBrightness {
+        step: i8,
+    },
+    /// Types frequently used text directly via Unicode keyboard input.
+    TypeText {
+        text: String,
+    },
+    /// Starts, pauses, or resets a countdown or Pomodoro timer that flashes lights when done.
+    Timer {
+        seconds: u32,
+        #[serde(default)]
+        mode: TimerMode,
+        #[serde(default = "default_flash_seconds")]
+        flash_seconds: u8,
+    },
+    /// Switches off the screens and lights of the modules, until somebody touches one.
+    ScreensOff,
+    /// Two actions that take turns. For a single control only, neither in a sequence nor in itself.
+    Alternate {
+        first: Box<ActionKind>,
+        second: Box<ActionKind>,
     },
     /// Reserved Phase 2 extension point (e.g., OBS / Stream Deck compatible plugins).
     ExternalPlugin {
@@ -94,12 +200,21 @@ impl ActionKind {
             Self::LaunchApp { .. } | Self::ExternalPlugin { .. } => {
                 ActionSafetyClass::RequiresImportConsent
             }
+            Self::Alternate { first, second } => match first.safety_class() {
+                ActionSafetyClass::EverydayDirect => second.safety_class(),
+                asks => asks,
+            },
             Self::Hotkey { .. }
             | Self::Media { .. }
             | Self::Audio { .. }
             | Self::OpenUrl { .. }
             | Self::SwitchProfile { .. }
-            | Self::SetBrightness { .. } => ActionSafetyClass::EverydayDirect,
+            | Self::KeyPage { .. }
+            | Self::SetBrightness { .. }
+            | Self::StepBrightness { .. }
+            | Self::TypeText { .. }
+            | Self::ScreensOff
+            | Self::Timer { .. } => ActionSafetyClass::EverydayDirect,
         }
     }
 
@@ -109,6 +224,13 @@ impl ActionKind {
             Self::LaunchApp { program, args } => Self::LaunchApp {
                 program: scrub_user_path(program),
                 args: args.iter().map(|a| scrub_user_path(a)).collect(),
+            },
+            Self::TypeText { text } => Self::TypeText {
+                text: scrub_user_path(text),
+            },
+            Self::Alternate { first, second } => Self::Alternate {
+                first: first.sanitized_for_export().into(),
+                second: second.sanitized_for_export().into(),
             },
             other => other.clone(),
         }
@@ -134,14 +256,22 @@ pub struct ActionOutcome {
 
 /// Pluggable OS backend trait (Windows native implementation vs in-memory test double).
 pub trait ActionBackend: Send {
+    fn set_active_control(&mut self, _model: &str, _control_index: u8) {}
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError>;
     fn release_held_keys(&mut self, keys: &[String]);
+    /// A single movement of a key or of the mouse.
+    fn input(&mut self, _step: &InputStep) -> Result<(), ActionError> {
+        Err(ActionError::ExecutionFailed(
+            "這裡不能按住按鍵或動滑鼠".into(),
+        ))
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct RecordingBackend {
     pub executed: Vec<ActionKind>,
     pub released_keys: Vec<Vec<String>>,
+    pub inputs: Vec<InputStep>,
 }
 
 impl ActionBackend for RecordingBackend {
@@ -151,6 +281,11 @@ impl ActionBackend for RecordingBackend {
             executed: true,
             summary: format!("recorded {:?}", action.safety_class()),
         })
+    }
+
+    fn input(&mut self, step: &InputStep) -> Result<(), ActionError> {
+        self.inputs.push(step.clone());
+        Ok(())
     }
 
     fn release_held_keys(&mut self, keys: &[String]) {

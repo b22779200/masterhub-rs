@@ -1,5 +1,5 @@
-//! Puts one uploaded picture on a module screen. Not verified on hardware yet, see
-//! `docs/display-sync.md`.
+//! Puts one uploaded picture on a module screen, upright however the module is mounted.
+//! See `docs/display-sync.md`.
 use crate::preview::{parse_upload, render_upload};
 use crate::server::ApiResult;
 use hub_display::{AnimatedIcon, LoopMode};
@@ -46,6 +46,9 @@ pub(crate) fn apply(
     };
     if device.model != model {
         return Err((400, "裝置與指定的機型不符"));
+    }
+    if let Some(placement) = device.placement {
+        display.turn_pictures(id, placement.turns_to_upright());
     }
     // Binding forgets what is on the screen, so an unchanged picture has to keep its binding.
     if display.bound_icon(id, slot) != Some(&icon) {

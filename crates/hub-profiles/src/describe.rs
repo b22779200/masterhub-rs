@@ -1,7 +1,7 @@
 //! Plain words for what a key does and where it is.
 
 use crate::text::{plain, LocalizedText};
-use hub_flow::Binding;
+use hub_flow::{Binding, Gesture};
 use hub_hal::ModuleModel;
 use hub_integrations::{
     DiscordAction, IntegrationAction, ObsAction, StreamlabsAction, TwitchAction, Visibility,
@@ -25,16 +25,39 @@ fn controls(model: &ModuleModel) -> Option<(Words, Words, u8)> {
 
 pub(crate) fn control_exists(binding: &Binding) -> bool {
     controls(&binding.model).is_some_and(|(_, _, count)| binding.control_index < count)
+        && (binding.gesture).is_none_or(|gesture| gesture.exists_on(&binding.model))
 }
 
 /// For example `15 鍵面板的按鍵 3`. Counted from 1, as people do.
 pub(crate) fn position(binding: &Binding) -> LocalizedText {
     let number = u16::from(binding.control_index) + 1;
     match controls(&binding.model) {
-        Some(((module_zh, module_en), (control_zh, control_en), _)) => LocalizedText::new(
-            format!("{module_zh}的{control_zh} {number}"),
-            format!("{module_en}, {control_en} {number}"),
-        ),
+        Some(((module_zh, module_en), (control_zh, control_en), _)) => {
+            let roller = binding.model == ModuleModel::M032LE;
+            let (zh, en) = match binding.gesture {
+                None => ("", ""),
+                Some(Gesture::Increase) if roller => ("（往上滾）", ", rolled up"),
+                Some(Gesture::Decrease) if roller => ("（往下滾）", ", rolled down"),
+                Some(Gesture::Increase) => ("（右轉）", ", turned right"),
+                Some(Gesture::Decrease) => ("（左轉）", ", turned left"),
+                Some(Gesture::Press) => ("（按下）", ", pressed"),
+                Some(Gesture::LongPress) => ("（長按）", ", long press"),
+                Some(Gesture::DoublePress) => ("（連按兩下）", ", double press"),
+                Some(Gesture::HoldIncrease) => ("（按住右轉）", ", held and turned right"),
+                Some(Gesture::HoldDecrease) => ("（按住左轉）", ", held and turned left"),
+            };
+            let (use_zh, use_en) = match binding.mode {
+                0 => (String::new(), String::new()),
+                mode => (
+                    format!("（第 {} 種用途）", mode + 1),
+                    format!(", use {}", mode + 1),
+                ),
+            };
+            LocalizedText::new(
+                format!("{module_zh}的{control_zh} {number}{zh}{use_zh}"),
+                format!("{module_en}, {control_en} {number}{en}{use_en}"),
+            )
+        }
         None => {
             let model = plain(binding.model.as_code());
             LocalizedText::new(

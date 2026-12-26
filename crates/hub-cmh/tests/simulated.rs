@@ -2,7 +2,7 @@
 #![cfg(windows)]
 use hub_cmh::{CmhTransport, ModuleKind, Options, SimulatedModule, Simulator};
 use hub_hal::{DeviceCommand, DeviceDescriptor, HalError, HidTransport, LightEffect, ModuleModel};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -273,6 +273,43 @@ fn the_official_software_is_never_interfered_with() {
     assert!(keys.in_software_mode());
     assert!(rig.hub.close().left_to_official_software);
     assert!(keys.in_software_mode());
+}
+
+/// Looking for the official software lists all programs, which takes about 10 ms. Done for every
+/// picture it held a film at half its speed and one core busy.
+#[test]
+fn a_film_does_not_look_for_the_official_software_before_every_picture() {
+    let (bus, looks) = (Simulator::new(), Arc::new(AtomicUsize::new(0)));
+    let counted = Arc::clone(&looks);
+    let answer = move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(10));
+        false
+    };
+    let mut hub = CmhTransport::simulated(bus.clone(), answer, CONTROL).unwrap();
+    let _keys = bus.plug(ModuleKind::Keys15, "SERIAL-M4315");
+    eventually("connected", || !hub.discover().unwrap().is_empty());
+    let id = hub.discover().unwrap()[0].logical_id.clone();
+
+    let (before, started) = (looks.load(Ordering::SeqCst), Instant::now());
+    for tile in 0..300u16 {
+        let slot = (tile % 15) as u8;
+        let command = DeviceCommand::ShowImage { slot, jpeg: jpeg() };
+        hub.send_command(&id, &command).unwrap();
+    }
+    let took = started.elapsed();
+    let pictures = looks.load(Ordering::SeqCst) - before;
+    // Once in half a second, and some room for a busy computer.
+    let expected = took.as_millis() as usize / 500 + 2;
+    assert!(pictures <= expected, "looked {pictures} times in {took:?}");
+
+    // Every other command still asks each time.
+    let before = looks.load(Ordering::SeqCst);
+    for percent in [40, 50, 60] {
+        let command = DeviceCommand::SetBacklight { percent };
+        hub.send_command(&id, &command).unwrap();
+    }
+    assert!(looks.load(Ordering::SeqCst) - before >= 3);
 }
 
 #[test]

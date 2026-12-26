@@ -89,6 +89,17 @@ impl ApprovedImport {
                 None => config.profiles.push(page),
             }
         }
+        // A further page whose first one did not come along stands for itself.
+        let ids: Vec<_> = config.profiles.iter().map(|page| page.id.clone()).collect();
+        for page in &mut config.profiles {
+            if page
+                .page_of
+                .as_ref()
+                .is_some_and(|first| !ids.contains(first))
+            {
+                page.page_of = None;
+            }
+        }
         Ok(MergeOutcome {
             config,
             profiles: merged,

@@ -13,8 +13,9 @@ mod runner;
 
 pub use export::scrub_user_paths;
 pub use model::{
-    ActionSequence, MacroStep, RecordedMacro, SequenceStep, MACRO_SCHEMA_VERSION, MAX_DELAY_MS,
-    MAX_SEQUENCE_STEPS, MAX_STEPS, MAX_TOTAL_DELAY_MS,
+    ActionSequence, MacroStep, RecordedMacro, SequenceStep, Snippet, MACRO_SCHEMA_VERSION,
+    MAX_DELAY_MS, MAX_EXPANDED_STEPS, MAX_NESTING, MAX_ROUNDS, MAX_SEQUENCE_STEPS, MAX_STEPS,
+    MAX_TOTAL_DELAY_MS,
 };
 pub use runner::{
     CancelReason, CancelToken, RealTimeWaiter, RunStatus, RunSummary, SequenceRunner, Waiter,
@@ -30,6 +31,10 @@ pub enum MacroError {
     TooManySteps { actual: usize, max: usize },
     #[error("total delay of {actual} ms exceeds the {max} ms limit")]
     TotalDelayTooLong { actual: u64, max: u64 },
+    #[error("step {0} is not possible here")]
+    BadStep(usize),
+    #[error("a part of this sequence is not in the library any more")]
+    NoSuchPart,
     #[error("no step at index {0}")]
     NoSuchStep(usize),
     #[error("unsupported macro schema version {0}")]

@@ -2,13 +2,19 @@
 
 use crate::export::sanitize_action;
 use crate::MacroError;
-use hub_actions::{ActionKind, ActionSafetyClass};
+use hub_actions::{ActionKind, ActionSafetyClass, InputStep};
 use serde::{Deserialize, Serialize};
 
 /// Longest single delay: 1 minute.
 pub const MAX_DELAY_MS: u64 = 60_000;
 /// Most steps in one recorded macro.
 pub const MAX_STEPS: usize = 256;
+/// Most steps of a sequence together with all parts from the library.
+pub const MAX_EXPANDED_STEPS: usize = 4096;
+/// How deep repeated parts can be inside each other.
+pub const MAX_NESTING: usize = 4;
+/// Most rounds that can be counted; 0 stands for "until it is stopped".
+pub const MAX_ROUNDS: u32 = 9999;
 /// Most steps in one sequence: room for a delay before every recorded step.
 pub const MAX_SEQUENCE_STEPS: usize = MAX_STEPS * 2;
 /// Longest total of all delays: 5 minutes.
@@ -20,6 +26,70 @@ pub const MACRO_SCHEMA_VERSION: u32 = 1;
 pub enum SequenceStep {
     Action(ActionKind),
     DelayMs(u64),
+    Input(InputStep),
+    /// Everything up to the matching `RepeatEnd` runs so many times, 0 for until it is stopped.
+    Repeat(u32),
+    RepeatEnd {},
+    /// All steps of the part with this id in the library of the user.
+    Snippet(String),
+}
+
+/// A part that several sequences can use. When it changes, all of them change.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub id: String,
+    pub name: String,
+    pub steps: Vec<SequenceStep>,
+}
+impl Snippet {
+    /// One part cannot use another, so that none can contain itself.
+    pub fn is_possible(&self) -> bool {
+        let named = !self.id.is_empty() && !self.name.trim().is_empty();
+        let nested = self
+            .steps
+            .iter()
+            .any(|s| matches!(s, SequenceStep::Snippet(_)));
+        named && self.name.chars().count() <= 40 && !nested && check_steps(&self.steps).is_ok()
+    }
+}
+
+/// The delays and how many steps there are; every repeated part has to end.
+fn check_steps(steps: &[SequenceStep]) -> Result<(), MacroError> {
+    let delays = steps.iter().map(|step| match step {
+        SequenceStep::DelayMs(ms) => *ms,
+        _ => 0,
+    });
+    check_limits(delays, MAX_SEQUENCE_STEPS)?;
+    let mut open = 0;
+    for (index, step) in steps.iter().enumerate() {
+        let fits = match step {
+            SequenceStep::Repeat(rounds) => {
+                open += 1;
+                *rounds <= MAX_ROUNDS && open <= MAX_NESTING
+            }
+            SequenceStep::RepeatEnd {} => {
+                open = usize::wrapping_sub(open, 1);
+                open <= MAX_NESTING
+            }
+            SequenceStep::Input(input) => input.is_possible(),
+            _ => true,
+        };
+        if !fits {
+            return Err(MacroError::BadStep(index));
+        }
+    }
+    if open == 0 {
+        Ok(())
+    } else {
+        Err(MacroError::BadStep(steps.len()))
+    }
+}
+
+fn once() -> u32 {
+    1
+}
+fn is_once(rounds: &u32) -> bool {
+    *rounds == 1
 }
 
 /// Flat Multi-Action: one key press runs `steps` in order.
@@ -28,6 +98,9 @@ pub enum SequenceStep {
 pub struct ActionSequence {
     name: String,
     steps: Vec<SequenceStep>,
+    /// How many times all of it runs, 0 for until it is stopped.
+    #[serde(skip_serializing_if = "is_once")]
+    repeat: u32,
     /// Same meaning as `hub_flow::Binding::awaiting_import_consent`.
     awaiting_import_consent: bool,
 }
@@ -36,6 +109,8 @@ pub struct ActionSequence {
 struct SequenceData {
     name: String,
     steps: Vec<SequenceStep>,
+    #[serde(default = "once")]
+    repeat: u32,
     #[serde(default)]
     awaiting_import_consent: bool,
 }
@@ -44,7 +119,7 @@ impl TryFrom<SequenceData> for ActionSequence {
     type Error = MacroError;
 
     fn try_from(data: SequenceData) -> Result<Self, MacroError> {
-        let mut sequence = Self::new(data.name, data.steps)?;
+        let mut sequence = Self::new(data.name, data.steps)?.repeated(data.repeat)?;
         sequence.awaiting_import_consent = data.awaiting_import_consent;
         Ok(sequence)
     }
@@ -52,15 +127,64 @@ impl TryFrom<SequenceData> for ActionSequence {
 
 impl ActionSequence {
     pub fn new(name: impl Into<String>, steps: Vec<SequenceStep>) -> Result<Self, MacroError> {
-        let delays = steps.iter().map(|step| match step {
-            SequenceStep::DelayMs(ms) => *ms,
-            SequenceStep::Action(_) => 0,
-        });
-        check_limits(delays, MAX_SEQUENCE_STEPS)?;
+        check_steps(&steps)?;
         Ok(Self {
             name: name.into(),
             steps,
+            repeat: 1,
             awaiting_import_consent: false,
+        })
+    }
+
+    pub fn repeated(mut self, rounds: u32) -> Result<Self, MacroError> {
+        if rounds > MAX_ROUNDS {
+            return Err(MacroError::BadStep(0));
+        }
+        self.repeat = rounds;
+        Ok(self)
+    }
+
+    pub fn repeat(&self) -> u32 {
+        self.repeat
+    }
+
+    /// Whether it is over soon and only does one thing after the other. Anything else should not
+    /// keep the other keys waiting.
+    pub fn is_short(&self) -> bool {
+        let mut waits = 0;
+        let plain = self.steps.iter().all(|step| match step {
+            SequenceStep::Action(_) => true,
+            SequenceStep::DelayMs(ms) => {
+                waits += ms;
+                waits <= 1000
+            }
+            _ => false,
+        });
+        plain && self.repeat == 1
+    }
+
+    /// The same with every part from the library put in.
+    pub fn with_parts(&self, library: &[Snippet]) -> Result<Self, MacroError> {
+        let mut steps = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            match step {
+                SequenceStep::Snippet(id) => {
+                    let part = library.iter().find(|part| part.id == *id);
+                    let part = part.ok_or(MacroError::NoSuchPart)?;
+                    steps.extend_from_slice(&part.steps);
+                }
+                step => steps.push(step.clone()),
+            }
+            if steps.len() > MAX_EXPANDED_STEPS {
+                return Err(MacroError::TooManySteps {
+                    actual: steps.len(),
+                    max: MAX_EXPANDED_STEPS,
+                });
+            }
+        }
+        Ok(Self {
+            steps,
+            ..self.clone()
         })
     }
 
@@ -74,9 +198,15 @@ impl ActionSequence {
 
     /// The strictest class of any contained action.
     pub fn safety_class(&self) -> ActionSafetyClass {
+        // Keys that are held and clicks can do anything that the user could do.
+        let hands_on =
+            |step: &SequenceStep| matches!(step, SequenceStep::Input(_) | SequenceStep::Snippet(_));
+        if self.steps.iter().any(hands_on) {
+            return ActionSafetyClass::RequiresImportConsent;
+        }
         strictest(self.steps.iter().filter_map(|step| match step {
             SequenceStep::Action(action) => Some(action),
-            SequenceStep::DelayMs(_) => None,
+            _ => None,
         }))
     }
 
@@ -114,13 +244,14 @@ impl ActionSequence {
             .map(|step| {
                 Ok(match step {
                     SequenceStep::Action(action) => SequenceStep::Action(sanitize_action(action)?),
-                    SequenceStep::DelayMs(ms) => SequenceStep::DelayMs(*ms),
+                    other => other.clone(),
                 })
             })
             .collect::<Result<_, MacroError>>()?;
         Ok(Self {
             name: crate::scrub_user_paths(&self.name),
             steps,
+            repeat: self.repeat,
             awaiting_import_consent: needs_consent(self.safety_class()),
         })
     }
@@ -257,6 +388,7 @@ impl RecordedMacro {
         ActionSequence {
             name: self.name.clone(),
             steps,
+            repeat: 1,
             awaiting_import_consent: self.awaiting_import_consent,
         }
     }

@@ -1,7 +1,10 @@
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, ActionSafetyClass};
+use hub_actions::{
+    ActionBackend, ActionError, ActionKind, ActionOutcome, ActionSafetyClass, InputStep,
+};
 use hub_macros::{ActionSequence, CancelReason, CancelToken, SequenceStep};
+use hub_modules::ControlId;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Untagged to preserve the original single-action JSON exactly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,6 +47,24 @@ pub struct StepReport {
 struct ControlState {
     preview: bool,
     running: Option<(String, CancelToken)>,
+    /// The sequence that runs on a thread of its own.
+    playing: Option<Playing>,
+    ended: Option<Ended>,
+    count: u64,
+}
+struct Playing {
+    number: u64,
+    control: ControlId,
+    name: String,
+    cancel: CancelToken,
+}
+/// How the last sequence on a thread of its own ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ended {
+    pub number: u64,
+    pub name: String,
+    pub text: String,
+    pub ok: bool,
 }
 
 /// Clone before handing the dispatcher to a playback thread. Input/UI threads can
@@ -61,6 +82,9 @@ impl PlaybackControl {
             if let Some((_, cancel)) = &state.running {
                 cancel.cancel(CancelReason::UserRequested);
             }
+            if let Some(playing) = &state.playing {
+                playing.cancel.cancel(CancelReason::UserRequested);
+            }
         }
     }
     pub fn on_device_disconnected(&self, device_id: &str) {
@@ -71,6 +95,80 @@ impl PlaybackControl {
         if let Some((device, cancel)) = &state.running {
             if device == device_id {
                 cancel.cancel(CancelReason::DeviceDisconnected);
+            }
+        }
+        if let Some(playing) = &state.playing {
+            if playing.control.device_id == device_id {
+                playing.cancel.cancel(CancelReason::DeviceDisconnected);
+            }
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ControlState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the place of what another control has started. `None` if this one still runs.
+    pub(crate) fn start_playing(&self, control: &ControlId, name: &str) -> Option<CancelToken> {
+        let mut state = self.lock();
+        if let Some(playing) = &state.playing {
+            if playing.control == *control && playing.cancel.reason().is_none() {
+                return None;
+            }
+            playing.cancel.cancel(CancelReason::UserRequested);
+        }
+        let cancel = CancelToken::new();
+        state.count += 1;
+        state.playing = Some(Playing {
+            number: state.count,
+            control: control.clone(),
+            name: name.into(),
+            cancel: cancel.clone(),
+        });
+        Some(cancel)
+    }
+
+    /// If this control has started what runs now, stops it at once and returns its name.
+    pub fn stop_playing_of(&self, control: &ControlId) -> Option<String> {
+        self.stop_if(|playing| playing.control == *control)
+    }
+    pub fn stop_playing(&self) -> Option<String> {
+        self.stop_if(|_| true)
+    }
+    fn stop_if(&self, which: impl Fn(&Playing) -> bool) -> Option<String> {
+        let state = self.lock();
+        let playing = state.playing.as_ref().filter(|playing| which(playing))?;
+        // A second press while it ends starts it again.
+        if playing.cancel.reason().is_some() {
+            return None;
+        }
+        playing.cancel.cancel(CancelReason::UserRequested);
+        Some(playing.name.clone())
+    }
+
+    /// Which control has started what runs now, and its name.
+    pub fn playing(&self) -> Option<(ControlId, String)> {
+        let state = self.lock();
+        let playing = state.playing.as_ref()?;
+        Some((playing.control.clone(), playing.name.clone()))
+    }
+    pub fn ended(&self) -> Option<Ended> {
+        self.lock().ended.clone()
+    }
+
+    /// The thread with this token is done.
+    pub fn has_ended(&self, cancel: &CancelToken, text: &str, ok: bool) {
+        let mut state = self.lock();
+        let mine = |playing: &Playing| playing.cancel.is_same(cancel);
+        if state.playing.as_ref().is_some_and(mine) {
+            if let Some(Playing { number, name, .. }) = state.playing.take() {
+                let text = text.into();
+                state.ended = Some(Ended {
+                    number,
+                    name,
+                    text,
+                    ok,
+                });
             }
         }
     }
@@ -120,6 +218,23 @@ impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
             } else {
                 Err(ActionError::ExecutionFailed("找不到設定頁".into()))
             }
+        } else if let ActionKind::KeyPage { go } = action {
+            match self.config.page_after(&self.config.active_profile_id, *go) {
+                Some((_, 1, _)) | None => {
+                    Err(ActionError::ExecutionFailed("這一組只有一頁".into()))
+                }
+                Some((number, count, id)) => {
+                    // A set that a program brought still leaves together with the program.
+                    if !*self.automatic {
+                        self.fallback.clone_from(&id);
+                    }
+                    self.config.active_profile_id = id;
+                    Ok(ActionOutcome {
+                        executed: true,
+                        summary: format!("第 {number} 頁，共 {count} 頁"),
+                    })
+                }
+            }
         } else {
             self.backend.execute(action)
         };
@@ -136,5 +251,8 @@ impl<B: ActionBackend> ActionBackend for ProfileBackend<'_, B> {
     }
     fn release_held_keys(&mut self, keys: &[String]) {
         self.backend.release_held_keys(keys);
+    }
+    fn input(&mut self, step: &InputStep) -> Result<(), ActionError> {
+        self.backend.input(step)
     }
 }

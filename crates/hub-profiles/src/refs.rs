@@ -11,6 +11,10 @@ pub(crate) fn map_actions<E: From<MacroError>>(
     mut change: impl FnMut(&ActionKind) -> Result<ActionKind, E>,
 ) -> Result<(), E> {
     match action {
+        BindingAction::Single(ActionKind::Alternate { first, second }) => {
+            **first = change(first)?;
+            **second = change(second)?;
+        }
         BindingAction::Single(single) => *single = change(single)?,
         BindingAction::Sequence(sequence) => {
             let awaiting = sequence.awaiting_import_consent();
@@ -20,11 +24,12 @@ pub(crate) fn map_actions<E: From<MacroError>>(
                 .map(|step| {
                     Ok(match step {
                         SequenceStep::Action(action) => SequenceStep::Action(change(action)?),
-                        SequenceStep::DelayMs(ms) => SequenceStep::DelayMs(*ms),
+                        other => other.clone(),
                     })
                 })
                 .collect::<Result<_, E>>()?;
-            let mut changed = ActionSequence::new(sequence.name(), steps)?;
+            let mut changed =
+                ActionSequence::new(sequence.name(), steps)?.repeated(sequence.repeat())?;
             if awaiting {
                 // The only way to set the flag is an import, which works it out again.
                 changed = ActionSequence::import_json(&changed.to_json()?)?;
@@ -35,11 +40,14 @@ pub(crate) fn map_actions<E: From<MacroError>>(
     Ok(())
 }
 
-/// Points `SwitchProfile` actions to the new ids. Ids that are not in the map stay.
+/// Points `SwitchProfile` actions and further pages to the new ids. Ids that are not in the map stay.
 pub(crate) fn follow_ids(
     profile: &mut Profile,
     new_ids: &HashMap<String, String>,
 ) -> Result<(), MacroError> {
+    if let Some(new) = profile.page_of.as_ref().and_then(|id| new_ids.get(id)) {
+        profile.page_of = Some(new.clone());
+    }
     for binding in &mut profile.bindings {
         map_actions(&mut binding.action, |action| {
             Ok::<_, MacroError>(match action {

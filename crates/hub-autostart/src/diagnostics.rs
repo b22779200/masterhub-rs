@@ -69,6 +69,7 @@ pub struct RiskSummary {
     pub unknown_plugin: usize,
     pub unusual_address: usize,
     pub type_into_windows: usize,
+    pub hands_on: usize,
 }
 
 impl DiagnosticReport {
@@ -169,6 +170,7 @@ impl RiskSummary {
                 RiskKind::UnknownPlugin => &mut summary.unknown_plugin,
                 RiskKind::UnusualAddress => &mut summary.unusual_address,
                 RiskKind::TypeIntoWindows => &mut summary.type_into_windows,
+                RiskKind::HandsOn => &mut summary.hands_on,
             } += 1;
         }
         Some(summary)

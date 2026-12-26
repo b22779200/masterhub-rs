@@ -23,6 +23,8 @@ pub enum RiskKind {
     /// Opens the Start menu or a similar Windows box, then confirms with Enter. That can
     /// start any program, although it is made of hotkeys only.
     TypeIntoWindows,
+    /// Holds keys or uses the mouse.
+    HandsOn,
 }
 
 /// One action that needs consent.
@@ -39,13 +41,33 @@ pub struct RiskyAction {
 /// Every risky action of one key. Empty means safe for everyday use.
 pub(crate) fn assess(action: &BindingAction) -> Vec<RiskyAction> {
     match action {
+        BindingAction::Single(ActionKind::Alternate { first, second }) => [first, second]
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, action)| assess_one(action, Some(index + 1)))
+            .collect(),
         BindingAction::Single(action) => assess_one(action, None).into_iter().collect(),
         BindingAction::Sequence(sequence) => {
             let mut risks = Vec::new();
             let mut windows_box_open = false;
+            let mut hands_on = false;
             for (index, step) in sequence.steps().iter().enumerate() {
-                let SequenceStep::Action(action) = step else {
-                    continue;
+                let action = match step {
+                    SequenceStep::Action(action) => action,
+                    SequenceStep::Input(_) if !hands_on => {
+                        hands_on = true;
+                        risks.push(RiskyAction {
+                            step: Some(index + 1),
+                            kind: RiskKind::HandsOn,
+                            action: LocalizedText::new(
+                                "會按住按鍵或操作滑鼠，等於有人在動這台電腦",
+                                "Holds keys or uses the mouse, as if somebody sat at this computer",
+                            ),
+                            target: plain(sequence.name()),
+                        });
+                        continue;
+                    }
+                    _ => continue,
                 };
                 let step = Some(index + 1);
                 risks.extend(assess_one(action, step));
@@ -104,12 +126,26 @@ fn assess_one(action: &ActionKind, step: Option<usize>) -> Option<RiskyAction> {
             ("開啟不尋常的位址", "Opens an unusual address"),
             url.clone(),
         ),
+        // Only a single control can have it, and there both are looked at.
+        ActionKind::Alternate { .. } => (
+            RiskKind::UnknownPlugin,
+            (
+                "在不該出現的地方輪流執行動作",
+                "Takes turns where that is not possible",
+            ),
+            String::new(),
+        ),
         ActionKind::OpenUrl { .. }
         | ActionKind::Hotkey { .. }
         | ActionKind::Media { .. }
         | ActionKind::Audio { .. }
         | ActionKind::SwitchProfile { .. }
-        | ActionKind::SetBrightness { .. } => return None,
+        | ActionKind::KeyPage { .. }
+        | ActionKind::SetBrightness { .. }
+        | ActionKind::StepBrightness { .. }
+        | ActionKind::TypeText { .. }
+        | ActionKind::ScreensOff
+        | ActionKind::Timer { .. } => return None,
     };
     Some(RiskyAction {
         step,

@@ -6,8 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.1] - 2026-12-26
+
+The first preview to try. Not everything was tried on real modules; the program is not signed, so Windows and virus scanners may ask.
+
 ### Changed
-- **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tested with a simulator only, not on hardware.
+- Rebuilt the browser console around a picture of one base with its modules, in an easy and an advanced view: block picker, page thumbnails, ready-made sets, undo, and a queue that reports a change as saved only after the engine confirmed it. All former settings moved to the advanced view ([old-to-new map](docs/ui-redesign/feature-map.md)).
+- The keys of the M4315 and the dial (M131E) show the icon and name of what they do, or a picture of the user, without the browser being open. The engine keeps the pictures beside the configuration, sends only what changed, and draws everything again after a replug, a restart or a pause. Pictures are turned to be upright however the module is mounted.
+- The name is also written on the user's own pictures. A box per key leaves it out, on the usual icon too.
+- The console puts the modules where the engine finds them on a real base, turned as they are, and follows when one is moved or the base is stood up. `placement` has a new field `standing`.
+- Turning right, turning left and pressing a knob or the dial, and rolling up and down, can each do something else (`gesture` in a binding). A volume step that is set for the whole control now follows the direction, also in existing files.
+- Pictures of any usual size (PNG, JPG, WebP, GIF, BMP, up to 20 MB) are cropped and scaled in the browser.
+- Changing the volume of the computer shows the volume bar of Windows and ends at the exact value.
+- **Real modules now go through [`cmh-sdk`](docs/cmh-sdk-review.md) (`=0.1.1`, MIT OR Apache-2.0)** in the new crate `hub-cmh`. Keys, knobs, rollers and faders are read without gaps, pictures are sent as JPEG in the size of the screen, and backlight and lights have commands. Tried on hardware on 2026-12-25: keys, pictures and backlight of the M4315, rotation, presses and lights of the M003K, rolling of the M032LE, lights of the M0064, faders and lights of the M005S, and rotation, presses, plain colour pictures and backlight of the M131E. The places of the three knobs, the places on the base lying down and upright pictures on the M131E were confirmed on 2026-12-26. Not confirmed yet: a base that stands.
 - The key panel and the dial are switched to software control in native mode, also after a replug, and back at a normal end, including Ctrl+C, closing the console, signing out and shutting down, with or without a console window. Nothing is touched while the official software runs.
 - `HidTransport` takes a closed list of commands (`DeviceCommand`) instead of raw reports. Firmware updates, permanent memory and factory data cannot be reached.
 - `hub-probe --listen` lists what it will send and needs a code typed in its window before it opens a real module.
@@ -15,16 +26,59 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Building needs Rust 1.88.
 
 ### Fixed
-- **Lost key presses on the M4315.** Listing the devices asked every module for its USB strings, many times a second, and the key panel drops or spoils key reports while it answers. The model now comes from the product ID, and the SDK lists the modules when Windows announces a change instead of every second. Found in the first recording on hardware; the fix still has to be confirmed there.
+- **A virus scanner took `hub-daemon-background.exe` for malware.** All it did was start the engine without a window, which is what droppers do too. It is gone: `hub-daemon.exe` is a program without a console window itself, and writes to the terminal that it is started from. `--console` asks for that terminal while it serves. Autostart entries of older versions name the old file; switching autostart off and on corrects them.
+- **The console said now and then that the engine cannot be reached, and came back by itself.** The engine closed the connection after every answer, so the browser made several new ones a second, and Windows left about one in a hundred of them unanswered. Connections now stay open. One that says nothing no longer holds up the others, and a request that is too big gets its answer instead of a broken connection.
+- **The song on the dial looked different in the console.** The page was not allowed to show the cover, and moved a long title at a speed of its own. It now plays the pictures that the engine draws for the dial, in step with it (`GET /api/media/now-playing/face/<speed>`). Without a track it shows the icon of the action, as the dial does.
+- **Films on the keys ran at about half their speed and kept one core busy.** The engine listed all programs before every picture, to see whether the official software runs. For pictures it now uses an answer of the last half second; every other command still asks each time.
+- `taskkill` without `/F`, and any other program that asks politely, now ends the engine: it saves, releases held keys and gives the modules back. Before, it either found no window to ask or closed only the hidden window that waits for the end of the session.
+- **Lost key presses on the M4315.** Listing the devices asked every module for its USB strings, many times a second, and the key panel drops or spoils key reports while it answers. The model now comes from the product ID, and the SDK lists the modules when Windows announces a change instead of every second. Found in the first recording on hardware; the keys have passed the test there since.
 - `hub-probe` calls a spoiled report `damaged` instead of `redacted`, and does not list devices during a recording. `--ended-file` keeps the result of giving the modules back when the window is closed.
 
 ### Removed
 - `ReportChunker`, `encode_render`, `RenderCommand` and `LedTargetType`, the normalized output format that no module understands.
 
 ### Added
+- What is **left** of the accounts of Claude, Codex and Antigravity, each limit on its own (`claude_session`, `claude_week` and so on) or both together, with the time of the reset on the dial. `claude_usage` and `codex_usage` showed what was used of the fuller limit; they now show both.
+- The key and the dial flash while Claude Code or Codex waits for the user. Free space of the system drive (`disk_free`).
+- Quick panels for development, work with agents, monitoring, the office, games and a board of values, shown before they are applied, over this page or as a new one. The user can save own ones (`panels`). One button clears the 15 keys of a page.
+- A key without an action that is set to show a value also gets one that fits, such as the task manager.
+- When the limits of an account begin again (`claude_reset`, `codex_reset`, `antigravity_reset`).
+- A key is set in two parts, what it shows and what it does, and every value that it can show is drawn as it will look.
+- A set of keys and a page can be deleted above the picture, in the easy view too.
+- `開始使用.cmd` and `沒有裝置先試用.cmd` start the program with a double click; the first start copies the settings of a test version.
+- **An older engine rejects a configuration that uses the new values.** Keep a copy of the folder before going back.
+- **Sequences can be built and not only recorded.** Steps can be added, copied, dragged and changed one by one: every action, waits, keys and buttons that stay down, clicks, moves and the wheel. The whole or a part of it repeats, so many times or until it is stopped (up to four parts inside each other). Pressing the key again stops it at once and lets go of everything. Longer sequences run on a thread of their own and keep no other key waiting.
+- Recording listens in every window, with the mouse if wanted, and shows a red sign at the top of the screen all the time. Ctrl+F12, a click on the sign, five minutes or 1000 events end it. The keyboard and mouse hooks exist only during a recording.
+- A library of parts: some steps under a name that several sequences use. Changing the part changes all of them.
+- **An older engine rejects a configuration that uses the new steps, `mode`, `style` or the new actions.** Keep a copy of the folder before going back.
+- Up to ten pages for a set of keys (`page_of`), with keys to turn them and a way back to the first one by itself.
+- A key can show a value of the computer all the time (`key_faces`), or all of them while nobody uses the keys (`resting`): clock, date, volume, temperatures, load, memory, network, weather, the number of the page, and what Claude Code and Codex do.
+- Weather from Open-Meteo, only after a place was chosen and while something shows it.
+- Up to four uses for one knob, changed by pressing it, and turning it while it is held.
+- Long press and double press. A key that switches between two outputs, or does two things in turn.
+- A key flashes red for two seconds when its action has failed.
+- Countdown, pomodoro and stopwatch on a key, and typing a stored text.
+- The song that is playing, with its cover, on the dial. The icon of a program on the key that opens it.
+- Screens and lights go off while the computer is locked, dark or asleep, and with a key.
+- The direction of the pictures can be corrected by hand for each model (`picture_turns`).
+- Keys change places by dragging them, and can be copied. Icon, colour, size and place of the name can be chosen (`style`). Four more ready-made sets.
+- A complete backup in one file, and the last ten states of the settings to go back to.
+- A wall across the fifteen keys: one picture or up to 30 seconds of film at 10, 15 (the usual) or 20 pictures a second, cropped in the browser and played by the engine until a key is pressed. That press only brings the icons back. Films that the browser cannot play are converted by Windows (`Windows.Media.Transcoding`), without extra programs.
+- The dial shows for 1.5 seconds what a turn or press did, with the usual icon or a picture of the user (`moved_picture` in a binding).
+- Colours for the lights of the knobs and faders, for each page of keys (`lights` in a profile). Lights without a colour are left alone. A light can also breathe, change slowly or show a rainbow (`effect`).
+- The dial can show the time, the volume, temperatures of the processor and graphics card, load or memory by itself (`dial` in a profile). While a volume or brightness changes it shows the number. The processor is read from the thermal zone of Windows, the graphics card through NVML (NVIDIA only); neither needs administrator rights.
+- Up to eight walls that take turns, or belong to one page of keys. The routes under `/api/wall` changed for it.
+- Brightness of the M4315 and the M131E, and a lower one after a time without use.
+- `launch_app` opens a program of the Start menu, a file or a folder. `set_brightness` and the new `step_brightness` change the screens of the computer (DDC/CI, and WMI for a built-in one).
+- A fader with a volume (`SetPercent`) or `set_brightness` sets the level where it stands. Any other action happens once for a movement.
+- Modules are detected while the page is open and shown as connected, preview only, or unknown. They can be arranged on the base by dragging, clicking or keyboard, exchanged when there is no room, and previewed while not connected. Places are remembered in the browser only.
+- Modules can be turned, by button or with R, and sit only where their contacts meet the base (pad data from cmh-sdk 0.1.1), lying down or standing. Pictures, lights, click areas and gestures turn along while control numbers stay the same. Arrangements saved earlier are moved to the nearest place that fits.
+- Trying controls inside the page, simulated from the saved settings without sending the engine anything to run.
+- `GET`/`PUT /api/pictures`, `POST /api/pictures/resend` and `GET /api/activity`; the console shows what was pressed or turned, what it did and the volume.
+- Optional `picture` of a binding. Older configurations load as they are; a copy is kept once before the first picture is saved. Exports and imports leave it out.
 - `GET /api/devices` also returns `modules` (which of the six are connected) and `placement` per device; `POST /api/display/apply` returns `verified: false` and a message in native mode. Existing fields are unchanged.
 - `hub-probe --control`: recording, test pictures, backlight and lights in one session that restores everything at the end.
-- `THIRD_PARTY_NOTICES.md`, also in the portable ZIP.
+- `THIRD_PARTY_NOTICES.md` with the licences of the Rust crates and of the console's pictures and icons, also in the portable ZIP and in the console's 關於 view.
 - **Modular 15-crate pure-Rust workspace**:
   - `hub-hal`: dynamic HID capability abstraction, `config/quirks.toml` loader, and built-in 6-module `VirtualHubTransport`.
   - `hub-modules`: 6-module `ModuleRegistry`, `MultiFaderPickupManager` soft-takeover filter, and `DisplaySyncPipeline` with frame cache.
@@ -37,7 +91,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - `hub-win32`: user-mode dynamic `HidP_GetCaps` HID discovery, salted opaque logical IDs, Windows Core Audio (system, foreground app, named app, named endpoint, default output switcher), `SendInput` hotkeys/media, basename-only foreground window monitor, gentle official-software coexistence probe, and native `Shell_NotifyIconW` tray icon.
   - `hub-probe`: de-identified hardware scan & JSONL report capture CLI.
   - `hub-plugins`: Phase 2 third-party plugin manifest validator and JSON-RPC 2.0 protocol contracts (preview-only; does not load external code).
-  - `hub-daemon` + `hub-daemon-background` + `app/`: lightweight loopback HTTP/JSON IPC engine and browser-based 6-module visual block console (Traditional Chinese) with zero WebView overhead when closed.
+  - `hub-daemon` + `app/`: lightweight loopback HTTP/JSON IPC engine and browser-based 6-module visual block console (Traditional Chinese) with zero WebView overhead when closed.
 - **Portable Windows packaging & 3-job CI**:
   - `scripts/package-windows.ps1` and `scripts/start-masterhub.ps1` (portable ZIP + SHA-256 checksums, windowless background launch, single-instance focus).
   - `.github/workflows/ci.yml` (`public-safety`, `linux-check`, `rust-check`) and `.github/workflows/release.yml`.

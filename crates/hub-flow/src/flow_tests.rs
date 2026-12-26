@@ -1,5 +1,5 @@
 use super::*;
-use hub_actions::{MediaCommand, RecordingBackend};
+use hub_actions::{AudioTarget, MediaCommand, RecordingBackend};
 use hub_macros::{ActionSequence, CancelReason};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -24,6 +24,13 @@ fn configured(action: impl Into<BindingAction>) -> AppConfig {
         label: "Test".into(),
         action: action.into(),
         awaiting_import_consent: false,
+        picture: None,
+        hide_name: false,
+        style: None,
+        gesture: None,
+        moved_picture: None,
+        active_picture: None,
+        mode: 0,
     });
     cfg
 }
@@ -33,6 +40,13 @@ fn page(id: &str, process: Option<&str>) -> Profile {
         name: id.into(),
         match_process: process.map(str::to_string),
         bindings: vec![],
+        lights: vec![],
+        dial: None,
+        marquee_speed: None,
+        key_faces: Vec::new(),
+        resting: None,
+        page_of: None,
+        back_to_first: false,
     }
 }
 
@@ -112,9 +126,18 @@ fn imports_recompute_consent_even_when_shared_file_clears_both_flags() {
     )
     .unwrap();
     let cfg = configured(sequence);
+    let mut cfg = cfg;
+    cfg.panels.push(crate::KeyPanel {
+        id: "panel-1".into(),
+        name: "mine".into(),
+        bindings: cfg.profiles[0].bindings.clone(),
+        key_faces: Vec::new(),
+    });
     let raw = serde_json::to_string(&cfg).unwrap();
     let imported = AppConfig::import_json(&raw).unwrap();
     assert!(imported.profiles[0].bindings[0].awaiting_import_consent);
+    // Nothing that others have put aside comes along, and nothing of one's own leaves.
+    assert!(imported.panels.is_empty() && cfg.export_sanitized().panels.is_empty());
     let mut flow = FlowDispatcher::new(imported, RecordingBackend::default());
     assert!(matches!(
         flow.handle_event(&press()),
@@ -301,4 +324,215 @@ fn sequence_limits_are_enforced_at_json_boundary() {
     value["profiles"][0]["bindings"][0]["action"] =
         serde_json::json!({"name":"invalid","steps":[{"delay_ms":60001}]});
     assert!(serde_json::from_value::<AppConfig>(value).is_err());
+}
+
+#[test]
+fn a_fader_sets_the_level_where_it_stands_and_does_anything_else_once() {
+    let fader = |percent| ControlEvent::FaderMove {
+        control: ControlId {
+            device_id: "virtual".into(),
+            model: ModuleModel::M005S,
+            index: 0,
+        },
+        percent,
+    };
+    let done = |action: ActionKind| {
+        let mut cfg = configured(action);
+        cfg.profiles[0].bindings.last_mut().unwrap().model = ModuleModel::M005S;
+        let mut flow = FlowDispatcher::new(cfg, RecordingBackend::default());
+        for percent in [10, 45, 46] {
+            assert!(flow.handle_event(&fader(percent)).unwrap().is_some());
+        }
+        flow.backend().executed.clone()
+    };
+    let volume = |percent| ActionKind::Audio {
+        target: AudioTarget::NamedApp("game.exe".into()),
+        op: AudioOp::SetPercent(percent),
+    };
+    assert_eq!(done(volume(50)), [volume(10), volume(45), volume(46)]);
+    let light = |level| ActionKind::SetBrightness { level };
+    assert_eq!(done(light(50)), [light(10), light(45), light(46)]);
+    assert_eq!(done(chord()).len(), 1);
+}
+
+#[test]
+fn one_step_for_a_whole_knob_makes_the_screens_brighter_and_darker() {
+    let step = |step| ActionKind::StepBrightness { step };
+    assert_eq!(Gesture::Increase.turned(step(-10)), step(10));
+    assert_eq!(Gesture::Decrease.turned(step(-10)), step(-10));
+    assert_eq!(Gesture::Press.turned(step(-10)), step(-10));
+}
+
+#[test]
+fn pressing_a_knob_with_several_uses_brings_the_next() {
+    let knob = |gesture: &str, mode, step| -> Binding {
+        serde_json::from_value(serde_json::json!({"model": "M131E", "control_index": 0,
+            "label": format!("{mode}"), "gesture": gesture, "mode": mode,
+            "action": {"type": "step_brightness", "step": step}}))
+        .unwrap()
+    };
+    let mut config = AppConfig::default_starter();
+    config.profiles[0].bindings = vec![
+        knob("increase", 0, 1),
+        knob("press", 0, 9),
+        knob("increase", 1, 2),
+        knob("decrease", 1, -2),
+        knob("long_press", 0, 7),
+    ];
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    let control = ControlId {
+        device_id: "dial".into(),
+        model: ModuleModel::M131E,
+        index: 0,
+    };
+    let turn = |delta| ControlEvent::EncoderRotate {
+        control: control.clone(),
+        delta,
+    };
+    let press = ControlEvent::EncoderPress(control.clone());
+    let mut say = |event: &ControlEvent| flow.handle_event(event).unwrap().map(|o| o.summary);
+    say(&turn(1));
+    // Only the first use has nothing for this way.
+    assert_eq!(say(&turn(-1)), None);
+    assert_eq!(say(&press).unwrap(), "旋鈕現在是「1」");
+    say(&turn(1));
+    say(&turn(-1));
+    assert_eq!(say(&press).unwrap(), "旋鈕現在是「0」");
+    say(&turn(1));
+    let long = flow.handle_gesture(&control, Gesture::LongPress);
+    assert!(long.unwrap().is_some());
+    let steps = [1, 2, -2, 1, 7].map(|step| ActionKind::StepBrightness { step });
+    assert_eq!(flow.backend().executed, steps);
+
+    assert_eq!(flow.knob_modes(), [(ModuleModel::M131E, 0, 0)]);
+    assert!(flow.set_mode_of(&ModuleModel::M131E, 0, 1));
+    assert!(!flow.set_mode_of(&ModuleModel::M131E, 0, 2));
+    assert_eq!(flow.knob_modes(), [(ModuleModel::M131E, 0, 1)]);
+    // Without its other use, the knob is what it was, and what is saved says nothing of uses.
+    config.profiles[0].bindings.retain(|b| b.mode == 0);
+    let bindings = serde_json::to_string(&config.profiles[0].bindings);
+    assert!(!bindings.unwrap().contains("\"mode\""));
+    let mut flow = FlowDispatcher::new(config, RecordingBackend::default());
+    assert!(flow.handle_event(&press).unwrap().is_some());
+    let step = ActionKind::StepBrightness { step: 9 };
+    assert_eq!(flow.backend().executed, [step]);
+}
+
+#[test]
+fn further_pages_of_a_set_come_and_go_with_it() {
+    use hub_actions::PageStep;
+    let key = |index, action: ActionKind| -> Binding {
+        serde_json::from_value(serde_json::json!({"model":"M4315","control_index":index,
+            "label":"","action":action}))
+        .unwrap()
+    };
+    let go = |go| ActionKind::KeyPage { go };
+    let mut config = AppConfig::default_starter();
+    let mut page = |id: &str, of: Option<&str>| {
+        let mut page = config.profiles[0].clone();
+        page.id = id.into();
+        page.page_of = of.map(Into::into);
+        page.bindings = vec![
+            key(0, go(PageStep::Next)),
+            key(1, go(PageStep::Previous)),
+            key(2, go(PageStep::First)),
+            key(3, ActionKind::StepBrightness { step: 5 }),
+        ];
+        config.profiles.push(page);
+    };
+    page("second", Some("default"));
+    page("obs", None);
+    page("third", Some("default"));
+    page("obs-2", Some("obs"));
+    config.profiles[0].bindings = config.profiles[1].bindings.clone();
+    config.profiles[3].match_process = Some("obs64.exe".into());
+    // The rule belongs to the first page of the other set.
+    config.profiles.swap(2, 3);
+    config.profiles[3].match_process = Some("obs64.exe".into());
+    config.profiles[2].match_process = None;
+    assert!(config.pages_fit());
+    assert_eq!(config.pages_of("third"), ["default", "second", "third"]);
+
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    let press = |flow: &mut FlowDispatcher<RecordingBackend>, index| {
+        let id = ControlId {
+            device_id: "keys".into(),
+            model: ModuleModel::M4315,
+            index,
+        };
+        let outcome = flow.handle_event(&ControlEvent::KeyPress(id));
+        let text = outcome.map(|o| o.unwrap().summary).unwrap_or_default();
+        (flow.active_profile_id().to_owned(), text)
+    };
+    let at = |id: &str, text: &str| (id.to_owned(), text.to_owned());
+    assert_eq!(press(&mut flow, 0), at("second", "第 2 頁，共 3 頁"));
+    assert_eq!(press(&mut flow, 0), at("third", "第 3 頁，共 3 頁"));
+    assert_eq!(flow.page_number(), (3, 3));
+    assert_eq!(press(&mut flow, 0), at("default", "第 1 頁，共 3 頁"));
+    assert_eq!(press(&mut flow, 1).0, "third");
+    assert_eq!(press(&mut flow, 2).0, "default");
+    // Without the wish to go back, the page stays after another key.
+    press(&mut flow, 0);
+    assert_eq!(press(&mut flow, 3).0, "second");
+
+    // A program brings its own set; its pages stay with it, and afterwards the old page is back.
+    let program = Some("obs64.exe");
+    assert_eq!(flow.on_foreground_process_changed(program).unwrap(), "obs");
+    assert_eq!(press(&mut flow, 0).0, "obs-2");
+    assert_eq!(flow.on_foreground_process_changed(program), None);
+    let back = flow.on_foreground_process_changed(Some("other.exe"));
+    assert_eq!(back.unwrap(), "second");
+
+    for page in &mut config.profiles {
+        page.back_to_first = true;
+    }
+    let mut flow = FlowDispatcher::new(config.clone(), RecordingBackend::default());
+    assert_eq!(press(&mut flow, 0).0, "second");
+    assert_eq!(press(&mut flow, 3).0, "default");
+    assert_eq!(flow.backend().executed.len(), 1);
+
+    // What cannot be: a page of a page, a page of nothing, more than ten.
+    let mut wrong = config.clone();
+    wrong.profiles[1].page_of = Some("third".into());
+    assert!(!wrong.pages_fit());
+    wrong.profiles[1].page_of = Some("nowhere".into());
+    assert!(!wrong.pages_fit());
+    let mut many = AppConfig::default_starter();
+    for number in 2..=11 {
+        let mut page = many.profiles[0].clone();
+        page.id = number.to_string();
+        page.page_of = Some("default".into());
+        assert!(many.pages_fit());
+        many.profiles.push(page);
+    }
+    assert!(!many.pages_fit());
+}
+
+#[test]
+fn two_actions_on_one_key_take_turns() {
+    let hotkey = |key: &str| ActionKind::Hotkey {
+        keys: vec![key.into()],
+    };
+    let both = ActionKind::Alternate {
+        first: hotkey("A").into(),
+        second: hotkey("B").into(),
+    };
+    let mut config = AppConfig::default_starter();
+    for index in 0..2 {
+        let key = serde_json::json!({"model":"M4315","control_index":index,"label":"",
+            "action":both});
+        let key = serde_json::from_value(key).unwrap();
+        config.profiles[0].bindings.push(key);
+    }
+    let mut flow = FlowDispatcher::new(config, RecordingBackend::default());
+    for index in [0, 0, 1, 0] {
+        let id = ControlId {
+            device_id: "keys".into(),
+            model: ModuleModel::M4315,
+            index,
+        };
+        flow.handle_event(&ControlEvent::KeyPress(id)).unwrap();
+    }
+    let done = ["A", "B", "A", "A"].map(hotkey);
+    assert_eq!(flow.backend().executed, done);
 }

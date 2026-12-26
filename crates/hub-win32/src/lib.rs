@@ -5,43 +5,66 @@
 //! - Native desktop action execution (`Win32ActionBackend`: SendInput, Core Audio, URL/App launch)
 //! - Gentle read-only official MasterHUB coexistence detection (`OfficialSoftwareProbe`)
 
+pub mod apps;
 pub mod audio;
 pub mod audio_endpoints;
+pub mod away;
+pub mod brightness;
 pub mod coexistence;
 pub mod console;
 pub mod foreground;
 pub mod hid;
+pub mod input;
 pub mod keys;
+pub mod media;
 pub mod privacy;
+pub mod record;
+pub mod sensors;
+pub mod text;
+pub mod transcode;
 pub mod tray_win32;
+#[cfg(any(windows, test))]
+mod volume_bar;
+pub mod web;
 
 pub use coexistence::{CoexistenceMode, CoexistenceStatus, OfficialSoftwareProbe};
 pub use hid::{Win32HidDiscovery, COOLER_MASTER_VID};
 pub use privacy::{is_safe_web_url, OpaqueIdHasher};
 
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome};
-use std::process::Command;
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, MediaCommand};
 
 /// Native Windows `ActionBackend` requiring zero UAC elevation.
 #[derive(Debug, Default)]
 pub struct Win32ActionBackend;
 
 impl ActionBackend for Win32ActionBackend {
+    fn input(&mut self, step: &hub_actions::InputStep) -> Result<(), ActionError> {
+        input::perform(step)
+    }
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
         match action {
             ActionKind::Hotkey { keys } => {
                 keys::send_hotkey_chord(keys)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: format!("sent hotkey ({} keys)", keys.len()),
+                    summary: format!("已按 {}", keys.join(" + ")),
                 })
             }
             ActionKind::Media { command } => {
-                let vk = keys::media_command_to_vk(command);
-                keys::send_single_vk(vk)?;
+                if !media::send_command(command) {
+                    let vk = keys::media_command_to_vk(command);
+                    keys::send_single_vk(vk)?;
+                }
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: format!("sent media command {command:?}"),
+                    summary: match command {
+                        MediaCommand::PlayPause => "已按播放／暫停",
+                        MediaCommand::NextTrack => "已跳到下一首",
+                        MediaCommand::PrevTrack => "已回到上一首",
+                        MediaCommand::Stop => "已按停止",
+                        MediaCommand::VolumeMute => "已切換電腦靜音",
+                    }
+                    .into(),
                 })
             }
             ActionKind::Audio { target, op } => {
@@ -60,7 +83,7 @@ impl ActionBackend for Win32ActionBackend {
                 open_url_safely(url)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "opened web URL".to_string(),
+                    summary: "已打開網頁".to_string(),
                 })
             }
             ActionKind::LaunchApp { program, args } => {
@@ -69,22 +92,44 @@ impl ActionBackend for Win32ActionBackend {
                         "empty program path".to_string(),
                     ));
                 }
-                Command::new(program)
-                    .args(args)
-                    .spawn()
-                    .map_err(|e| ActionError::ExecutionFailed(format!("launch failed: {e}")))?;
+                apps::open(program, args)?;
                 Ok(ActionOutcome {
                     executed: true,
-                    summary: "launched application".to_string(),
+                    summary: "已打開程式".to_string(),
                 })
             }
             ActionKind::SwitchProfile { profile_id } => Ok(ActionOutcome {
                 executed: true,
                 summary: format!("profile switch handled by flow ({profile_id})"),
             }),
+            ActionKind::Alternate { .. } => {
+                Err(ActionError::ExecutionFailed("這裡不能放輪流的動作".into()))
+            }
+            ActionKind::KeyPage { .. } => Ok(ActionOutcome {
+                executed: true,
+                summary: "page of keys handled by flow".into(),
+            }),
             ActionKind::SetBrightness { level } => Ok(ActionOutcome {
                 executed: true,
-                summary: format!("brightness request ({level}%)"),
+                summary: brightness::change(brightness::Change::To(*level))?,
+            }),
+            ActionKind::StepBrightness { step } => Ok(ActionOutcome {
+                executed: true,
+                summary: brightness::change(brightness::Change::By(*step))?,
+            }),
+            ActionKind::TypeText { text } => {
+                keys::send_unicode_text(text)?;
+                Ok(ActionOutcome {
+                    executed: true,
+                    summary: "已輸入常用文字".to_string(),
+                })
+            }
+            ActionKind::ScreensOff => {
+                Err(ActionError::ExecutionFailed("這個動作要由引擎執行".into()))
+            }
+            ActionKind::Timer { .. } => Ok(ActionOutcome {
+                executed: true,
+                summary: "計時器已切換".to_string(),
             }),
             ActionKind::ExternalPlugin { plugin_id, .. } => Err(ActionError::ExecutionFailed(
                 format!("external plugin '{plugin_id}' requires Phase 2 plugin host"),

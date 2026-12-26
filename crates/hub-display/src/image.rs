@@ -2,6 +2,7 @@
 
 use crate::{DisplayError, FrameKey};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 pub const MAX_SOURCE_SIDE: u32 = 8192;
 pub const MAX_TARGET_SIDE: u32 = 4096;
@@ -101,6 +102,30 @@ pub struct SourceImage {
 }
 
 impl SourceImage {
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// The square at this column and row of a picture that is made of equal squares.
+    pub fn tile(&self, side: u32, column: u32, row: u32) -> Option<Self> {
+        let (left, top) = (column.checked_mul(side)?, row.checked_mul(side)?);
+        if side == 0 || self.width < left + side || self.height < top + side {
+            return None;
+        }
+        let rgba = (top..top + side)
+            .flat_map(|y| {
+                let start = (y as usize * self.width as usize + left as usize) * 4;
+                &self.rgba[start..start + side as usize * 4]
+            })
+            .copied()
+            .collect();
+        Some(Self {
+            width: side,
+            height: side,
+            rgba,
+        })
+    }
+
     pub fn from_rgba8(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, DisplayError> {
         check_buffer(width, height, 4, rgba.len())?;
         Ok(Self {
@@ -149,6 +174,37 @@ impl RenderedFrame {
 
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// The picture turned clockwise by quarter turns; without any it is only lent.
+    pub fn turned(&self, quarter_turns: u8) -> Cow<'_, Self> {
+        let turns = quarter_turns % 4;
+        if turns == 0 {
+            return Cow::Borrowed(self);
+        }
+        let (w, h) = (self.target.width as usize, self.target.height as usize);
+        let pixel = self.bytes.len() / (w * h);
+        let (new_w, new_h) = if turns == 2 { (w, h) } else { (h, w) };
+        let mut bytes = Vec::with_capacity(self.bytes.len());
+        for y in 0..new_h {
+            for x in 0..new_w {
+                let (from_x, from_y) = match turns {
+                    1 => (y, h - 1 - x),
+                    2 => (w - 1 - x, h - 1 - y),
+                    _ => (w - 1 - y, x),
+                };
+                let at = (from_y * w + from_x) * pixel;
+                bytes.extend_from_slice(&self.bytes[at..at + pixel]);
+            }
+        }
+        Cow::Owned(Self {
+            target: DisplayTarget {
+                width: new_w as u32,
+                height: new_h as u32,
+                ..self.target
+            },
+            bytes,
+        })
     }
 
     /// Content key: equal for equal pixels in an equal target.
@@ -351,6 +407,30 @@ mod tests {
 
     fn image(width: u32, height: u32, pixels: &[[u8; 3]]) -> SourceImage {
         SourceImage::from_rgb888(width, height, &pixels.concat()).unwrap()
+    }
+
+    #[test]
+    fn frames_turn_clockwise_and_tiles_are_cut_out() {
+        let source = image(3, 1, &[RED, GREEN, BLUE]);
+        let frame = render(&source, &rgba_target(3, 1), FitMode::Contain, BLACK);
+        let colors = |frame: &RenderedFrame| -> Vec<[u8; 3]> {
+            let pixels = frame.bytes().as_chunks::<4>().0;
+            pixels.iter().map(|p| [p[0], p[1], p[2]]).collect()
+        };
+        let quarter = frame.turned(1);
+        assert_eq!(
+            (quarter.target().width(), quarter.target().height()),
+            (1, 3)
+        );
+        assert_eq!(colors(&quarter), [RED, GREEN, BLUE]);
+        assert_eq!(colors(&frame.turned(2)), [BLUE, GREEN, RED]);
+        assert_eq!(colors(&frame.turned(3)), [BLUE, GREEN, RED]);
+        assert_eq!(quarter.turned(3).key(), frame.key());
+        assert!(matches!(frame.turned(4), Cow::Borrowed(_)));
+        assert_ne!(frame.turned(2).key(), frame.key());
+
+        assert_eq!(source.tile(1, 1, 0).unwrap(), image(1, 1, &[GREEN]));
+        assert!(source.tile(1, 3, 0).is_none() && source.tile(2, 0, 0).is_none());
     }
 
     /// Renders to RGBA and returns the RGB part of every pixel.

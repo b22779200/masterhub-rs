@@ -1,11 +1,25 @@
 //! Loopback-only, bounded synchronous HTTP settings service.
+mod activity;
+mod agents;
 pub mod audio_devices;
 pub mod autostart;
+mod backlight;
+mod backup;
 mod display;
 mod foreground_watcher;
+mod gauges;
+mod history;
+mod lights;
 mod native_hid_loop;
+mod now_playing;
 mod obs_connection;
+pub mod pictures;
 pub mod pipe_connection;
+mod player;
 mod plugin_inspect;
 mod preview;
 pub mod server;
+mod timers;
+mod video;
+mod wall;
+mod weather;

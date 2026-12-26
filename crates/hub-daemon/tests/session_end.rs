@@ -5,7 +5,7 @@ use hub_cmh::{CmhTransport, ModuleKind, Options, Simulator};
 use hub_daemon::server::{Server, UserServices, NO_HARDWARE};
 use hub_integrations::MemorySecretStore;
 use hub_win32::console::{imitate_session_end, imitate_tray_click, ConsoleGuard};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -79,17 +79,17 @@ fn the_screens_are_given_back_even_while_the_server_is_busy() {
     let _ = std::fs::remove_dir_all(folder);
 }
 
-struct Daemon(Child, PathBuf);
+struct Daemon(Child, PathBuf, u16);
 impl Daemon {
-    /// As `hub-daemon-background` starts it.
-    fn start(name: &str, tray: bool) -> Self {
+    /// As it is started at sign-in.
+    fn start(name: &str, mode: &str, tray: bool) -> Self {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = port.local_addr().unwrap().port();
         let folder = folder(name);
         let mut command = Command::new(env!("CARGO_BIN_EXE_hub-daemon"));
         command
-            .args(["--serve", "--mode", "native", "--allow-multiple-instances"])
+            .args(["--serve", "--mode", mode, "--allow-multiple-instances"])
             .args(["--port", &port.to_string(), "--config"])
             .arg(folder.join("profiles.json"))
             .env(NO_HARDWARE, "1")
@@ -97,11 +97,27 @@ impl Daemon {
         if tray {
             command.arg("--tray");
         }
-        let daemon = Self(command.spawn().unwrap(), folder);
+        let daemon = Self(command.spawn().unwrap(), folder, port);
         eventually("serving", || {
             TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
         });
         daemon
+    }
+
+    fn request(&self, method: &str, path: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.2)).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            self.2,
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "{answer}");
+        body.to_owned()
     }
 }
 impl Drop for Daemon {
@@ -115,7 +131,7 @@ impl Drop for Daemon {
 #[test]
 fn a_daemon_without_a_console_window_ends_with_the_session() {
     for (name, tray, windows) in [("headless", false, 1), ("tray", true, 2)] {
-        let mut daemon = Daemon::start(name, tray);
+        let mut daemon = Daemon::start(name, "native", tray);
         let id = daemon.0.id();
         eventually("listening for the session", || {
             imitate_session_end(id, true) == windows
@@ -129,13 +145,50 @@ fn a_daemon_without_a_console_window_ends_with_the_session() {
     }
 }
 
+/// `taskkill` without `/F` asks the windows of the program to close.
+#[test]
+fn a_polite_request_from_another_program_ends_the_daemon_with_its_settings_saved() {
+    for (name, tray) in [("asked", false), ("asked-tray", true)] {
+        let mut daemon = Daemon::start(name, "virtual", tray);
+        let id = daemon.0.id();
+        eventually("listening", || {
+            imitate_session_end(id, true) == 1 + usize::from(tray)
+        });
+        let mut config: serde_json::Value =
+            serde_json::from_str(&daemon.request("GET", "/api/config", "")).unwrap();
+        config["profiles"][0]["name"] = "saved just before the end".into();
+        daemon.request("PUT", "/api/config", &config.to_string());
+
+        let started = Instant::now();
+        let asked = Command::new("taskkill")
+            .args(["/PID", &id.to_string()])
+            .output()
+            .unwrap();
+        assert!(asked.status.success(), "{name}");
+        eventually("ended by itself", || daemon.0.try_wait().unwrap().is_some());
+        assert!(started.elapsed() < Duration::from_secs(5), "{name}");
+        // Killed programs do not end with success.
+        assert!(daemon.0.try_wait().unwrap().unwrap().success(), "{name}");
+
+        let saved = std::fs::read(daemon.1.join("profiles.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(saved["profiles"], config["profiles"], "{name}");
+        let left: Vec<_> = std::fs::read_dir(&daemon.1)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.contains("tmp"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+}
+
 /// The menu takes the focus away from whoever uses the computer, so only where nobody does.
 #[test]
 fn an_open_tray_menu_does_not_hold_up_the_end() {
     if std::env::var_os("CI").is_none() {
         return;
     }
-    let mut daemon = Daemon::start("menu", true);
+    let mut daemon = Daemon::start("menu", "native", true);
     let id = daemon.0.id();
     eventually("ready", || imitate_session_end(id, true) == 2);
     assert!(imitate_tray_click(id));

@@ -61,7 +61,7 @@ if (-not $AllowMultipleInstances -and @(Get-Engine).Count -gt 0) {
         if ($console.Mode -ne $Mode) {
             Write-Host "目前是「$($modeNames[$console.Mode])」。要改用「$($modeNames[$Mode])」，請先結束它，再執行一次。"
         }
-        Write-Host "結束方式：系統匣圖示選「結束」；沒有圖示時執行 Stop-Process -Id $($console.Id)"
+        Write-Host "結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID $($console.Id)"
         Open-Console $console.Url
         exit 0
     }
@@ -95,7 +95,7 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(30)
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($daemon.HasExited) {
-            throw "引擎沒有啟動成功（代碼 $($daemon.ExitCode)）。請依使用者指南直接執行 hub-daemon.exe 查看原因。"
+            throw "引擎沒有啟動成功（代碼 $($daemon.ExitCode)）。請在終端機執行 hub-daemon.exe --serve --console 查看原因。"
         }
         try {
             $health = Invoke-RestMethod -Uri "$url/api/health" -TimeoutSec 1
@@ -113,5 +113,5 @@ try {
 }
 Write-Host "MasterHub 已準備好：${url}（$($modeNames[$Mode])，PID $($daemon.Id)）"
 Write-Host "設定資料夾：$data"
-Write-Host "結束方式：系統匣圖示選「結束」；沒有圖示時執行 Stop-Process -Id $($daemon.Id)"
+Write-Host "結束方式：系統匣圖示選「結束」；沒有圖示時執行 taskkill /PID $($daemon.Id)"
 Open-Console $url

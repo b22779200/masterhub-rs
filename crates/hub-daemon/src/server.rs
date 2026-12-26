@@ -1,15 +1,28 @@
-use crate::audio_devices::{self, AudioLister};
+use crate::activity::{self, Activity};
+use crate::audio_devices::{self, AudioLister, VolumeReader};
 use crate::autostart::{self, Autostart, AutostartFactory};
+use crate::backlight::Backlight;
+use crate::backup;
 use crate::display::{self, SharedDisplay};
 use crate::foreground_watcher::ForegroundWatcher;
+use crate::gauges::Gauges;
+use crate::history::History;
 use crate::native_hid_loop::NativeHidLoop;
+use crate::now_playing::NowPlayingReader;
 use crate::obs_connection::{ObsConnection, ObsSender};
+use crate::pictures::{self, Extras, PictureStore, Pictures};
 use crate::pipe_connection::{self, App, PipeConnection, PipeFactory, PipeSender, SharedStore};
-use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp};
+use crate::player::{self, Recording};
+use crate::timers::{lock_timers, SharedTimers, TimerKey};
+use crate::video::Converter;
+use crate::wall::Wall;
+use crate::weather::WeatherReader;
+use hub_actions::{ActionBackend, ActionError, ActionKind, ActionOutcome, AudioOp, InputStep};
 use hub_autostart::{DiagnosticReport, InstanceError, SingleInstanceGuard, DAEMON_INSTANCE_NAME};
 use hub_flow::{AppConfig, AtomicProfileStore, DispatchMode, FlowDispatcher};
 use hub_hal::{DeviceDescriptor, HidTransport, ModuleModel, NoHardware, VirtualHubTransport};
 use hub_integrations::{IntegrationAction, IntegrationError, OsSecretStore, SecretStore};
+use hub_macros::SequenceStep;
 use hub_modules::{ModuleCodec, StandardModuleCodec};
 use hub_profiles::{ConflictPolicy, ConsentDecision, PendingImport, ProfileImportInspector};
 use hub_tray::{TrayCommand, TrayController, TrayEngine, TrayMenuItem, TrayProfile, TrayState};
@@ -18,7 +31,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{self, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -27,6 +40,9 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const MAX_BODY: usize = 262_144;
+/// Open connections, and how long one may stay without a request. A browser has up to six for each window.
+const MAX_VISITORS: usize = 64;
+const VISIT: Duration = Duration::from_secs(60);
 pub(crate) type ApiResult = Result<Value, (u16, &'static str)>;
 
 /// Native action backend with a constant-space virtual sink for simulation.
@@ -37,6 +53,11 @@ struct DaemonBackend {
     obs: Option<ObsSender>,
     discord: Option<PipeSender>,
     streamlabs: Option<PipeSender>,
+    timers: SharedTimers,
+    backlight: Option<Arc<Backlight>>,
+    active_control: Option<(ModuleModel, u8)>,
+    /// Which of two outputs the simulated computer uses.
+    swapped: bool,
 }
 impl DaemonBackend {
     /// `None` for an action that belongs to Windows and not to another app.
@@ -66,7 +87,51 @@ impl DaemonBackend {
     }
 }
 impl ActionBackend for DaemonBackend {
+    fn set_active_control(&mut self, model: &str, control_index: u8) {
+        let parsed = match model {
+            "M4315" => ModuleModel::M4315,
+            "M003K" => ModuleModel::M003K,
+            "M032LE" => ModuleModel::M032LE,
+            "M131E" => ModuleModel::M131E,
+            "M005S" => ModuleModel::M005S,
+            "M0064" => ModuleModel::M0064,
+            _ => ModuleModel::Unknown(model.to_string()),
+        };
+        self.active_control = Some((parsed, control_index));
+    }
     fn execute(&mut self, action: &ActionKind) -> Result<ActionOutcome, ActionError> {
+        if let (ActionKind::ScreensOff, Some(backlight)) = (action, &self.backlight) {
+            backlight.switch_off();
+            return Ok(ActionOutcome {
+                executed: true,
+                summary: "裝置的螢幕和燈關了，碰一下就回來".into(),
+            });
+        }
+        if let ActionKind::Timer {
+            seconds,
+            mode,
+            flash_seconds,
+        } = action
+        {
+            let (model, control_index) = self
+                .active_control
+                .clone()
+                .unwrap_or((ModuleModel::M4315, 0));
+            let summary = lock_timers(&self.timers).toggle(
+                TimerKey {
+                    model,
+                    control_index,
+                },
+                *seconds,
+                *mode,
+                *flash_seconds,
+                Instant::now(),
+            );
+            return Ok(ActionOutcome {
+                executed: true,
+                summary,
+            });
+        }
         if self.native {
             if let Some(outcome) = self.run_in_app(action) {
                 return outcome;
@@ -91,12 +156,26 @@ impl ActionBackend for DaemonBackend {
                     op: AudioOp::SwitchDefaultOutput(name),
                     ..
                 } => return Ok(simulated_switch(name)),
+                ActionKind::Audio {
+                    op: AudioOp::SwapDefaultOutput(first, second),
+                    ..
+                } => {
+                    self.swapped = !self.swapped;
+                    let name = if self.swapped { first } else { second };
+                    return Ok(simulated_switch(name));
+                }
                 ActionKind::Audio { .. } => "音量調整已模擬",
                 ActionKind::OpenUrl { .. } => "開啟網頁已模擬",
                 _ => "動作已模擬",
             }
             .into(),
         })
+    }
+    fn input(&mut self, step: &InputStep) -> Result<(), ActionError> {
+        if self.native {
+            return hub_win32::Win32ActionBackend.input(step);
+        }
+        Ok(())
     }
     fn release_held_keys(&mut self, keys: &[String]) {
         if self.native {
@@ -166,7 +245,11 @@ pub struct UserServices {
     pub pipes: PipeFactory,
     pub audio: AudioLister,
     /// Used in native mode only.
+    pub volume: VolumeReader,
+    /// Used in native mode only.
     pub hid: HidFactory,
+    /// Whether native mode may ask this computer for its temperatures, screens and programs.
+    pub computer: bool,
 }
 
 impl UserServices {
@@ -176,7 +259,9 @@ impl UserServices {
             autostart: Box::new(autostart::of_this_user),
             pipes: pipe_connection::local_pipes(),
             audio: audio_devices::of_this_computer(),
+            volume: audio_devices::volume_of_this_computer(),
             hid: hid_of_this_computer(),
+            computer: true,
         }
     }
 
@@ -188,7 +273,9 @@ impl UserServices {
             autostart: Box::new(autostart::unsupported),
             pipes: pipe_connection::no_pipes(),
             audio: audio_devices::none(),
+            volume: Box::new(|| None),
             hid: no_hid(),
+            computer: false,
         }
     }
 }
@@ -196,6 +283,7 @@ impl UserServices {
 pub struct Server {
     listener: TcpListener,
     native: bool,
+    config_dir: PathBuf,
     store: AtomicProfileStore,
     config: AppConfig,
     dispatcher: Arc<Mutex<FlowDispatcher<DaemonBackend>>>,
@@ -209,6 +297,18 @@ pub struct Server {
     /// The same modules once more, for giving them back while the server is busy.
     release_transport: Option<Box<dyn HidTransport>>,
     display: SharedDisplay,
+    store_of_pictures: Arc<Mutex<PictureStore>>,
+    pictures: Option<Pictures>,
+    wall: Arc<Wall>,
+    gauges: Arc<Gauges>,
+    backlight: Arc<Backlight>,
+    weather: Arc<WeatherReader>,
+    history: History,
+    _away: Option<hub_win32::away::AwayWatcher>,
+    timers: SharedTimers,
+    now_playing: Arc<NowPlayingReader>,
+    computer: bool,
+    converter: Converter,
     tray: TrayController,
     paused: bool,
     exit_requested: bool,
@@ -217,6 +317,9 @@ pub struct Server {
     streamlabs: PipeConnection,
     autostart: Autostart,
     audio: AudioLister,
+    volume: Arc<VolumeReader>,
+    activity: Activity,
+    recording: Recording,
     pending_imports: HashMap<String, (Instant, PendingImport)>,
     next_review: u64,
 }
@@ -262,19 +365,27 @@ impl Server {
         };
         let discord = connect(App::Discord, "discord-local.json")?;
         let streamlabs = connect(App::Streamlabs, "streamlabs-local.json")?;
-        let store = AtomicProfileStore::new(path);
+        let store = AtomicProfileStore::new(path.clone());
+        let config_dir = path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let timers = SharedTimers::default();
+        let now_playing = Arc::new(NowPlayingReader::new(!native));
         let config = store.load_or_recover().map_err(io::Error::other)?;
         validate_config(&config).map_err(|_| io::Error::other("invalid stored configuration"))?;
-        let dispatcher = Arc::new(Mutex::new(FlowDispatcher::new(
-            config.clone(),
-            DaemonBackend {
-                native,
-                obs: Some(obs.sender()),
-                discord: Some(discord.sender()),
-                streamlabs: Some(streamlabs.sender()),
-                ..Default::default()
-            },
-        )));
+        let backlight = Arc::new(Backlight::open(&path));
+        let backend = || DaemonBackend {
+            backlight: Some(Arc::clone(&backlight)),
+            native,
+            obs: Some(obs.sender()),
+            discord: Some(discord.sender()),
+            streamlabs: Some(streamlabs.sender()),
+            timers: Arc::clone(&timers),
+            ..Default::default()
+        };
+        let dispatcher = FlowDispatcher::new(config.clone(), backend());
+        let dispatcher = Arc::new(Mutex::new(dispatcher));
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
         let foreground_watcher = if native && cfg!(windows) {
             Some(start_foreground_watcher(
@@ -289,20 +400,86 @@ impl Server {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .playback_control();
+        let play = player::player(backend(), &dispatcher, playback_control.clone());
+        dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_player(play);
         let display = SharedDisplay::default();
+        let activity = Activity::default();
         let native_hid_loop = if native {
-            Some(NativeHidLoop::start(
+            Some(NativeHidLoop::start_with_timers(
                 (services.hid)(),
                 Arc::clone(&dispatcher),
                 Arc::clone(&input_enabled),
                 Arc::clone(&display),
+                Arc::clone(&activity),
+                Arc::clone(&timers),
             )?)
         } else {
             None
         };
+        // Only once the port is ours: another copy could be using the same folder.
+        let store_of_pictures = Arc::new(Mutex::new(PictureStore::open(&path, &config)));
+        let wall = Arc::new(Wall::open(&path));
+        let volume = Arc::new(services.volume);
+        let history = History::open(&path);
+        let weather = Arc::new(WeatherReader::open(&path, !native, services.computer));
+        let gauges = Gauges::new(
+            !native,
+            services.computer,
+            Arc::clone(&volume),
+            Arc::clone(&weather),
+        );
+        let gauges = Arc::new(gauges);
+        let (transport, official): (Box<dyn HidTransport>, Box<dyn Fn() -> bool + Send>) = if native
+        {
+            let official = || OfficialSoftwareProbe::scan().official_running;
+            ((services.hid)(), Box::new(official))
+        } else {
+            (Box::new(pictures::Simulated), Box::new(|| false))
+        };
+        let pictures = Pictures::start(
+            transport,
+            Arc::clone(&dispatcher),
+            Arc::clone(&display),
+            Arc::clone(&store_of_pictures),
+            Extras {
+                wall: Arc::clone(&wall),
+                gauges: Arc::clone(&gauges),
+                backlight: Arc::clone(&backlight),
+                timers: Arc::clone(&timers),
+                now_playing: Arc::clone(&now_playing),
+            },
+            official,
+        )?;
+        {
+            let mut log = activity.lock().unwrap_or_else(|e| e.into_inner());
+            (log.first, log.after) = (Some(pictures.first()), Some(pictures.after()));
+        }
+        let away = if native && services.computer {
+            let (backlight, tell) = (Arc::clone(&backlight), pictures.teller());
+            hub_win32::away::AwayWatcher::start(move |away| {
+                backlight.set_away(away);
+                tell(away);
+                // Windows waits a moment for this before the computer sleeps.
+                let started = Instant::now();
+                while away
+                    && backlight.is_dark()
+                    && !backlight.has_settled()
+                    && started.elapsed() < Duration::from_millis(1500)
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            })
+        } else {
+            None
+        };
+        let converter = Converter::new(&path);
         Ok(Self {
             listener,
             native,
+            config_dir,
             store,
             dispatcher,
             foreground_watcher,
@@ -315,6 +492,18 @@ impl Server {
             native_transport: (services.hid)(),
             release_transport: native.then(|| (services.hid)()),
             display,
+            store_of_pictures,
+            pictures: Some(pictures),
+            wall,
+            gauges,
+            backlight,
+            weather,
+            history,
+            _away: away,
+            timers,
+            now_playing,
+            computer: services.computer,
+            converter,
             tray: TrayController::new(TrayState::default()),
             paused: false,
             exit_requested: false,
@@ -323,6 +512,9 @@ impl Server {
             streamlabs,
             autostart,
             audio: services.audio,
+            volume,
+            activity,
+            recording: Recording::default(),
             pending_imports: HashMap::new(),
             next_review: 0,
         })
@@ -343,14 +535,26 @@ impl Server {
     pub fn shutdown(&mut self) {
         self.paused = true;
         self.suspend_input();
+        if let Some(pictures) = &self.pictures {
+            pictures.stop_flag().store(true, Ordering::Release);
+        }
         // First, because an action that is still running can hold up everything below. Switches
         // the screens back to the built-in mode.
         self.native_transport.release();
         self.native_transport = Box::new(NoHardware);
+        self.recording = Recording::default();
+        // It lets go of the keys that it holds.
+        self.playback_control.stop_playing();
+        let asked = Instant::now();
+        while self.playback_control.playing().is_some() && asked.elapsed() < Duration::from_secs(2)
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.dispatcher
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_mode(DispatchMode::EditingPreview);
+        self.pictures.take();
         self.native_hid_loop.take();
         self.foreground_watcher.take();
         self.dispatcher
@@ -381,6 +585,7 @@ impl Server {
         let dispatcher = Arc::clone(&self.dispatcher);
         let input_enabled = Arc::clone(&self.input_enabled);
         let playback = self.playback_control.clone();
+        let pictures = self.pictures.as_ref().map(Pictures::stop_flag);
         let (served, serving) = std::sync::mpsc::channel::<()>();
         std::thread::scope(|scope| {
             scope.spawn(move || {
@@ -394,6 +599,9 @@ impl Server {
                 }
                 input_enabled.store(false, Ordering::Release);
                 playback.set_mode(DispatchMode::EditingPreview);
+                if let Some(pictures) = pictures {
+                    pictures.store(true, Ordering::Release);
+                }
                 if let Some(modules) = &mut modules {
                     modules.release();
                 }
@@ -410,6 +618,7 @@ impl Server {
     fn serve_loop(&mut self, stop: &AtomicBool) -> io::Result<()> {
         self.listener.set_nonblocking(true)?;
         let mut refresh = Instant::now();
+        let mut visitors = Vec::new();
         while !stop.load(Ordering::Acquire) && !self.exit_requested {
             if self.native_tray.is_some() {
                 if Instant::now() >= refresh {
@@ -430,39 +639,81 @@ impl Server {
                     }
                 }
             }
-            match self.serve_one() {
-                Ok(()) => (),
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                Err(e) => {
-                    // A client disconnect must not terminate the settings service.
-                    eprintln!("connection failed: {}", e.kind());
-                }
+            if !self.serve_visitors(&mut visitors) {
+                std::thread::sleep(Duration::from_millis(20));
             }
         }
         self.shutdown();
         Ok(())
     }
 
+    /// Answers at most one request of every open connection. Returns whether there was any.
+    ///
+    /// Connections stay open. A browser that has to make a new one for each request fails now and
+    /// then, because Windows does not answer the attempt. One that says nothing holds up nobody.
+    fn serve_visitors(&mut self, visitors: &mut Vec<(TcpStream, Instant)>) -> bool {
+        while let Ok((stream, _)) = self.listener.accept() {
+            if visitors.len() >= MAX_VISITORS {
+                visitors.remove(0);
+            }
+            visitors.push((stream, Instant::now()));
+        }
+        let mut served = false;
+        // The one that waited longest is at the front.
+        for (mut stream, since) in std::mem::take(visitors) {
+            let said = stream
+                .set_nonblocking(true)
+                .and_then(|()| stream.peek(&mut [0]));
+            match said {
+                Ok(0) => (),
+                Ok(_) => {
+                    served = true;
+                    match self.answer(&mut stream, true) {
+                        Ok(true) => visitors.push((stream, Instant::now())),
+                        Ok(false) => (),
+                        // A client disconnect must not terminate the settings service.
+                        Err(e) => eprintln!("connection failed: {}", e.kind()),
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if since.elapsed() < VISIT {
+                        visitors.push((stream, since));
+                    }
+                }
+                Err(_) => (),
+            }
+        }
+        visitors.sort_by_key(|(_, since)| *since);
+        served
+    }
+
     /// Processes one connection; dispatcher changes are serialized with foreground polling.
     pub fn serve_one(&mut self) -> io::Result<()> {
         let (mut stream, _) = self.listener.accept()?;
+        self.answer(&mut stream, false).map(|_| ())
+    }
+
+    /// Answers one request. Returns whether the connection stays open for another one.
+    fn answer(&mut self, stream: &mut TcpStream, keep: bool) -> io::Result<bool> {
         stream.set_nonblocking(false)?;
+        stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-        let request = match read_request(&mut stream) {
+        let request = match read_request(stream) {
             Ok(request) => request,
             Err((status, message)) => {
-                return respond(
-                    &mut stream,
-                    status,
-                    "application/json",
-                    json!({"error":message}).to_string().as_bytes(),
-                    None,
-                )
+                let body = json!({"error":message}).to_string();
+                let kind = "application/json";
+                respond(stream, status, kind, body.as_bytes(), None, false)?;
+                hang_up(stream);
+                return Ok(false);
             }
         };
+        let keep = keep && request.keep;
+        self.reply(stream, &request, keep).map(|()| keep)
+    }
+
+    fn reply(&mut self, stream: &mut TcpStream, request: &Request, keep: bool) -> io::Result<()> {
         let port = self.local_addr()?.port();
         let allowed_host = |value: &str| {
             value == format!("localhost:{port}")
@@ -476,54 +727,54 @@ impl Server {
                 .is_some_and(|o| !allowed_origin(o))
         {
             return respond(
-                &mut stream,
+                stream,
                 403,
                 "application/json",
                 b"{\"error\":\"local origin required\"}",
                 None,
+                keep,
             );
         }
         let origin = request.origin.as_deref();
         if request.method == "OPTIONS" {
-            return respond(&mut stream, 204, "application/json", b"", origin);
+            return respond(stream, 204, "application/json", b"", origin, keep);
         }
         if request.method == "GET" {
-            let asset = match request.path.as_str() {
-                "/" | "/index.html" => Some((
-                    "text/html; charset=utf-8",
-                    include_str!("../../../app/index.html"),
-                )),
-                "/app.css" => Some((
-                    "text/css; charset=utf-8",
-                    include_str!("../../../app/app.css"),
-                )),
-                "/app.js" => Some((
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../../app/app.js"),
-                )),
-                _ => None,
-            };
-            if let Some((kind, body)) = asset {
-                return respond(&mut stream, 200, kind, body.as_bytes(), origin);
+            if let Some((kind, body)) = asset(&request.path) {
+                return respond(stream, 200, kind, body, origin, keep);
+            }
+            let film = request.path.strip_prefix(PIECES);
+            if let Some(id) = film.and_then(|path| path.strip_suffix("/film")) {
+                if let Ok(film) = self.converter.film(id) {
+                    return respond(stream, 200, "video/mp4", &film, origin, keep);
+                }
             }
         }
-        let result = if matches!(request.method.as_str(), "POST" | "PUT")
-            && request.content_type.split(';').next() != Some("application/json")
-        {
-            Err((415, "application/json required"))
+        // Another website cannot send this kind either without asking first.
+        let piece = request.method == "PUT" && request.path.starts_with(PIECES);
+        let expected = if piece {
+            "application/octet-stream"
         } else {
-            self.route(&request)
+            "application/json"
+        };
+        let result = if matches!(request.method.as_str(), "POST" | "PUT")
+            && request.content_type.split(';').next() != Some(expected)
+        {
+            Err((415, "another content type is required"))
+        } else {
+            self.route(request)
         };
         let (status, body) = match result {
             Ok(value) => (200, value),
             Err((status, error)) => (status, json!({"error":error})),
         };
         respond(
-            &mut stream,
+            stream,
             status,
             "application/json; charset=utf-8",
             body.to_string().as_bytes(),
             origin,
+            keep,
         )
     }
 
@@ -549,6 +800,113 @@ impl Server {
             ("GET", "/api/diagnostics/bundle") => return self.diagnostics(),
             ("POST", "/api/display/preview") => return crate::preview::preview(&req.body),
             ("POST", "/api/display/apply") => return self.apply_display(&req.body),
+            ("GET", "/api/activity") => return Ok(self.recent_activity()),
+            ("GET", "/api/pictures") => {
+                let mut list = self.lock_pictures().list();
+                list["panels"] = self.panels();
+                return Ok(list);
+            }
+            ("PUT", "/api/pictures") => {
+                let result = self.lock_pictures().put(&req.body, &self.config)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("POST", "/api/pictures/resend") => {
+                if let Some(pictures) = &self.pictures {
+                    pictures.send_again();
+                }
+                return Ok(json!({"requested": true}));
+            }
+            ("GET", path) if path.starts_with("/api/pictures/") => {
+                return self.lock_pictures().get(&path["/api/pictures/".len()..]);
+            }
+            ("GET", "/api/wall") => return Ok(self.wall.describe()),
+            ("GET", path) if path.starts_with("/api/wall/cover/") => {
+                return self.wall.cover(&path["/api/wall/cover/".len()..]);
+            }
+            ("GET", "/api/brightness") => return Ok(self.brightness()),
+            ("PUT", "/api/brightness/modules") => {
+                let result = self.backlight.put(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("GET", "/api/weather") => return Ok(json!({"place": self.weather.place()})),
+            ("PUT", "/api/weather") => {
+                let result = self.weather.choose(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("POST", "/api/weather/search") => return self.weather.search(&req.body),
+            ("PUT", "/api/brightness/away") => {
+                let result = self.backlight.follow(&req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
+            ("POST", "/api/brightness/computer") => return self.set_brightness(&req.body),
+            ("POST", "/api/record/start") => {
+                // Otherwise a sequence and the user would type at the same time.
+                self.playback_control.stop_playing();
+                return self.recording.start(self.native, &req.body);
+            }
+            ("GET", "/api/pointer") => {
+                let (x, y) = if self.native {
+                    hub_win32::input::pointer().ok_or((503, "no pointer"))?
+                } else {
+                    (640, 360)
+                };
+                return Ok(json!({"x": x, "y": y}));
+            }
+            ("GET", "/api/record") => return Ok(self.recording.look()),
+            ("POST", "/api/record/stop") => return self.recording.stop(),
+            ("POST", "/api/play/stop") => {
+                return Ok(json!({"stopped": self.playback_control.stop_playing()}));
+            }
+            ("GET", "/api/apps") => return Ok(self.apps()),
+            ("POST", "/api/apps/icon") => return self.app_icon(&req.body),
+            ("GET", "/api/media/now-playing") => return Ok(self.now_playing.to_json()),
+            ("GET", path) if path.starts_with("/api/media/now-playing/face/") => {
+                return self
+                    .now_playing
+                    .face(&path["/api/media/now-playing/face/".len()..]);
+            }
+            ("GET", path) if path.starts_with("/api/key-faces/") => {
+                return self.gauges.key_faces(&path["/api/key-faces/".len()..]);
+            }
+            ("GET", "/api/live-state") => return Ok(self.live_state()),
+            ("POST", "/api/timers/toggle") => return self.toggle_timer(&req.body),
+            ("POST", "/api/timers/reset") => return self.reset_timer(&req.body),
+            ("GET", "/api/backup/export") => {
+                return backup::export_bundle(&self.config, &self.config_dir)
+            }
+            ("GET", "/api/history") => return self.history.list(&self.config),
+            ("POST", "/api/history/restore") => return self.restore_state(&req.body),
+            ("POST", "/api/backup/restore") => return self.restore_backup(&req.body),
+            ("GET", "/api/audio/programs") => {
+                let programs = match (self.native, self.computer) {
+                    (false, _) => vec!["chrome.exe".into(), "spotify.exe".into()],
+                    (true, true) => std::thread::spawn(hub_win32::audio::programs_with_sound)
+                        .join()
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                return Ok(json!({"programs": programs}));
+            }
+            ("POST", "/api/wall/source") => return self.converter.begin(&req.body),
+            ("POST", "/api/wall/source/done") => {
+                self.converter.clear();
+                return Ok(json!({"done": true}));
+            }
+            ("PUT", path) if path.starts_with(PIECES) => {
+                return self.converter.piece(&path[PIECES.len()..], &req.body);
+            }
+            ("GET", path) if path.starts_with(PIECES) => {
+                return self.converter.state(&path[PIECES.len()..]);
+            }
+            ("POST", path) if path.starts_with("/api/wall/") => {
+                let result = self.wall.post(&path["/api/wall/".len()..], &req.body)?;
+                self.look_at_pictures();
+                return Ok(result);
+            }
             ("POST", "/api/plugins/inspect") => return crate::plugin_inspect::inspect(&req.body),
             ("GET", "/api/tray/state") => return self.tray_state(),
             ("POST", "/api/tray/command") => return self.tray_command(&req.body),
@@ -623,6 +981,7 @@ impl Server {
                     .revision
                     .checked_add(1)
                     .ok_or((400, "revision overflow"))?;
+                self.history.before(&self.config, &config);
                 self.store
                     .save(&config)
                     .map_err(|_| (500, "configuration could not be saved"))?;
@@ -640,7 +999,26 @@ impl Server {
                     DispatchMode::Active
                 });
                 self.config = config;
+                // Whoever changes a key wants to see it.
+                self.wall.touch();
+                self.look_at_pictures();
                 Ok(json!(self.config))
+            }
+            ("POST", "/api/knob-mode") => {
+                let body: Value =
+                    serde_json::from_slice(&req.body).map_err(|_| (400, "invalid JSON"))?;
+                let model: Option<ModuleModel> = serde_json::from_value(body["model"].clone()).ok();
+                let number = |name: &str| body[name].as_u64().and_then(|n| u8::try_from(n).ok());
+                let (Some(model), Some(index), Some(mode)) =
+                    (model, number("control_index"), number("mode"))
+                else {
+                    return Err((400, "invalid knob"));
+                };
+                if !dispatcher.set_mode_of(&model, index, mode) {
+                    return Err((404, "這顆旋鈕沒有這種用途"));
+                }
+                self.look_at_pictures();
+                Ok(json!({"mode": mode}))
             }
             ("POST", "/api/mode") => {
                 let body: Value =
@@ -688,6 +1066,250 @@ impl Server {
         }
     }
 
+    fn lock_pictures(&self) -> std::sync::MutexGuard<'_, PictureStore> {
+        let store = self.store_of_pictures.lock();
+        store.unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn look_at_pictures(&self) {
+        if let Some(pictures) = &self.pictures {
+            pictures.look();
+        }
+    }
+
+    /// Asked for about once a second while the page is in view, so it waits for nothing.
+    fn recent_activity(&self) -> Value {
+        let volume = self.native.then(|| (self.volume)()).flatten();
+        let volume = volume.map(|(percent, muted)| json!({"percent": percent, "muted": muted}));
+        json!({"events": activity::describe(&self.activity), "volume": volume,
+            "readings": self.gauges.describe(self.dial_face()), "panels": self.panels(),
+            "dark": self.backlight.is_dark(), "resting": self.wall.is_resting(), "active_profile_id": self.active_now(),
+            "knob_modes": self.knob_modes(), "playing": self.playing(),
+            "ended": self.playback_control.ended()})
+    }
+
+    /// The sequence that runs on its own, and the key that has started it.
+    fn playing(&self) -> Value {
+        let playing = self.playback_control.playing();
+        playing.map_or(Value::Null, |(control, name)| {
+            json!({"name": name, "model": control.model, "control_index": control.index})
+        })
+    }
+
+    /// The page that is in use, as far as it is known without waiting for a macro.
+    fn active_now(&self) -> String {
+        let dispatcher = self.dispatcher.try_lock();
+        dispatcher.map_or_else(
+            |_| self.config.active_profile_id.clone(),
+            |now| now.active_profile_id().to_owned(),
+        )
+    }
+
+    /// `null` while a macro runs.
+    fn knob_modes(&self) -> Value {
+        let Ok(dispatcher) = self.dispatcher.try_lock() else {
+            return Value::Null;
+        };
+        (dispatcher.knob_modes().iter())
+            .map(|(model, index, mode)| {
+                json!({"model": model.as_code(), "control_index": index, "mode": mode})
+            })
+            .collect()
+    }
+
+    fn dial_face(&self) -> Option<hub_flow::DialFace> {
+        let id = &self.config.active_profile_id;
+        self.config.profiles.iter().find(|p| p.id == *id)?.dial
+    }
+
+    /// `computer`: the level of every screen that can be changed.
+    fn brightness(&self) -> Value {
+        let computer = match (self.native, self.computer) {
+            (false, _) => vec![50],
+            (true, true) => hub_win32::brightness::levels(),
+            _ => Vec::new(),
+        };
+        json!({"modules": self.backlight.describe(), "computer": computer,
+            "dark_when_away": self.backlight.follows()})
+    }
+
+    fn set_brightness(&self, raw: &[u8]) -> ApiResult {
+        const WRONG: (u16, &str) = (400, "亮度請填 0 到 100");
+        let body: Value = serde_json::from_slice(raw).map_err(|_| WRONG)?;
+        let level = body["level"].as_u64().filter(|n| *n <= 100).ok_or(WRONG)? as u8;
+        if self.native {
+            let to = hub_win32::brightness::Change::To(level);
+            let done = self.computer && hub_win32::brightness::change(to).is_ok();
+            if !done {
+                return Err((422, "這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕"));
+            }
+        }
+        Ok(json!({"level": level}))
+    }
+
+    /// Everything that a key can open.
+    fn apps(&self) -> Value {
+        if !self.native {
+            let sample = |name: &str, id: &str| json!({"name": name, "program": format!("shell:AppsFolder\\{id}")});
+            return json!({"apps": [sample("小算盤（模擬）", "sample.calculator"), sample("記事本（模擬）", "sample.notepad")]});
+        }
+        let apps = if self.computer {
+            hub_win32::apps::installed()
+        } else {
+            Vec::new()
+        };
+        let apps = apps.iter();
+        let apps = apps.map(|app| json!({"name": app.name, "program": app.program}));
+        json!({"apps": apps.collect::<Vec<_>>()})
+    }
+
+    /// Extracts the real Windows icon of a program as a PNG (base64) for key faces.
+    fn app_icon(&self, raw: &[u8]) -> ApiResult {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "格式不正確"))?;
+        let program = body["program"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or((400, "請先選擇一個程式"))?;
+        let side = body["side"].as_u64().unwrap_or(72).clamp(16, 240) as u32;
+
+        let rgba = if self.native && self.computer {
+            hub_win32::apps::icon_rgba(program, side)
+        } else {
+            // Virtual mode: return a clean synthetic demo badge PNG so the UI flow can be tested.
+            let mut pixels = vec![0u8; (side * side * 4) as usize];
+            for y in 0..side {
+                for x in 0..side {
+                    let at = ((y * side + x) * 4) as usize;
+                    let border = x < 6 || y < 6 || x + 6 >= side || y + 6 >= side;
+                    pixels[at] = if border { 64 } else { 36 };
+                    pixels[at + 1] = if border { 156 } else { 88 };
+                    pixels[at + 2] = if border { 255 } else { 210 };
+                    pixels[at + 3] = 255;
+                }
+            }
+            Some((side, side, pixels))
+        };
+
+        let Some((w, h, pixels)) = rgba else {
+            return Ok(json!({"available": false, "png": null}));
+        };
+        let mut png_bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png_bytes, w, h);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().map_err(|_| (500, "圖示編碼失敗"))?;
+            writer
+                .write_image_data(&pixels)
+                .map_err(|_| (500, "圖示編碼失敗"))?;
+        }
+        Ok(json!({
+            "available": true,
+            "width": w,
+            "height": h,
+            "png": crate::preview::encode_base64(&png_bytes),
+        }))
+    }
+
+    /// Live desktop & timer state for real-time console indicators (muted red, countdown MM:SS).
+    fn live_state(&self) -> Value {
+        let (volume_percent, muted) = self.gauges.volume_state();
+        let temperature_c = self.gauges.temperature_peak();
+        let timers = lock_timers(&self.timers).snapshot(Instant::now());
+        json!({
+            "muted": muted,
+            "volume_percent": volume_percent,
+            "temperature_c": temperature_c,
+            "timers": timers["timers"],
+            "flashing": timers["flashing"],
+            "now_playing": self.now_playing.state(),
+        })
+    }
+
+    fn toggle_timer(&self, raw: &[u8]) -> ApiResult {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "格式不正確"))?;
+        let model: ModuleModel =
+            serde_json::from_value(body["model"].clone()).unwrap_or(ModuleModel::M4315);
+        let index = body["control_index"].as_u64().unwrap_or(0).min(255) as u8;
+        let seconds = body["seconds"].as_u64().unwrap_or(300).clamp(5, 86_400) as u32;
+        let mode = match body["mode"].as_str() {
+            Some("pomodoro") => hub_actions::TimerMode::Pomodoro,
+            Some("stopwatch") => hub_actions::TimerMode::Stopwatch,
+            _ => hub_actions::TimerMode::Countdown,
+        };
+        let flash_seconds = body["flash_seconds"].as_u64().unwrap_or(6).clamp(1, 30) as u8;
+        let summary = lock_timers(&self.timers).toggle(
+            TimerKey {
+                model,
+                control_index: index,
+            },
+            seconds,
+            mode,
+            flash_seconds,
+            Instant::now(),
+        );
+        self.look_at_pictures();
+        Ok(json!({
+            "summary": summary,
+            "state": lock_timers(&self.timers).snapshot(Instant::now()),
+        }))
+    }
+
+    fn reset_timer(&self, raw: &[u8]) -> ApiResult {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "格式不正確"))?;
+        let model: ModuleModel =
+            serde_json::from_value(body["model"].clone()).unwrap_or(ModuleModel::M4315);
+        let index = body["control_index"].as_u64().unwrap_or(0).min(255) as u8;
+        lock_timers(&self.timers).reset(&TimerKey {
+            model,
+            control_index: index,
+        });
+        self.look_at_pictures();
+        Ok(json!({"reset": true}))
+    }
+
+    fn restore_backup(&mut self, raw: &[u8]) -> ApiResult {
+        let (config, summary) = backup::restore_bundle(raw, &self.config_dir, &self.store)?;
+        self.replace_all(config)?;
+        Ok(json!({
+            "summary": summary,
+            "config": self.config,
+        }))
+    }
+
+    /// Back to a state that was kept. The present one is kept too, so this can be taken back.
+    fn restore_state(&mut self, raw: &[u8]) -> ApiResult {
+        let body: Value = serde_json::from_slice(raw).map_err(|_| (400, "invalid JSON"))?;
+        let config = body["time"]
+            .as_u64()
+            .and_then(|time| self.history.read(time));
+        self.replace_all(config.ok_or((404, "找不到那一次的設定，請重新整理清單"))?)?;
+        Ok(json!({ "config": self.config }))
+    }
+
+    fn replace_all(&mut self, mut config: AppConfig) -> Result<(), (u16, &'static str)> {
+        validate_config(&config)?;
+        self.history.forget_sitting();
+        self.history.before(&self.config, &config);
+        config.revision = self.config.revision.saturating_add(1);
+        self.store
+            .save(&config)
+            .map_err(|_| (500, "還原後寫入設定檔失敗"))?;
+        self.config = config.clone();
+        self.dispatcher
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace_config(config, true);
+        self.look_at_pictures();
+        Ok(())
+    }
+
+    /// The panels that show pictures, and whether they got them.
+    fn panels(&self) -> Value {
+        self.pictures.as_ref().map_or(json!([]), Pictures::panels)
+    }
+
     fn apply_display(&mut self, body: &[u8]) -> ApiResult {
         // The pipeline remembers what is on the virtual screens; the reports are not kept.
         let mut simulated = VirtualHubTransport::full_six_module_kit();
@@ -700,7 +1322,7 @@ impl Server {
         if self.native {
             // A module never says whether it shows a picture.
             result["verified"] = json!(false);
-            result["message"] = json!("已送出，尚未經實機驗證，請看積木確認");
+            result["message"] = json!("已送出，請看裝置確認");
         }
         Ok(result)
     }
@@ -831,6 +1453,7 @@ impl Server {
             DispatchMode::Active
         });
         self.config = outcome.config;
+        self.look_at_pictures();
         Ok(json!({"config":self.config, "profiles":outcome.profiles, "skipped_count":skipped}))
     }
 
@@ -861,12 +1484,13 @@ impl Server {
                 .config
                 .profiles
                 .iter()
+                .filter(|p| p.page_of.is_none())
                 .map(|p| TrayProfile {
                     id: p.id.clone(),
                     name: p.name.clone(),
                 })
                 .collect(),
-            active_profile_id: active,
+            active_profile_id: self.config.set_of(&active).to_owned(),
             ..TrayState::default()
         });
         let view = self.tray.view();
@@ -904,6 +1528,12 @@ impl Server {
         };
         if matches!(command, TrayCommand::Pause | TrayCommand::Shutdown) {
             self.suspend_input();
+        }
+        if matches!(command, TrayCommand::Resume) {
+            // Whatever else used the panel meanwhile may have left something on it.
+            if let Some(pictures) = &self.pictures {
+                pictures.send_again();
+            }
         }
         self.tray_state()?;
         // Validate before persisting, and persist before changing the engine. A failed
@@ -1016,7 +1646,7 @@ impl Server {
         let mut steps = Vec::new();
         let mut failure = false;
         for event in events {
-            match dispatcher.handle_event(&event) {
+            match activity::handle(&mut dispatcher, &event, &self.activity) {
                 Ok(Some(outcome)) => outcomes.push(outcome),
                 Ok(None) => (),
                 Err(_) => failure = true,
@@ -1105,6 +1735,9 @@ fn connected_app(action: &ActionKind) -> Option<&'static str> {
 }
 
 fn validate_app_action(action: &ActionKind) -> Result<(), (u16, &'static str)> {
+    if matches!(action, ActionKind::Alternate { .. }) {
+        return Err((400, "actions in turn are for a single control"));
+    }
     let error = match connected_app(action) {
         None => return Ok(()),
         Some("Discord") => (400, "invalid Discord action"),
@@ -1118,6 +1751,24 @@ fn validate_app_action(action: &ActionKind) -> Result<(), (u16, &'static str)> {
     }
 }
 
+/// Most parts in the library of the user.
+const MAX_PARTS: usize = 100;
+
+fn validate_steps(steps: &[SequenceStep]) -> Result<(), (u16, &'static str)> {
+    for step in steps {
+        match step {
+            SequenceStep::Action(action) => validate_app_action(action)?,
+            SequenceStep::Input(InputStep::KeyDown(key) | InputStep::KeyUp(key))
+                if hub_win32::keys::key_name_to_vk(key).is_none() =>
+            {
+                return Err((400, "unknown key"));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     if config.schema_version != 1
         || config.profiles.is_empty()
@@ -1128,46 +1779,155 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     {
         return Err((400, "invalid schema or active profile"));
     }
+    if !config.pages_fit() {
+        return Err((400, "a set of keys has at most ten pages"));
+    }
+    let mut turned = std::collections::HashSet::new();
+    let fits =
+        |one: &hub_flow::PictureTurn| one.turns < 4 && hub_hal::display_size(&one.model).is_some();
+    if !(config.picture_turns.iter()).all(|one| fits(one) && turned.insert(&one.model)) {
+        return Err((400, "invalid direction of the pictures"));
+    }
+    let mut parts = std::collections::HashSet::new();
+    for part in &config.snippets {
+        if !part.is_possible() || !parts.insert(&part.id) || parts.len() > MAX_PARTS {
+            return Err((400, "invalid or duplicate part of a sequence"));
+        }
+        validate_steps(&part.steps)?;
+    }
     let mut ids = std::collections::HashSet::new();
     for profile in &config.profiles {
         if profile.id.is_empty() || !ids.insert(&profile.id) {
             return Err((400, "duplicate or empty profile id"));
         }
-        let mut controls = std::collections::HashSet::new();
-        for binding in &profile.bindings {
-            match &binding.action {
-                hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
-                hub_flow::BindingAction::Sequence(sequence) => {
-                    // Inspect the existing sequence JSON without a new macros dependency.
-                    let value =
-                        serde_json::to_value(sequence).map_err(|_| (400, "invalid sequence"))?;
-                    if let Some(steps) = value["steps"].as_array() {
-                        for step in steps {
-                            if let Some(action) = step.get("action") {
-                                let action: ActionKind = serde_json::from_value(action.clone())
-                                    .map_err(|_| (400, "invalid action"))?;
-                                validate_app_action(&action)?;
-                            }
-                        }
-                    }
+        if !hub_flow::Light::all_exist(&profile.lights) {
+            return Err((400, "invalid or duplicate light"));
+        }
+        if !hub_flow::KeyFace::all_exist(&profile.key_faces)
+            || (profile.resting.as_ref()).is_some_and(|resting| !resting.is_possible())
+        {
+            return Err((400, "invalid or duplicate key value"));
+        }
+        validate_bindings(&profile.bindings, config)?;
+    }
+    let mut panels = std::collections::HashSet::new();
+    for panel in &config.panels {
+        if !panel.is_possible()
+            || !panels.insert(&panel.id)
+            || panels.len() > hub_flow::KeyPanel::MOST
+        {
+            return Err((400, "invalid or duplicate panel of the user"));
+        }
+        validate_bindings(&panel.bindings, config)?;
+    }
+    Ok(())
+}
+
+fn validate_bindings(
+    bindings: &[hub_flow::Binding],
+    config: &AppConfig,
+) -> Result<(), (u16, &'static str)> {
+    let mut controls = std::collections::HashSet::new();
+    for binding in bindings {
+        if !binding
+            .style
+            .as_ref()
+            .is_none_or(hub_flow::FaceStyle::is_possible)
+        {
+            return Err((400, "invalid look of a key"));
+        }
+        match &binding.action {
+            hub_flow::BindingAction::Single(ActionKind::Alternate { first, second }) => {
+                validate_app_action(first)?;
+                validate_app_action(second)?;
+            }
+            hub_flow::BindingAction::Single(action) => validate_app_action(action)?,
+            hub_flow::BindingAction::Sequence(sequence) => {
+                validate_steps(sequence.steps())?;
+                if sequence.with_parts(&config.snippets).is_err() {
+                    return Err((400, "a part of a sequence is missing or it is too long"));
                 }
             }
-            let count = match binding.model {
-                ModuleModel::M4315 => 15,
-                ModuleModel::M003K => 3,
-                ModuleModel::M032LE => 2,
-                ModuleModel::M131E => 1,
-                ModuleModel::M005S => 5,
-                _ => 0,
-            };
-            if binding.control_index >= count
-                || !controls.insert((&binding.model, binding.control_index))
-            {
-                return Err((400, "invalid or duplicate control binding"));
-            }
+        }
+        let count = match binding.model {
+            ModuleModel::M4315 => 15,
+            ModuleModel::M003K => 3,
+            ModuleModel::M032LE => 2,
+            ModuleModel::M131E => 1,
+            ModuleModel::M005S => 5,
+            _ => 0,
+        };
+        let picture = binding.picture.as_deref();
+        let moved = binding.moved_picture.as_deref();
+        if picture.is_some_and(|name| {
+            !pictures::is_name(name) || hub_hal::display_size(&binding.model).is_none()
+        }) || moved.is_some_and(|name| {
+            !pictures::is_name(name)
+                || binding.model != ModuleModel::M131E
+                || binding.gesture.is_none()
+        }) {
+            return Err((400, "invalid picture"));
+        }
+        let gesture = binding.gesture;
+        if binding.control_index >= count
+            || gesture.is_some_and(|gesture| !gesture.exists_on(&binding.model))
+            || binding.mode >= hub_flow::Profile::MODES
+            || (binding.mode > 0
+                && !(binding.turns()
+                    && matches!(binding.model, ModuleModel::M003K | ModuleModel::M131E)))
+            || !controls.insert((&binding.model, binding.control_index, gesture, binding.mode))
+        {
+            return Err((400, "invalid or duplicate control binding"));
         }
     }
     Ok(())
+}
+
+/// Where a film that the browser cannot play is handed over.
+const PIECES: &str = "/api/wall/source/";
+
+/// The console and what it shows, built into the program.
+fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    const SCRIPT: &str = "text/javascript; charset=utf-8";
+    const WEBP: &str = "image/webp";
+    Some(match path {
+        "/" | "/index.html" => (
+            "text/html; charset=utf-8",
+            include_bytes!("../../../app/index.html"),
+        ),
+        "/app.css" => (
+            "text/css; charset=utf-8",
+            include_bytes!("../../../app/app.css"),
+        ),
+        "/app.js" => (SCRIPT, include_bytes!("../../../app/app.js")),
+        "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
+        "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
+        "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
+        "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
+        "/steps.js" => (SCRIPT, include_bytes!("../../../app/steps.js")),
+        "/song.js" => (SCRIPT, include_bytes!("../../../app/song.js")),
+        "/wall.js" => (SCRIPT, include_bytes!("../../../app/wall.js")),
+        "/icons.js" => (SCRIPT, include_bytes!("../../../app/icons.js")),
+        "/notice.txt" => (
+            "text/plain; charset=utf-8",
+            include_bytes!("../../../THIRD_PARTY_NOTICES.md"),
+        ),
+        "/device/dial-0.webp" => (WEBP, include_bytes!("../../../app/device/dial-0.webp")),
+        "/device/fadercap-0.webp" => (WEBP, include_bytes!("../../../app/device/fadercap-0.webp")),
+        "/device/faderled-light.webp" => (
+            WEBP,
+            include_bytes!("../../../app/device/faderled-light.webp"),
+        ),
+        "/device/faders-0.webp" => (WEBP, include_bytes!("../../../app/device/faders-0.webp")),
+        "/device/keys-0.webp" => (WEBP, include_bytes!("../../../app/device/keys-0.webp")),
+        "/device/knobled-light.webp" => (
+            WEBP,
+            include_bytes!("../../../app/device/knobled-light.webp"),
+        ),
+        "/device/knobs-180.webp" => (WEBP, include_bytes!("../../../app/device/knobs-180.webp")),
+        "/device/rollers-0.webp" => (WEBP, include_bytes!("../../../app/device/rollers-0.webp")),
+        _ => return None,
+    })
 }
 
 fn allowed_origin(origin: &str) -> bool {
@@ -1191,6 +1951,8 @@ struct Request {
     origin: Option<String>,
     content_type: String,
     body: Vec<u8>,
+    /// Whether the connection may stay open afterwards.
+    keep: bool,
 }
 fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> {
     let start = Instant::now();
@@ -1234,6 +1996,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
         origin: None,
         content_type: String::new(),
         body: Vec::new(),
+        keep: true,
     };
     let mut headers = std::collections::HashSet::new();
     let mut length = 0;
@@ -1248,6 +2011,7 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
             "host" => request.host = value.into(),
             "origin" => request.origin = Some(value.into()),
             "content-type" => request.content_type = value.into(),
+            "connection" => request.keep = !value.eq_ignore_ascii_case("close"),
             "content-length" => {
                 length = value
                     .parse::<usize>()
@@ -1260,6 +2024,9 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, (u16, &'static str)> 
     let limit = match request.path.as_str() {
         "/api/display/preview" | "/api/display/apply" => crate::preview::MAX_PREVIEW_BODY,
         "/api/plugins/inspect" => hub_plugins::MAX_MANIFEST_BYTES,
+        "/api/pictures" => 2 * 1024 * 1024,
+        "/api/backup/restore" => 36 * 1024 * 1024,
+        path if path.starts_with(PIECES) => crate::video::MAX_PIECE,
         _ => MAX_BODY,
     };
     if length > limit {
@@ -1291,10 +2058,23 @@ fn respond(
     kind: &str,
     body: &[u8],
     origin: Option<&str>,
+    keep: bool,
 ) -> io::Result<()> {
+    let connection = if keep { "keep-alive" } else { "close" };
     let cors = origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")).unwrap_or_default();
-    write!(stream,"HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:*; style-src 'self'; script-src 'self'; frame-ancestors 'none'\r\n{cors}\r\n",body.len())?;
-    stream.write_all(body)
+    // In one piece, so that the end does not wait for the other side to confirm the beginning.
+    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:*; style-src 'self'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
+    answer.extend_from_slice(body);
+    stream.write_all(&answer)
+}
+
+/// Lets the other side finish what it is sending. Closing at once would take the answer from it.
+fn hang_up(stream: &mut TcpStream) {
+    let end = Instant::now() + Duration::from_secs(1);
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+    let mut rest = [0; 65_536];
+    while Instant::now() < end && stream.read(&mut rest).is_ok_and(|n| n > 0) {}
 }
 
 impl Drop for Server {
@@ -1422,6 +2202,13 @@ mod tests {
                 }
                 .into(),
                 awaiting_import_consent: false,
+                picture: None,
+                hide_name: false,
+                style: None,
+                gesture: None,
+                moved_picture: None,
+                active_picture: None,
+                mode: 0,
             });
             server.config = config.clone();
             {
@@ -1490,12 +2277,26 @@ mod tests {
             }
             .into(),
             awaiting_import_consent: false,
+            picture: None,
+            hide_name: false,
+            style: None,
+            gesture: None,
+            moved_picture: None,
+            active_picture: None,
+            mode: 0,
         }];
         config.profiles.push(Profile {
             id: "test-app".into(),
             name: "Test App".into(),
             match_process: Some("test-app.exe".into()),
             bindings: config.profiles[0].bindings.clone(),
+            lights: Vec::new(),
+            dial: None,
+            marquee_speed: None,
+            key_faces: Vec::new(),
+            resting: None,
+            page_of: None,
+            back_to_first: false,
         });
         server
             .dispatcher

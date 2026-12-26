@@ -30,6 +30,10 @@ struct DeviceDisplay {
 #[derive(Debug, Default)]
 pub struct DisplaySyncPipeline {
     devices: HashMap<String, DeviceDisplay>,
+    /// Quarter turns clockwise that make a picture upright, for modules that are not mounted upright.
+    turns: HashMap<String, u8>,
+    /// How often each device was forgotten, whether or not it has a screen.
+    resets: HashMap<String, u64>,
 }
 
 impl DisplaySyncPipeline {
@@ -59,6 +63,12 @@ impl DisplaySyncPipeline {
         device.cache.invalidate(slot_index);
         device.icons.insert(slot_index, icon);
         Ok(())
+    }
+
+    /// Says how a module is mounted, as the quarter turns clockwise that its pictures need. The
+    /// pictures themselves are right as they are on both models.
+    pub fn turn_pictures(&mut self, logical_id: &str, quarter_turns: u8) {
+        self.turns.insert(logical_id.to_owned(), quarter_turns % 4);
     }
 
     /// The icon bound to a slot. Compare before rebinding, which always forces a redraw.
@@ -97,9 +107,13 @@ impl DisplaySyncPipeline {
         let tick = icon.frame_at(elapsed_ms);
         let frame = &icon.frames()[tick.index].frame;
         let side = display_size(model).map_or(0, |(_, side)| side);
+        let turns = self.turns.get(logical_id).copied().unwrap_or(0);
         if (frame.target().width(), frame.target().height()) != (side, side) {
             return Err(ModuleError::DisplaySize { side });
         }
+        // After fitting and before the comparison and the JPEG, so that "unchanged" means what the
+        // screen really got.
+        let frame = &*frame.turned(turns);
         let key = frame.key();
         if !device.cache.needs_send(slot_index, key) {
             return Ok(DisplaySyncOutcome::SkippedUnchanged);
@@ -128,6 +142,12 @@ impl DisplaySyncPipeline {
         if let Some(device) = self.devices.get_mut(logical_id) {
             device.cache.clear();
         }
+        *self.resets.entry(logical_id.to_owned()).or_default() += 1;
+    }
+
+    /// Changes whenever everything on the device has to be drawn again.
+    pub fn resets(&self, logical_id: &str) -> u64 {
+        self.resets.get(logical_id).copied().unwrap_or(0)
     }
 }
 

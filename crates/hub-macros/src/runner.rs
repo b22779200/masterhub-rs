@@ -1,7 +1,7 @@
 //! Sequence playback with immediate cancellation.
 
 use crate::{ActionSequence, MacroError, SequenceStep};
-use hub_actions::{ActionBackend, ActionKind};
+use hub_actions::{ActionBackend, ActionKind, InputStep, MouseButton};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,11 @@ impl CancelToken {
             .unwrap_or_else(PoisonError::into_inner)
             .get_or_insert(reason);
         wake.notify_all();
+    }
+
+    /// Whether both stop the same run.
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
     }
 
     pub fn reason(&self) -> Option<CancelReason> {
@@ -88,6 +93,48 @@ pub struct RunSummary {
     pub waited_ms: u64,
 }
 
+/// What a sequence without any wait in it rests after every round, so that it cannot keep the
+/// whole computer busy.
+const ROUND_REST_MS: u64 = 10;
+
+/// A repeated part, or the whole sequence, that is running.
+struct Round {
+    first: usize,
+    /// 0 for until it is stopped.
+    left: u32,
+    waited_before: u64,
+}
+
+/// Keys and buttons that are down.
+#[derive(Default)]
+struct Held {
+    keys: Vec<String>,
+    buttons: Vec<MouseButton>,
+}
+impl Held {
+    fn note(&mut self, input: &InputStep) {
+        match input {
+            InputStep::KeyDown(key) if !self.keys.contains(key) => self.keys.push(key.clone()),
+            InputStep::KeyUp(key) => self.keys.retain(|held| held != key),
+            InputStep::ButtonDown { button, .. } if !self.buttons.contains(button) => {
+                self.buttons.push(*button);
+            }
+            InputStep::ButtonUp { button, .. } => self.buttons.retain(|held| held != button),
+            _ => {}
+        }
+    }
+    fn release(&mut self, backend: &mut dyn ActionBackend) {
+        for button in self.buttons.drain(..) {
+            let _ = backend.input(&InputStep::ButtonUp { button, at: None });
+        }
+        if !self.keys.is_empty() {
+            self.keys.reverse();
+            backend.release_held_keys(&self.keys);
+            self.keys.clear();
+        }
+    }
+}
+
 /// Plays one sequence at a time on the calling thread, which should not be the HID thread:
 /// `run` blocks for as long as the delays last.
 ///
@@ -117,8 +164,8 @@ impl<W: Waiter> SequenceRunner<W> {
 
     /// Runs the steps in order until done, cancelled or failed.
     ///
-    /// Every hotkey is released as soon as its step ends, also when it fails, so no key is
-    /// held during a delay and a cancel can never leave one stuck.
+    /// Every hotkey is released as soon as its step ends, also when it fails. Keys and buttons
+    /// that a step holds down are released at the end, however it ends, so none can stay stuck.
     ///
     /// # Errors
     /// Only [`MacroError::ConsentRequired`], before anything runs. A failing action is
@@ -139,11 +186,28 @@ impl<W: Waiter> SequenceRunner<W> {
             actions_executed: 0,
             waited_ms: 0,
         };
-        for (step_index, step) in sequence.steps().iter().enumerate() {
+        let steps = sequence.steps();
+        let mut held = Held::default();
+        let begin = |first, left, waited_before| Round {
+            first,
+            left,
+            waited_before,
+        };
+        let mut rounds = vec![begin(0, sequence.repeat(), 0)];
+        let mut next = 0;
+        loop {
             if let Some(reason) = cancel.reason() {
                 summary.status = RunStatus::Cancelled(reason);
                 break;
             }
+            let step_index = next;
+            let Some(step) = steps.get(step_index).or_else(|| {
+                // The end of all steps is the end of a round of the whole.
+                (!steps.is_empty()).then_some(&SequenceStep::RepeatEnd {})
+            }) else {
+                break;
+            };
+            next += 1;
             match step {
                 SequenceStep::DelayMs(ms) => {
                     let waited = self.waiter.wait(*ms, cancel);
@@ -154,6 +218,43 @@ impl<W: Waiter> SequenceRunner<W> {
                             break;
                         }
                     }
+                }
+                SequenceStep::Repeat(times) => rounds.push(begin(next, *times, summary.waited_ms)),
+                SequenceStep::RepeatEnd {} => {
+                    let Some(round) = rounds.last_mut() else {
+                        break;
+                    };
+                    if round.left == 1 {
+                        rounds.pop();
+                        if step_index >= steps.len() {
+                            break;
+                        }
+                    } else {
+                        round.left = round.left.saturating_sub(1);
+                        next = round.first;
+                        if summary.waited_ms == round.waited_before {
+                            summary.waited_ms += self.waiter.wait(ROUND_REST_MS, cancel);
+                        }
+                        round.waited_before = summary.waited_ms;
+                    }
+                }
+                SequenceStep::Input(input) => {
+                    held.note(input);
+                    if let Err(error) = backend.input(input) {
+                        summary.status = RunStatus::Failed {
+                            step_index,
+                            message: error.to_string(),
+                        };
+                        break;
+                    }
+                    summary.actions_executed += 1;
+                }
+                SequenceStep::Snippet(_) => {
+                    summary.status = RunStatus::Failed {
+                        step_index,
+                        message: MacroError::NoSuchPart.to_string(),
+                    };
+                    break;
                 }
                 SequenceStep::Action(action) => {
                     let result = backend.execute(action);
@@ -170,8 +271,10 @@ impl<W: Waiter> SequenceRunner<W> {
                     summary.actions_executed += 1;
                 }
             }
-            summary.completed_steps += 1;
+            let done = (step_index + 1).min(steps.len());
+            summary.completed_steps = summary.completed_steps.max(done);
         }
+        held.release(backend);
         Ok(summary)
     }
 }
@@ -214,6 +317,103 @@ mod tests {
 
     fn sequence(steps: Vec<SequenceStep>) -> ActionSequence {
         ActionSequence::new("test", steps).unwrap()
+    }
+
+    /// Runs the steps with a wait that is cancelled at the nth delay.
+    fn run(
+        sequence: &ActionSequence,
+        cancel_at: usize,
+    ) -> (RunSummary, RecordingBackend, Vec<u64>) {
+        let waiter = FakeWaiter {
+            cancel_during: Some((cancel_at, 0, CancelReason::UserRequested)),
+            ..Default::default()
+        };
+        let mut runner = SequenceRunner::with_waiter(waiter);
+        let mut backend = RecordingBackend::default();
+        let summary = runner
+            .run(sequence, &mut backend, &CancelToken::new())
+            .unwrap();
+        (summary, backend, runner.waiter.delays)
+    }
+
+    #[test]
+    fn parts_repeat_inside_each_other() {
+        let steps = vec![
+            SequenceStep::Repeat(2),
+            hotkey("A"),
+            SequenceStep::Repeat(3),
+            hotkey("B"),
+            SequenceStep::DelayMs(5),
+            SequenceStep::RepeatEnd {},
+            SequenceStep::RepeatEnd {},
+            hotkey("C"),
+        ];
+        let (summary, backend, delays) = run(&sequence(steps.clone()), 99);
+        assert_eq!(summary.status, RunStatus::Completed);
+        assert_eq!(summary.completed_steps, 8);
+        let pressed: String = backend
+            .executed
+            .iter()
+            .map(|action| match action {
+                ActionKind::Hotkey { keys } => keys[1].as_str(),
+                _ => "?",
+            })
+            .collect();
+        assert_eq!(pressed, "ABBBABBBC");
+        assert_eq!(delays, [5; 6]);
+        let twice = sequence(steps).repeated(2).unwrap();
+        assert_eq!(run(&twice, 99).1.executed.len(), 18);
+    }
+
+    #[test]
+    fn an_endless_sequence_rests_and_lets_go_of_everything_when_it_is_stopped() {
+        let left = MouseButton::Left;
+        let steps = [
+            InputStep::KeyDown("W".into()),
+            InputStep::KeyDown("Shift".into()),
+            InputStep::ButtonDown {
+                button: left,
+                at: None,
+            },
+        ];
+        let steps = steps.map(SequenceStep::Input).to_vec();
+        let (summary, backend, delays) = run(&sequence(steps).repeated(0).unwrap(), 4);
+        let stopped = RunStatus::Cancelled(CancelReason::UserRequested);
+        assert_eq!(summary.status, stopped);
+        assert_eq!(delays, [ROUND_REST_MS; 4]);
+        let released = InputStep::ButtonUp {
+            button: left,
+            at: None,
+        };
+        assert_eq!(backend.inputs.last(), Some(&released));
+        assert_eq!(backend.released_keys, [["Shift", "W"]]);
+    }
+
+    #[test]
+    fn repeats_have_both_ends_and_parts_come_from_the_library() {
+        let end = SequenceStep::RepeatEnd {};
+        let many = SequenceStep::Repeat(1);
+        for wrong in [
+            vec![many.clone()],
+            vec![end.clone()],
+            vec![end.clone(), many.clone()],
+            [vec![many.clone(); 5], vec![end.clone(); 5]].concat(),
+        ] {
+            assert!(ActionSequence::new("test", wrong).is_err());
+        }
+        let part = crate::Snippet {
+            id: "one".into(),
+            name: "One".into(),
+            steps: vec![hotkey("A"), hotkey("B")],
+        };
+        assert!(part.is_possible());
+        let uses = sequence(vec![SequenceStep::Snippet("one".into()), hotkey("C")]);
+        assert_eq!(uses.with_parts(&[part]).unwrap().steps().len(), 3);
+        let missing = uses.with_parts(&[]);
+        assert!(matches!(missing, Err(MacroError::NoSuchPart)));
+        // Old programs read a sequence that uses nothing new.
+        let plain = sequence(vec![hotkey("A")]);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("repeat"));
     }
 
     #[test]

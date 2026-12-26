@@ -19,7 +19,7 @@ jobs:
       - run: python3 scripts/check-public-safety.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
 
   package-windows:
     needs: linux-check
@@ -36,7 +36,7 @@ jobs:
       - run: python scripts/check-public-safety.py
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo test --workspace --no-fail-fast
       - name: Build and package portable Windows x64
         shell: pwsh
         run: ./scripts/package-windows.ps1
@@ -64,4 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" dist/masterhub-rs-windows-x64.zip dist/SHA256SUMS.txt --verify-tag --generate-notes
+        run: |
+          # A version with a hyphen, such as v0.1.0-preview.1, is not a finished one.
+          case "$RELEASE_TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$RELEASE_TAG" dist/masterhub-rs-windows-x64.zip dist/SHA256SUMS.txt --verify-tag --generate-notes "$kind"

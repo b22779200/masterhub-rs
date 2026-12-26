@@ -34,6 +34,13 @@ fn binding(control_index: u8, action: ActionKind) -> Binding {
         label: PRIVATE.to_string(),
         action: action.into(),
         awaiting_import_consent: control_index == 1,
+        picture: None,
+        active_picture: None,
+        mode: 0,
+        hide_name: false,
+        style: None,
+        gesture: None,
+        moved_picture: None,
     }
 }
 

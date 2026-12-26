@@ -1,5 +1,14 @@
 # Third-party notices / 第三方授權聲明
 
+masterhub-rs is licensed under MIT OR Apache-2.0, see `LICENSE-MIT` and `LICENSE-APACHE`. It also contains the works below, under their own licences.
+
+masterhub-rs 自己的程式以 MIT 或 Apache-2.0 授權，見 `LICENSE-MIT` 與 `LICENSE-APACHE`。另外使用下列作品，各自保留原本的授權：
+
+- [Rust 套件 / Rust crates](#rust-套件--rust-crates)
+- [前端資產 / Console assets](#前端資產--console-assets)
+
+## Rust 套件 / Rust crates
+
 `hub-daemon.exe` contains the Rust crates below. This project uses each of them under the MIT license, or under the BSD 3-Clause license where noted. Regenerate this list whenever `Cargo.lock` changes.
 
 `hub-daemon.exe` 內含下列 Rust 套件，均以 MIT 授權使用，另註明者採 BSD 3-Clause。
@@ -13,6 +22,7 @@
 | `byteorder-lite` | 0.1.0 | Unlicense OR MIT | <https://github.com/image-rs/byteorder-lite> |
 | `cfg-if` | 1.0.5 | MIT OR Apache-2.0 | <https://github.com/rust-lang/cfg-if> |
 | `cmh-sdk` | 0.1.1 | MIT OR Apache-2.0 | <https://github.com/infinitygp/cmh-sdk> |
+| `const-oid` | 0.10.3 | Apache-2.0 OR MIT | <https://github.com/RustCrypto/formats> |
 | `cpufeatures` | 0.3.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/utils> |
 | `crc32fast` | 1.5.6 | MIT OR Apache-2.0 | <https://github.com/srijs/rust-crc32fast> |
 | `crypto-common` | 0.2.2 | MIT OR Apache-2.0 | <https://github.com/RustCrypto/traits> |
@@ -66,7 +76,7 @@
 
 `hidapi` also contains the C library [HIDAPI](https://github.com/libusb/hidapi), used here under its BSD 3-Clause license.
 
-## Copyright notices (MIT)
+### Copyright notices (MIT)
 
 - `adler2` 2.0.1, `itoa` 1.0.19, `serde` 1.0.230, `serde_core` 1.0.230, `serde_json` 1.0.157, `thiserror` 2.0.24, `winnow` 0.7.15, `zmij` 1.0.23: no copyright line in the license file
 - `bitflags` 2.13.2, `num-traits` 0.2.19: Copyright (c) 2014 The Rust Project Developers
@@ -75,6 +85,7 @@
 - `byteorder-lite` 0.1.0, `memchr` 2.8.4: Copyright (c) 2015 Andrew Gallant
 - `cfg-if` 1.0.5: Copyright (c) 2014 Alex Crichton
 - `cmh-sdk` 0.1.1: Copyright (c) 2026 infinitygp
+- `const-oid` 0.10.3: Copyright (c) 2020-2026 The RustCrypto Project Developers
 - `cpufeatures` 0.3.2: Copyright (c) 2020-2026 The RustCrypto Project Developers
 - `crc32fast` 1.5.6: Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - `crypto-common` 0.2.2: Copyright (c) 2021-2026 RustCrypto Developers
@@ -98,7 +109,7 @@
 - `windows` 0.61.3, `windows-collections` 0.2.0, `windows-core` 0.61.2, `windows-future` 0.2.1, `windows-link` 0.1.3, `windows-link` 0.2.1, `windows-numerics` 0.2.0, `windows-result` 0.3.4, `windows-strings` 0.4.2, `windows-sys` 0.61.2, `windows-threading` 0.1.0: Copyright (c) Microsoft Corporation.
 - `zune-core` 0.5.6, `zune-jpeg` 0.5.19: Copyright (c) zune-image developers
 
-## MIT License
+### MIT License
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -126,7 +137,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-## BSD 3-Clause License: `moxcms` 0.8.2, `pxfm` 0.2.4
+### BSD 3-Clause License: `moxcms` 0.8.2, `pxfm` 0.2.4
 
 ```text
 Copyright (c) Radzivon Bartoshyk. All rights reserved.
@@ -157,7 +168,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## BSD 3-Clause License: HIDAPI
+### BSD 3-Clause License: HIDAPI
 
 ```text
 Copyright (c) 2010, Alan Ott, Signal 11 Software
@@ -186,4 +197,131 @@ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
+```
+
+## 前端資產 / Console assets
+
+控制台另外使用下列素材。
+
+The console also contains the works below.
+
+| 素材 / Work | 位置 / Where | 來源 / Source | 授權 / Licence |
+| --- | --- | --- | --- |
+| 模組外殼圖（8 張）/ Module pictures | `app/device/` | HubDeck, https://github.com/Przemotar/hubdeck (`7a93edd`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
+| 底座接口位置與模組形狀 / Contact pads and module shapes | `app/mount.js` | cmh-sdk 0.1.1, https://github.com/infinitygp/cmh-sdk (`src/placement.rs`) | MIT（原專案為 MIT 或 Apache-2.0，本專案選用 MIT） |
+| Lucide 圖示 / Icons | `app/icons.js` | Lucide 1.54.0 與 1.96.0, https://lucide.dev | ISC，部分衍生自 Feather（MIT） |
+
+圖檔與圖示內容沒有修改；圖示由獨立 SVG 檔整理成一個 JavaScript 檔。沒有使用 HubDeck 的程式碼、通訊協定或驅動程式。
+The pictures and icon shapes are unchanged. No HubDeck code, protocol or driver is used.
+
+cmh-sdk 的接口位置表改寫成 JavaScript，並只列出完全在底座內的位置。
+The pad table of cmh-sdk is rewritten in JavaScript and limited to places fully on the base.
+
+HubDeck、cmh-sdk、Lucide 與 Cooler Master 都沒有參與或背書本專案。
+This project is not affiliated with or endorsed by HubDeck, cmh-sdk, Lucide or Cooler Master.
+
+### HubDeck
+
+```text
+MIT License
+
+Copyright (c) 2026 The HubDeck contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### cmh-sdk
+
+```text
+MIT License
+
+Copyright (c) 2026 infinitygp
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+### Lucide
+
+```text
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---
+
+The following Lucide icons are derived from the Feather project:
+
+airplay, alert-circle, alert-octagon, alert-triangle, aperture, arrow-down-circle, arrow-down-left, arrow-down-right, arrow-down, arrow-left-circle, arrow-left, arrow-right-circle, arrow-right, arrow-up-circle, arrow-up-left, arrow-up-right, arrow-up, at-sign, calendar, cast, check, chevron-down, chevron-left, chevron-right, chevron-up, chevrons-down, chevrons-left, chevrons-right, chevrons-up, circle, clipboard, clock, code, columns, command, compass, corner-down-left, corner-down-right, corner-left-down, corner-left-up, corner-right-down, corner-right-up, corner-up-left, corner-up-right, crosshair, database, divide-circle, divide-square, dollar-sign, download, external-link, feather, frown, hash, headphones, help-circle, info, italic, key, layout, life-buoy, link-2, link, loader, lock, log-in, log-out, maximize, meh, minimize, minimize-2, minus-circle, minus-square, minus, monitor, moon, more-horizontal, more-vertical, move, music, navigation-2, navigation, octagon, pause-circle, percent, plus-circle, plus-square, plus, power, radio, rss, search, server, share, shopping-bag, sidebar, smartphone, smile, square, table-2, tablet, target, terminal, trash-2, trash, triangle, tv, type, upload, x-circle, x-octagon, x-square, x, zoom-in, zoom-out
+
+The MIT License (MIT) (for the icons listed above)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
