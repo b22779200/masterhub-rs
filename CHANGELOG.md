@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-The new name and the icons beside the clock and in the taskbar have been checked by the installer test on Windows, not yet by eye on a real desktop.
+Tried on Windows with simulated modules, not yet with real ones.
 
 ### Changed
 - **The program is called Starlatch.** The window, the icon beside the clock, the Start menu, the installer and every message say so, in all five languages. MasterHUB is only the hardware of Cooler Master now.

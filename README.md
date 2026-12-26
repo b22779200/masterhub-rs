@@ -102,7 +102,7 @@ The [user guide](docs/USER_GUIDE.en.md) explains all of it.
 
 ## Why you can leave it running
 
-- **Small**: no Electron. The background program is one file of about 7.1 MiB. The window is a separate one of about 1.6 MiB that uses the WebView2 of Windows and runs only while it is open. The installer is about 5.2 MiB.
+- **Small**: no Electron. The background program is one file of about 7.2 MiB. The window is a separate one of about 1.6 MiB that uses the WebView2 of Windows and runs only while it is open. The installer is about 5.2 MiB.
 - **Cannot reach the firmware**: only pictures, screen brightness and lights that are not stored permanently can be sent to a module. There is no command for firmware updates, permanent memory or factory reset.
 - **Makes way for the official software**: while that runs, no module is touched.
 - **Stays on this computer**: the console accepts only local connections, and there is no telemetry. The only displays that need the internet are weather (after you choose a place) and AI limits (asked through the official programs).
