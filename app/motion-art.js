@@ -435,60 +435,144 @@ export function sceneLevel({style,kind='volume',value=0,muted=false,uid}){
   return finish(h);
 }
 
-// Eight samples of a single impulse, with an overshoot and a settling tail.
-export function sceneMove({style,move:action,frame=0,value=0,uid}){
-  const k=[0,.1,.38,.83,1,.74,.31,0][frame]??0;
-  const t=[0,.06,.21,.5,.8,1,.94,1][frame]??1;
-  const p=volume(value),right=action==='right',left=action==='left';
-  const [base,f,g]=palette[style];
+// The seven performances use the same eight sample times, with different
+// trajectories. The last sample is transparent, even on held rotations.
+export function sceneMove({style,move:action,frame=0,uid}){
+  const k=[0,.13,.51,.93,1,.68,.27,0][frame]??0;
+  const t=[0,.05,.21,.5,.77,1,.94,1][frame]??1;
+  const pulse=[0,.45,1,.38,.81,1,.31,0][frame]??0;
+  const {grad,finish}=paints(uid,'fx');
+  const brass=grad([cream,gold,'#9b3428',cream],false,true);
+  const silver=grad([snow,sky,'#6b5fa6'],false,true);
+  const index=['right','left','press','long','double','hold_right','hold_left'].indexOf(action);
+  const side=(fn)=>[-1,1].map(i=>move(120,0,scale(i,1,fn(i)))).join('');
+  const foam=(x,y,n)=>times(n,i=>dot(x+sin(i*9)*17,y-(i*6+11)*k,2+i%4,ice));
+  const arc=(d,f)=>fade(.38,line(d,17,'#ff42c9'))+line(d,7,f)+line(d,2,snow);
   let h='';
   switch(style){
-    case 'latchlive':
-      h=right?move(120,84,rays(16,17+47*t,10+24*k,3,cream,18*t)+glint(0,0,17+39*k,snow)):
-        left?move(120,85,rotate(-40*t,path('M-72 -17H-28L-46 0L-28 17H-72L-90 0Z',gold)+path('M72 -17H28L46 0L28 17H72L90 0Z',ice))):
-        move(120,82,lock(1-k,3.3));break;
-    case 'tide':
-      h=right?times(11,i=>dot(144+sin(i)*40+45*t,boatY(p)+21-(25+i*4)*k,2+i%4,ice)):
-        left?move(66-44*t,boatY(p)+30,scale(1+k,1+k,path('M-19 0Q-3 -28 14 -6Q-2 -11 7 5Z',mint))):
-        times(3,i=>oval(120,boatY(p)+38+i*6,30+58*t,3,ice));break;
-    case 'equalizer':
-      h=right?times(8,i=>rect(32+i*24,26+Math.abs(i-4)*6-11*t,13,6,cream,2)):
-        left?line('M10 121L55 95L78 120L115 54L146 126L183 88L232 109',6,pink):
-        times(3,i=>ring(120,91,13+35*t+i*11,4,mint));break;
+    case 'latchlive': {
+      const jaws=(gap,angle)=>side(i=>move(gap,84,rotate(angle,
+        path('M0 -10L21 -39H110V39H21L0 10L19 0Z',i===1?silver:brass)
+        +line('M9 -11L26 -31H100M21 0H78',3,cream)+dot(37,0,6,deep))));
+      const star=(r,a)=>move(120,84,rotate(a,glint(0,0,r,cream)+glint(0,0,r*.6,gold)));
+      h=[
+        ()=>jaws(58*(1-t),0)+star(51*k,90*t)+move(120,84,rays(12,26+33*t,24*k,3,cream)),
+        ()=>jaws(60*t,-19*k)+star(38-28*t,-110*t),
+        ()=>jaws(7,-9*k)+star(68*k,45*k)+star(43*k,0),
+        ()=>jaws(2,0)+move(120,84,lock(1-k,4.3)),
+        ()=>jaws(33*(1-pulse),0)+side(()=>glint(45*pulse,81,33*pulse,cream)),
+        ()=>jaws(21,29*t)+move(120,84,rotate(155*t,rays(8,13,45,8,gold)+glint(0,0,46,snow))),
+        ()=>jaws(38,45*k)+side(()=>move(55*t,90-40*k,rotate(-108*t,glint(0,0,38,cream))))
+      ][index]();break;
+    }
+    case 'tide': {
+      const crest=(x,y,z)=>move(x,y,scale(z,1,path('M0 60V0Q20 -67 49 -26Q26 -34 33 -6L58 42Z','#10bdbb')+line('M0 0Q20 -67 49 -26',6,cream)));
+      h=[
+        ()=>crest(240,136-48*k,-1)+foam(216,115,10),
+        ()=>crest(0,99+56*t,.92)+times(5,i=>ring(26,116+14*i-64*t,5+k*i,2,sky)),
+        ()=>times(3,i=>oval(120,205+i*8,23+68*t-i*4,3,ice)),
+        ()=>side(()=>crest(120,143-87*k,-1.12))+cloud(120,39,1.2,'#51608c'),
+        ()=>side(()=>move(86,124-48*pulse,rotate(-32,path('M-19 0Q2 -32 21 0Q6 -3 -11 10L-23 18Z','#182850')+dot(11,-5,2,snow))))+foam(35,126,7),
+        ()=>times(3,i=>move(195-64*t+i*28,39-16*k+i*5,line('M-17 0Q-7 -12 0 1Q5 -9 15 -4',4,cream))),
+        ()=>times(5,i=>wave(190+11*i,t*6+i,240,i%2?sky:mint,8))+crest(0,170-39*k,.82)
+      ][index]();break;
+    }
+    case 'equalizer': {
+      const bars=(height,f)=>times(20,i=>{
+        const v=height(i);return rect(2+i*12,141-v,9,v,f,3)+rect(2+i*12,134-v,9,4,cream,2);
+      });
+      h=[
+        ()=>bars(i=>14+97*Math.exp(-((i-17*t)**2)/9),mint),
+        ()=>line('M10 121L55 95L78 120L115 '+num(121-87*k)+'L146 126L183 88L232 109',6,pink),
+        ()=>move(120,91,dot(0,0,46,deep)+ring(0,0,41,6,mint)+dot(0,0,24*k,silver)+ring(0,0,58*t,3,snow)),
+        ()=>rect(0,0,240,144,deep)+bars(i=>5+89*(1-k)*Math.abs(cos(i)),gold),
+        ()=>bars(i=>11+87*pulse*Math.abs(sin(i*.34)),pink),
+        ()=>times(4,i=>line('M0 '+num(46+20*i)+'q35 '+num(54*sin(t*6+i))+' 60 0t60 0t60 0t60 0',6,i%2?mint:gold)),
+        ()=>bars(i=>5+Math.abs(i-10)*9*k,silver)
+      ][index]();break;
+    }
     case 'escapement':
-      h=right?wheel(167,91,17+19*k,73*t,cream):left?move(69,89,rotate(50*t,line('M0 -32V21',5,gold)+dot(0,21,13,gold))):
-        move(120,129,rotate(100*t,rays(8,14,21,4,cream)));break;
+      h=[
+        ()=>wheel(167,91,17+19*k,73*t,brass),
+        ()=>move(69,89,rotate(50*t,line('M0 -32V21',5,gold)+dot(0,21,13,brass))),
+        ()=>move(120,129,rotate(100*t,rays(8,14,21,4,cream)+dot(0,0,17,brass))),
+        ()=>move(120,47*k,rect(-18,-44,36,50,brass,4)+rect(-5,4,10,65,cream)+wheel(0,69,23,89*k,brass)),
+        ()=>side(()=>wheel(53,87-22*pulse,29,64*pulse,brass)),
+        ()=>rotate(172*t-82,path('M112 132L120 24L128 132Z',cream),120,130)+wheel(120,130,22,144*t,brass),
+        ()=>move(120,92,rotate(-138*t,times(5,i=>rotate(72*i,line('M0 0Q-43 -12 -17 -42Q16 -70 41 -23',3,i%2?cream:gold)))))
+      ][index]();break;
     case 'bloom':
-      h=right?move(120,87,rotate(42*t,petal(70*k,26,cream,pink))):
-        left?move(75-40*t,47+112*t,rotate(-130*t,petal(38,15,'#cc1963',cream))):
-        move(120,88,times(19,i=>rotate(19*i,dot(0,18+t*(45+i%4*8),2+i%3,cream))));break;
+      h=[
+        ()=>move(120,87,rotate(42*t,petal(70*k,26,cream,pink))),
+        ()=>move(75-40*t,47+112*t,rotate(-130*t,petal(38,15,'#cc1963',cream))),
+        ()=>move(120,88,times(19,i=>rotate(19*i,dot(0,18+t*(45+i%4*8),2+i%3,cream)))),
+        ()=>oval(120,84,85,68,'#ffbc88')+move(120,90,blossom(1-k,grad)),
+        ()=>move(182*t-120,13-33*k,side(()=>move(0,83,rotate(33*pulse,petal(36,21,'#6b2875',pink)+rotate(52,petal(29,19,gold,cream)))))),
+        ()=>move(120,86,rotate(113*t,blossom(.85,grad))),
+        ()=>side(()=>move(17,144,rotate(38*k,petal(98,32,'#147860','#84de87'))))
+      ][index]();break;
     case 'starpath':
-      h=right?move(30+165*t,101-52*t,line('M-62 20L0 0',5,sky)+glint(0,0,18,cream)):
-        left?move(65,69,rotate(87*t,rays(5,8,20,3,ice))+moon(0,0,23,ice,base)):
-        move(131,84,scale(1+k,1+k,glint(0,0,25,snow)+glint(0,0,14,gold)));break;
-    case 'reel':
-      h=right?move(174,118,rotate(65*t,rays(6,16,25,5,cream))):
-        left?line('M20 98Q63 '+num(198+49*t)+' 115 118T221 82',8,gold):
-        move(120,118,rect(-21,-22,42,44,deep,6)+path('M-9 -13L13 0L-9 13Z',cream));break;
+      h=[
+        ()=>move(30+165*t,101-52*t,line('M-62 20L0 0',5,sky)+glint(0,0,18,cream)),
+        ()=>move(65,69,rotate(87*t,rays(5,8,20,3,ice))+moon(0,0,23,ice,deep)),
+        ()=>move(131,84,scale(1+k,1+k,glint(0,0,25,snow)+glint(0,0,14,gold))),
+        ()=>dot(123,76,48,cream)+dot(177-56*k,75,45,deep)+glint(82,52,15*k,ice),
+        ()=>side(()=>move(38*pulse,82+24*cos(t*9),glint(0,0,34,sky)+glint(0,0,21,snow))),
+        ()=>times(8,i=>move(120,82,rotate(45*i+124*t,move(0,-32-5*i,glint(0,0,9+i,cream)+line('M0 0Q-17 2 -25 13',2,sky))))),
+        ()=>times(6,i=>move(220-169*t+i*24,20+i*17,glint(0,0,11,ice)+line('M0 0L38 -23',3,pink)))
+      ][index]();break;
+    case 'reel': {
+      const hub=(x,r,a)=>cassette(x,118,r,a,gold)+move(x,118,rotate(a,rays(5,15,r-15,5,cream)));
+      h=[
+        ()=>hub(174,21+27*t,157*t),
+        ()=>hub(66,21+27*t,-252*t)+line('M43 143Q71 '+num(168+36*k)+' 114 159',4,gold),
+        ()=>rect(99,96,42,44,deep,6)+path('M111 105L133 118L111 131Z',cream),
+        ()=>move(0,-30*k,rect(83,155,74,34,brass,4)+rect(93,161,54,12,deep,2)),
+        ()=>side(()=>move(54,118,rotate(142*pulse,ring(0,0,30,6,cream)+rays(3,5,25,8,gold)))),
+        ()=>hub(66,26,269*t)+hub(174,44,269*t)+times(6,i=>rect(38+27*i+24*t,157,14,6,cream)),
+        ()=>hub(66,40,-175*t)+hub(174,24,95*t)+path('M52 146Q123 '+num(155+93*k)+' 190 145L186 160Q120 '+num(177+95*k)+' 49 157Z','#e58b55')
+      ][index]();break;
+    }
     case 'surge':
-      h=right?move(164,127,rotate(-37,bolt(0,-41*t,2.1,mint))):
-        left?move(108,160,times(5,i=>rotate(60*i,bolt(0,11+23*t,.8,gold)))):
-        move(122,165,rotate(30*t,rays(12,9,54*k,4,snow))+dot(0,0,11,cream));break;
+      h=[
+        ()=>arc('M114 211L136 179L111 170L165 128L153 112L'+xy(157+48*t,110-65*t),mint)+arc('M165 128L193 130L225 98',pink),
+        ()=>move(108,160,times(5,i=>rotate(60*i,bolt(0,11+23*t,.8,gold)))),
+        ()=>move(122,165,rotate(30*t,rays(12,9,54*k,4,snow))+dot(0,0,11,cream)),
+        ()=>oval(114,200,63,18,deep)+dot(114,190-36*k,42*k,silver)+times(4,i=>oval(114,200-15*i*k,50-i*7,3,mint)),
+        ()=>side(()=>arc('M0 209L'+xy(54*pulse,176)+'L33 158L93 127',gold)),
+        ()=>times(4,i=>arc('M114 210L'+xy(113+sin(i+t*6)*41,170)+'L'+xy(162+15*i,148-27*i)+'L'+xy(157+19*i,78-57*t),sky)),
+        ()=>times(9,i=>rect(14+25*i,209-69*k*Math.abs(sin(i)),16,98,deep)+rect(14+25*i,208-69*k*Math.abs(sin(i)),16,5,pink))
+      ][index]();break;
     case 'iris':
-      h=right?move(120,120,rotate(50*t,rays(9,73,37,4,mint))):
-        left?ring(120,120,110-43*k,8,pink):
-        move(120,120,rotate(38*t,times(4,i=>rotate(i*90,line('M-40 -70H-70V-40',6,snow)))));break;
+      h=[
+        ()=>shutter(16+63*t,75*t,grad)+cloud(35+114*t,85,.8,cream),
+        ()=>shutter(99-94*t,-55*t,grad),
+        ()=>dot(120,85,63,grad([snow,cream,'#ff9767'],true))+shutter(88-60*k,25*k,grad),
+        ()=>cover('#100e31')+moon(120,80,33,cream,'#100e31')+mountains(110,'#433676')+shutter(76*k,0,grad),
+        ()=>shutter(17+69*pulse,34*pulse,grad)+times(3,i=>move(78+34*i,90-32*pulse+i*7,line('M-11 0Q-3 -8 0 4Q6 -6 12 0',4,deep))),
+        ()=>mountains(99-37*t,'#843073')+mountains(121-40*t,deep)+shutter(85,145*t,grad),
+        ()=>dot(143,33+81*t,33,gold)+cloud(227-100*t,75,1.25,cream)+shutter(64,-97*t,grad)
+      ][index]();break;
     case 'flight':
-      h=right?plane(80+120*t,126-115*t,.85,-35*t):left?cloud(218-166*t,80+17*t,1.3,snow):
-        move(108,91,rotate(42*t,plane(-22,-21,.52,-20)+plane(33,9,.56,13)));break;
+      h=[
+        ()=>plane(80+120*t,126-115*t,.85,-35*t),
+        ()=>cloud(218-166*t,80+17*t,1.3,snow),
+        ()=>move(108,91,rotate(42*t,plane(-22,-21,.52,-20)+plane(33,9,.56,13))),
+        ()=>move(120,77,rotate(44*k,scale(1-k*.65,1,plane(0,0,1.85,0)))),
+        ()=>plane(106+52*cos(t*tau),82+40*sin(t*tau),.93,360*t+90),
+        ()=>times(3,i=>plane(26+122*t-i*22,91-72*t+i*31,.64,-19)),
+        ()=>mountains(163-53*k,'#386282')+plane(194-123*t,48+63*t,1,-171)
+      ][index]();break;
   }
-  // Keep transient effects off the two text runs, even for the moving boat.
+  // Static safe areas also cover the full travel of the floating cabin.
   const id=idOf(uid)+'-action';
-  const {number,label}=sceneText({style,value});
-  const box=run=>{
-    const x=run.anchor==='start'?run.x:run.x-run.maxWidth/2;
-    return 'M'+xy(x-1,run.y-run.size*.86)+'h'+num(run.maxWidth+2)+'v'+num(run.size*1.04)+'h-'+num(run.maxWidth+2)+'Z';
+  const bounds={
+    tide:'M0 0H240V240H0ZM64 44V151H43V208H197V151H176V44Z',
+    reel:'M0 69H240V189H197V145H43V189H0Z',
+    surge:'M0 0H240V240H0ZM43 145V212H197V145ZM37 45V114H140V45Z',
+    escapement:'M0 0H240V144H0Z'
   };
-  const defs=[number,label].map((run,i)=>'<clipPath id="'+id+i+'"><path clip-rule="evenodd" d="M0 0H240V240H0Z'+box(run)+'"/></clipPath>').join('');
-  return {defs,back:group('clip-path="url(#'+id+'0)"',group('clip-path="url(#'+id+'1)"',fade(k,h)))};
+  const clip='<clipPath id="'+id+'"><path clip-rule="evenodd" d="'+(bounds[style]||'M0 0H240V143H0Z')+'"/></clipPath>';
+  const part=finish(group('clip-path="url(#'+id+')"',fade(k,h)));
+  return {defs:part.defs+clip,back:part.back};
 }
