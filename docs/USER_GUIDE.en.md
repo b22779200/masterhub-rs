@@ -6,11 +6,11 @@ You need neither the hardware nor any developer tools. Get to know the program w
 
 ## Three steps to start
 
-**The easiest way**: download `MasterHub-Setup-x64.exe` from the [Releases](https://github.com/b22779200/masterhub-rs/releases), close the official software and double-click it. It installs for the current user only and needs no administrator rights. To update, install the new version the same way; your settings stay. To remove it, open “Settings → Apps” in Windows and choose “Starlatch”. The settings remain in `%LOCALAPPDATA%\masterhub-rs`. The program is not signed, so Windows or your antivirus may ask first.
+**The easiest way**: download `MasterHub-Setup-x64.exe` from the [Releases](https://github.com/b22779200/starlatch/releases), close the official software and double-click it. It installs for the current user only and needs no administrator rights. To update, install the new version the same way; your settings stay. To remove it, open “Settings → Apps” in Windows and choose “Starlatch”. The settings remain in `%LOCALAPPDATA%\masterhub-rs`. The program is not signed, so Windows or your antivirus may ask first.
 
 To use it without installing, or to try it with virtual modules, take the portable version:
 
-1. Download the Windows ZIP and `SHA256SUMS.txt` from the [Releases](https://github.com/b22779200/masterhub-rs/releases) of this project. Run these commands in PowerShell in the download folder and check that both hashes are the same. Then **extract the whole ZIP** to a folder of your own; do not start anything from inside the ZIP.
+1. Download the Windows ZIP and `SHA256SUMS.txt` from the [Releases](https://github.com/b22779200/starlatch/releases) of this project. Run these commands in PowerShell in the download folder and check that both hashes are the same. Then **extract the whole ZIP** to a folder of your own; do not start anything from inside the ZIP.
 
    ```powershell
    Get-FileHash .\masterhub-rs-windows-x64.zip -Algorithm SHA256
@@ -375,7 +375,7 @@ Errors are shown in that window. `Ctrl+C` ends it; closing the window ends the e
 
 You do not need to know the parts of Starlatch to use it. If you are curious:
 
-- [All parts](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
-- [`hub-probe`, capturing hardware data](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md): a command-line tool that is not in the portable version
-- [`hub-plugins`, the format of plugins](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)
-- [The local API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)
+- [All parts](https://github.com/b22779200/starlatch/blob/main/README.md)
+- [`hub-probe`, capturing hardware data](https://github.com/b22779200/starlatch/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md): a command-line tool that is not in the portable version
+- [`hub-plugins`, the format of plugins](https://github.com/b22779200/starlatch/blob/main/docs/plugin-sdk.md)
+- [The local API](https://github.com/b22779200/starlatch/blob/main/docs/daemon-ipc.md)

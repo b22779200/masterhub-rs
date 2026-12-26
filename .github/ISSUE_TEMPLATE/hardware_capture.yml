@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         歡迎提供 `hub-probe` 產出的去敏掃描或擷取結果，協助社群驗證實體 6 模組的韌體行為！
-        請參閱 [docs/HARDWARE_CAPTURE_GUIDE.md](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)。
+        請參閱 [docs/HARDWARE_CAPTURE_GUIDE.md](https://github.com/b22779200/starlatch/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)。
   - type: checkboxes
     id: modules
     attributes:

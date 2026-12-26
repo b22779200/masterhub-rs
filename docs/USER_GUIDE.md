@@ -6,11 +6,11 @@
 
 ## 三步開始
 
-**最簡單的方法**：從 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 `MasterHub-Setup-x64.exe`，關掉原廠軟體，雙擊安裝。只裝給目前的使用者，不需要系統管理員權限。以後更新也是下載新版直接安裝，設定會保留；要移除就到 Windows 的「設定 → 應用程式」，找「Starlatch」。移除後設定仍留在 `%LOCALAPPDATA%\masterhub-rs`。程式沒有數位簽章，Windows 或防毒軟體可能會先問一次。
+**最簡單的方法**：從 [Releases](https://github.com/b22779200/starlatch/releases) 下載 `MasterHub-Setup-x64.exe`，關掉原廠軟體，雙擊安裝。只裝給目前的使用者，不需要系統管理員權限。以後更新也是下載新版直接安裝，設定會保留；要移除就到 Windows 的「設定 → 應用程式」，找「Starlatch」。移除後設定仍留在 `%LOCALAPPDATA%\masterhub-rs`。程式沒有數位簽章，Windows 或防毒軟體可能會先問一次。
 
 不想安裝，或想先用虛擬裝置試用，請用免安裝包：
 
-1. 從本專案 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 Windows ZIP 與 `SHA256SUMS.txt`。在下載資料夾的 PowerShell 執行以下指令，確認顯示的雜湊與校驗檔相同，再將 ZIP **完整解壓**到自己的資料夾；不要在 ZIP 內直接執行。
+1. 從本專案 [Releases](https://github.com/b22779200/starlatch/releases) 下載 Windows ZIP 與 `SHA256SUMS.txt`。在下載資料夾的 PowerShell 執行以下指令，確認顯示的雜湊與校驗檔相同，再將 ZIP **完整解壓**到自己的資料夾；不要在 ZIP 內直接執行。
 
    ```powershell
    Get-FileHash .\masterhub-rs-windows-x64.zip -Algorithm SHA256
@@ -375,7 +375,7 @@ Discord 把語音控制限制得很嚴，請先看這段再決定要不要設定
 
 Starlatch 由 18 個元件組成，一般使用不需要認識它們。想進一步了解時：
 
-- [全部元件一覽](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
-- [`hub-probe` 實機擷取指南](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
-- [`hub-plugins` 外掛開發契約](https://github.com/b22779200/masterhub-rs/blob/main/docs/plugin-sdk.md)：外掛清單的格式與規則。
-- [本機 API](https://github.com/b22779200/masterhub-rs/blob/main/docs/daemon-ipc.md)：給想自行整合的開發者。
+- [全部元件一覽](https://github.com/b22779200/starlatch/blob/main/README.md)
+- [`hub-probe` 實機擷取指南](https://github.com/b22779200/starlatch/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md)：命令列工具，協助去識別化回報實機資料。它不在免安裝包內，需要從原始碼建置。
+- [`hub-plugins` 外掛開發契約](https://github.com/b22779200/starlatch/blob/main/docs/plugin-sdk.md)：外掛清單的格式與規則。
+- [本機 API](https://github.com/b22779200/starlatch/blob/main/docs/daemon-ipc.md)：給想自行整合的開發者。
