@@ -19,6 +19,7 @@ The window, the closing and the installer have been tried with simulated modules
 - "Quit" in the menu of the icon is called "Quit completely".
 
 ### Fixed
+- Quitting, updating or removing MasterHub no longer waits for a window that is still loading.
 - "Try it" showed the volume of the computer and the microphone in Chinese, beside the translated ones, in every other language.
 
 ## [0.1.0-preview.5] - 2026-12-26
