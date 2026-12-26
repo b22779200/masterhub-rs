@@ -1,10 +1,17 @@
 # Changelog
 
-All notable changes to `masterhub-rs` are documented in this file.
+All notable changes to Starlatch (`masterhub-rs`, called MasterHub up to preview 6) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+The new name and the icons beside the clock and in the taskbar have been checked by the installer test on Windows, not yet by eye on a real desktop.
+
+### Changed
+- **The program is called Starlatch.** The window, the icon beside the clock, the Start menu, the installer and every message say so, in all five languages. MasterHUB is only the hardware of Cooler Master now.
+- **A sign of its own**: two clasps that lock and open into a star. It is the icon of both programs and of the installer, the one beside the clock (drawn for that small size), the one of the console in a browser, and with the name it is on the dark strip of the 15-key module in the picture of the device.
+- An update puts the new name into the Start menu and onto the desktop in place of the old icon. Settings, starting with Windows, the folder of the program, file names and the address of the project stay as they are.
 
 ## [0.1.0-preview.6] - 2026-12-26
 

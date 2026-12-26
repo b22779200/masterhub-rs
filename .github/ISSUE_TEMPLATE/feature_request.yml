@@ -1,5 +1,5 @@
 name: Feature Request / 功能建議
-description: Suggest a new feature, action, or integration for masterhub-rs.
+description: Suggest a new feature, action, or integration for Starlatch.
 labels: ["enhancement"]
 body:
   - type: textarea

@@ -1,4 +1,4 @@
-# MasterHub quick start
+# Starlatch quick start
 
 [繁體中文](USER_GUIDE.md) · English · [简体中文](USER_GUIDE.zh-Hans.md) · [日本語](USER_GUIDE.ja.md) · [Deutsch](USER_GUIDE.de.md)
 
@@ -6,7 +6,7 @@ You need neither the hardware nor any developer tools. Get to know the program w
 
 ## Three steps to start
 
-**The easiest way**: download `MasterHub-Setup-x64.exe` from the [Releases](https://github.com/b22779200/masterhub-rs/releases), close the official software and double-click it. It installs for the current user only and needs no administrator rights. To update, install the new version the same way; your settings stay. To remove it, open “Settings → Apps” in Windows and choose “MasterHub (masterhub-rs)”. The settings remain in `%LOCALAPPDATA%\masterhub-rs`. The program is not signed, so Windows or your antivirus may ask first.
+**The easiest way**: download `MasterHub-Setup-x64.exe` from the [Releases](https://github.com/b22779200/masterhub-rs/releases), close the official software and double-click it. It installs for the current user only and needs no administrator rights. To update, install the new version the same way; your settings stay. To remove it, open “Settings → Apps” in Windows and choose “Starlatch”. The settings remain in `%LOCALAPPDATA%\masterhub-rs`. The program is not signed, so Windows or your antivirus may ask first.
 
 To use it without installing, or to try it with virtual modules, take the portable version:
 
@@ -17,7 +17,7 @@ To use it without installing, or to try it with virtual modules, take the portab
    Get-Content .\SHA256SUMS.txt
    ```
 
-2. With a device: close the official software, then double-click “Start MasterHub.cmd”. Without one: double-click “Try without a device.cmd”. It runs as a normal user and opens the MasterHub window when it is ready (the browser on a computer without WebView2), usually after a few seconds and at most 30. The program is not signed, so Windows may ask the first time whether to run it. If you used a test version, its settings are copied at the first start; the originals stay as they are.
+2. With a device: close the official software, then double-click “Start MasterHub.cmd”. Without one: double-click “Try without a device.cmd”. It runs as a normal user and opens the Starlatch window when it is ready (the browser on a computer without WebView2), usually after a few seconds and at most 30. The program is not signed, so Windows may ask the first time whether to run it. If you used a test version, its settings are copied at the first start; the originals stay as they are.
 
    You can also start the demo from PowerShell:
 
@@ -37,7 +37,7 @@ When you start it from PowerShell, add `-Tray` to get the icon:
 powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Tray
 ```
 
-Only one MasterHub runs per sign-in. Starting it again opens the console that is already there. To change the mode, choose “Quit completely” from the tray icon first and start again. Without a tray icon, use the `taskkill /PID <PID>` that the launcher shows, with the number of that run. This is a normal end: settings are saved, held keys are released and the modules get control back. Do not add `/F`; that is a forced stop, only for when nothing else works.
+Only one Starlatch runs per sign-in. Starting it again opens the console that is already there. To change the mode, choose “Quit completely” from the tray icon first and start again. Without a tray icon, use the `taskkill /PID <PID>` that the launcher shows, with the number of that run. This is a normal end: settings are saved, held keys are released and the modules get control back. Do not add `/F`; that is a forced stop, only for when nothing else works.
 
 ## The window
 
@@ -133,12 +133,12 @@ When an action fails, its key flashes red for two seconds and the page explains 
 
 Click a knob or fader and choose under “Lights”:
 
-- **Leave alone**: MasterHub leaves the light alone. It shines as the module likes, usually changing through the rainbow after being plugged in.
+- **Leave alone**: Starlatch leaves the light alone. It shines as the module likes, usually changing through the rainbow after being plugged in.
 - **One fixed colour, Breathing**: choose a colour, or mix your own with the last box.
 - **Slow colour change, Rainbow**: the module changes the colours by itself.
 - **Off**.
 
-Each key set can have its own lights, or a whole module can be the same. This is not stored in the module; MasterHub sets it again when it is connected. After you quit, the lights stay as they were last and return to normal after unplugging.
+Each key set can have its own lights, or a whole module can be the same. This is not stored in the module; Starlatch sets it again when it is connected. After you quit, the lights stay as they were last and return to normal after unplugging.
 
 ### Faders
 
@@ -232,7 +232,7 @@ Each style has its own icons for 33 actions. Other icons from the list are drawn
 - Films can be 30 seconds long, have no sound and repeat. Choose 10, 15 or 20 pictures per second; 15 is usually fine, and more is more work for the computer. For a longer film you choose where to start.
 - Films that the browser cannot read (WMV, AVI and others) are converted by Windows: the first 5 minutes, files up to 1 GB, and temporary files are deleted afterwards. Without a decoder in Windows it does not work, and the page says so.
 - Each screen has only 72 × 72 dots and the gaps hide a little, so small text is hard to read.
-- The computer sends the film all the time, so it stops when the computer sleeps or MasterHub ends. Playing for many hours has not been tested.
+- The computer sends the film all the time, so it stops when the computer sleeps or Starlatch ends. Playing for many hours has not been tested.
 - If the module is turned later, choose the file again.
 - With “Edit guard” or a pause, keys cannot bring the icons back; press “Back to the icons” on the page.
 
@@ -291,9 +291,9 @@ Under “Advanced → Sharing and backup”:
 
 ## Starting with Windows
 
-Switch on “Get the keys ready when I sign in” under “Advanced → Computer and engine”. MasterHub then starts in real mode in the background at the next sign-in, without a black window; use the tray icon to control or quit it. This is off by default and needs no administrator rights.
+Switch on “Get the keys ready when I sign in” under “Advanced → Computer and engine”. Starlatch then starts in real mode in the background at the next sign-in, without a black window; use the tray icon to control or quit it. This is off by default and needs no administrator rights.
 
-After an update or after moving the folder, you are asked to switch it on again. If you disable it in the Task Manager, Windows does not tell MasterHub, and the console still shows it as on.
+After an update or after moving the folder, you are asked to switch it on again. If you disable it in the Task Manager, Windows does not tell Starlatch, and the console still shows it as on.
 
 ## Profiles from other people
 
@@ -309,7 +309,7 @@ Open the manifest (JSON) of a plugin and paste all of it into “Advanced → Ch
 
 You see its name, the number of actions, the permissions that it asks for and whether it is high-risk. Plugins that use the network, start programs, or read or write files are. A manifest with a wrong format, one that tries to reach other folders and one that hides its risk are blocked.
 
-Only the text is checked. Nothing is downloaded, installed or run, and MasterHub cannot run plugins yet. The author wrote the manifest, so **passing the check does not make a plugin safe**. Use only sources that you trust.
+Only the text is checked. Nothing is downloaded, installed or run, and Starlatch cannot run plugins yet. The author wrote the manifest, so **passing the check does not make a plugin safe**. Use only sources that you trust.
 
 ## OBS on this computer
 
@@ -327,19 +327,19 @@ The password is kept in the Windows Credential Manager of this account, apart fr
 2. Under “Advanced → Connected services”, press “Save and connect” in “Streamlabs connection on this computer”. Usually no token is needed.
 3. When it is connected, give a key a Streamlabs action: scene, streaming, recording or mute. Names have to be exactly as in Streamlabs.
 
-If Streamlabs is opened later or closed in between, MasterHub tries again every 10 seconds. “Disconnect” ends that.
+If Streamlabs is opened later or closed in between, Starlatch tries again every 10 seconds. “Disconnect” ends that.
 
 ## Discord on this computer
 
 Discord limits voice control strictly. Please read this first:
 
-- You need the ID of an application that you made on the Discord developer site and a token with `rpc`, `rpc.voice.read` and `rpc.voice.write`. MasterHub does not get the token for you.
+- You need the ID of an application that you made on the Discord developer site and a token with `rpc`, `rpc.voice.read` and `rpc.voice.write`. Starlatch does not get the token for you.
 - Only partners approved by Discord can offer this to everybody. Any other application works only for accounts on its list of testers.
 - Tokens expire. The console then says that Discord does not accept it, and you have to save a new one.
 
 Enter both under “Advanced → Connected services” in “Discord voice connection” and press “Save and connect”. Then keys can mute, deafen and change the voice mode.
 
-**Without a token:** set a shortcut for mute or deafen in Discord under “User Settings → Keybinds”, and give a key “Own shortcut” with the same shortcut in MasterHub. This needs no connection.
+**Without a token:** set a shortcut for mute or deafen in Discord under “User Settings → Keybinds”, and give a key “Own shortcut” with the same shortcut in Starlatch. This needs no connection.
 
 Both connections use only programs on this computer. Tokens are kept in the Windows Credential Manager, never in a profile or an export, and are not shown again. Both were tested with simulated programs and not yet with the real Discord and Streamlabs; reports without personal data are welcome.
 
@@ -369,11 +369,11 @@ To start without a script, run this in PowerShell in the extracted folder and op
 .\hub-daemon.exe --serve --mode virtual --port 17890
 ```
 
-Errors are shown in that window. `Ctrl+C` ends it; closing the window ends the engine, too. If MasterHub is already running, the second copy explains that and ends. The files are not signed yet. If Windows asks, check source and hash first; a hash does not replace a source that you trust.
+Errors are shown in that window. `Ctrl+C` ends it; closing the window ends the engine, too. If Starlatch is already running, the second copy explains that and ends. The files are not signed yet. If Windows asks, check source and hash first; a hash does not replace a source that you trust.
 
 ## More
 
-You do not need to know the parts of MasterHub to use it. If you are curious:
+You do not need to know the parts of Starlatch to use it. If you are curious:
 
 - [All parts](https://github.com/b22779200/masterhub-rs/blob/main/README.md)
 - [`hub-probe`, capturing hardware data](https://github.com/b22779200/masterhub-rs/blob/main/docs/HARDWARE_CAPTURE_GUIDE.md): a command-line tool that is not in the portable version

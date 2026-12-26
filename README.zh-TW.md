@@ -1,4 +1,9 @@
-# masterhub-rs
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner.zh-Hant.dark.svg">
+    <img src="docs/images/banner.zh-Hant.light.svg" alt="Starlatch 星艦對接">
+  </picture>
+</h1>
 
 [English](README.md) | **繁體中文**
 
@@ -9,16 +14,16 @@
 
 **把 Cooler Master MasterHUB 變成會告訴你「AI 額度還剩多少、電腦現在怎麼樣」的控制桌。**
 
-非官方的開放原始碼控制程式，用 Rust 寫成。不用系統管理員權限、不用註冊帳號，關掉視窗後，按鍵可以繼續用。還沒有裝置，也能用模擬的模組試玩。
+**Starlatch**（星艦對接）是非官方的開放原始碼控制程式，用 Rust 寫成。不用系統管理員權限、不用註冊帳號，關掉視窗後，按鍵可以繼續用。還沒有裝置，也能用模擬的模組試玩。
 
 **[下載最新預覽版](https://github.com/b22779200/masterhub-rs/releases)** · [30 秒開始](#30-秒開始) · [使用說明](docs/USER_GUIDE.md) · [更新紀錄](CHANGELOG.md)
 
-![MasterHub 控制台：裝置圖上的按鍵顯示 Claude、Codex 與反重力的剩餘額度，螢幕旋鈕顯示 Claude 的 5 小時與本週額度](docs/images/overview.zh-Hant.webp)
+![Starlatch 控制台：裝置圖上的按鍵顯示 Claude、Codex 與反重力的剩餘額度，螢幕旋鈕顯示 Claude 的 5 小時與本週額度](docs/images/overview.zh-Hant.webp)
 
 > [!NOTE]
 > 這是獨立的社群專案，與 Cooler Master Technology Inc. **沒有隸屬、授權、背書或合作關係**。目前是預覽版：較新的功能只用模擬模組試過，詳見[實機驗證狀態](#模組支援與實機驗證狀態)。
 
-*下面的畫面都來自預覽版 5，用模擬模組執行，數值是示範用的。*
+*Starlatch 以前叫 MasterHub，也就是 masterhub-rs。下載檔、資料夾和這個專案的網址還是舊名稱。下面的畫面都用模擬模組執行，數值是示範用的。*
 
 ## 最值得試的六件事
 
@@ -63,8 +68,8 @@
 
 ## 30 秒開始
 
-1. 先關掉原廠軟體，到 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 `MasterHub-Setup-x64.exe`，雙擊安裝。只會裝給你自己；之後的新版直接蓋過舊版，設定會保留。
-2. 從開始功能表打開 **MasterHub**，它有自己的視窗。
+1. 先關掉原廠軟體，到 [Releases](https://github.com/b22779200/masterhub-rs/releases) 下載 `MasterHub-Setup-x64.exe`，雙擊安裝。只會裝給你自己；之後的新版直接蓋過舊版，設定會保留。那一頁還沒有安裝檔時（預覽版 5 以前只有 ZIP），請用下面的 ZIP。
+2. 從開始功能表打開 **Starlatch**（舊版叫 **MasterHub**），它有自己的視窗。
 3. 點圖上任一顆按鍵，選一個動作，看到「已自動存好」就完成了。
 
 **沒有裝置，或不想安裝：** 在同一頁下載 `masterhub-rs-windows-x64.zip`，**完整解壓縮**到任一資料夾，再雙擊 **`沒有裝置先試用.cmd`**（模擬的模組）或 **`開始使用.cmd`**（真的裝置）。
@@ -163,7 +168,7 @@ powershell -NoProfile -File .\scripts\start-masterhub.ps1 -Port 17891
 <details>
 <summary><strong>設定存在哪裡？怎麼移除？</strong></summary>
 
-設定在 `%LOCALAPPDATA%\masterhub-rs`。要移除時，先在「連線服務」清除存過的密碼，再到 Windows「設定 → 應用程式」移除 *MasterHub (masterhub-rs)*。設定資料夾會保留，不要的話再自己刪除。沒有用安裝檔的話，請關掉「開機自動啟動」、選「完全結束」，再刪除解壓縮的資料夾。
+設定在 `%LOCALAPPDATA%\masterhub-rs`。要移除時，先在「連線服務」清除存過的密碼，再到 Windows「設定 → 應用程式」移除 *Starlatch*（舊版叫 *MasterHub (masterhub-rs)*）。設定資料夾會保留，不要的話再自己刪除。沒有用安裝檔的話，請關掉「開機自動啟動」、選「完全結束」，再刪除解壓縮的資料夾。
 
 </details>
 
@@ -252,4 +257,4 @@ flowchart LR
 
 程式碼採 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 授權，可任選其一。裝置圖由本專案自行繪製；裝置通訊與接點資料來自 [cmh-sdk](https://github.com/infinitygp/cmh-sdk)，介面圖示來自 [Lucide](https://lucide.dev)。完整聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-本儲存庫以純淨室方式開發，不含原廠的執行檔、DLL、ASAR 或原始碼。Cooler Master 與 MasterHUB 是 Cooler Master Technology Inc. 的商標。
+本儲存庫以純淨室方式開發，不含原廠的執行檔、DLL、ASAR 或原始碼。Cooler Master 與 MasterHUB 是 Cooler Master Technology Inc. 的商標，Starlatch 的名稱和標誌與該公司無關。

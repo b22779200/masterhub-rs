@@ -2,7 +2,7 @@
 
 ## Balanced Security Principles
 
-`masterhub-rs` is designed to protect users without getting in the way of everyday hardware control:
+Starlatch is designed to protect users without getting in the way of everyday hardware control:
 
 1. **Zero UAC / Least Privilege**: Runs strictly in standard user mode using native user-mode HID and Core Audio APIs.
 2. **Everyday Controls Work Out of the Box**: Volume, media keys, hotkeys, profile switching, display rendering, and RGB lighting do not prompt or lock out on startup.
