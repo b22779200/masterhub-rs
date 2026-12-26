@@ -112,6 +112,8 @@ dialog{width:min(620px,92vw);max-height:86vh;border:0;border-radius:20px;padding
 
 
 /* On a group inside the screen, never on the <svg> itself: there the clip follows what is drawn, however far out, and the svg stops clipping. */
+.reel{transform-box:fill-box;animation:reel linear infinite}.f24{animation-timing-function:steps(24)}.f12{animation-timing-function:steps(12)}.f8{animation-timing-function:steps(8);animation-iteration-count:1;animation-fill-mode:forwards}@keyframes reel{to{transform:translateX(-100%)}}@media (prefers-reduced-motion:reduce){.reel{animation:none}.f8{display:none}}
+.chip.round{border-radius:50%}
 .key-screen{clip-path:inset(0 round 11%) view-box}.dial-screen{clip-path:circle(50%) view-box}
 .contact-check{margin:16px 0}.contact-check summary{cursor:pointer;font-weight:600}.contact-check p{color:var(--sub);font-size:13px}.contact-check table{width:100%;font-size:13px;border-collapse:collapse}.contact-check th,.contact-check td{text-align:left;padding:8px 4px;border-bottom:1px solid var(--line)}
 .contact-overlay{display:block;width:100%;margin:14px 0}.contact-overlay text,.usb-ports text{font-family:inherit}
@@ -131,6 +133,7 @@ body:has(.contact-overlay) .hold text{display:none}
 #landing .later rect{fill:#ffffff08;stroke:#8d899c;stroke-width:2.5;stroke-dasharray:9 8}#landing .later text{fill:var(--sub);font-size:19px;font-weight:600;text-anchor:middle}#landing .lift rect{fill:#ff8f8530;stroke:var(--bad)}#landing .corner-spot{fill:#d64be0;stroke:#fff;stroke-width:5}
 @media (prefers-reduced-motion:no-preference){#landing .next>rect{animation:next 1.4s ease-in-out infinite alternate}@keyframes next{to{stroke-opacity:.35}}}
 #panel .seg.tabs{margin-top:14px}
+.figure{display:flex;align-items:center;gap:12px;margin-top:12px;flex-wrap:wrap}.figure b{min-width:64px}.figure img,.figure .chip{border-radius:50%;background:#17161b}.preparing{display:none}.dressing .preparing{display:block}
 #panel .arts{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:10px}.arts button{display:block;width:100%;padding:12px 14px;border-radius:15px;background:var(--raise);text-align:left}.arts button:hover{background:var(--raise2)}.arts [aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--lamp)}.arts b{display:block;margin-bottom:9px;font-weight:700}.arts span{display:flex;gap:7px}
 .usb[data-do]{cursor:pointer}.usb[data-do]:hover>rect,.usb[data-do]:focus-visible>rect{stroke:#ffa92e}.usb:focus{outline:none}
 .dials{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:8px 0}.dials button{display:flex;align-items:center;gap:9px;width:100%;height:100%;padding:8px 10px;border-radius:12px;background:var(--raise);text-align:left;font-size:14px}.dials button:hover{background:var(--raise2)}.dials [aria-pressed=true]{background:var(--raise2);box-shadow:inset 0 0 0 2px var(--lamp)}.dials b{color:var(--sub)}.dials span{min-width:0;overflow-wrap:anywhere}.dials small{display:block;color:var(--sub)}

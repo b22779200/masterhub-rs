@@ -23,6 +23,7 @@ mod player;
 mod plugin_inspect;
 mod preview;
 pub mod server;
+mod skins;
 mod timers;
 mod video;
 mod wall;

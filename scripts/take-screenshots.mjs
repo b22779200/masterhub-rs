@@ -67,7 +67,9 @@ async function take(language, port) {
     await picture('ai-limits');
     await press('view:extras', 'view:arrange');
     await picture('board-builder');
-    await press('view:extras', 'view:home', 'view:sets', 'set:0', 'trialover', 'view:looks', 'view:icons', 'keyart:arcade');
+    await press('view:extras', 'view:home', 'view:sets', 'set:0', 'trialover', 'view:looks', 'view:icons', 'keyart:tide');
+    // The page draws a style once and hands it to the engine.
+    await until('the pictures of the style', async () => (await (await fetch(`${address}/api/skins/tide`)).json()).stamp);
     await picture('icon-styles');
     await press('mode:try');
     await run(`(async () => { for (const id of ['M4315:0', 'M4315:3', 'M4315:4', 'M4315:3']) { const key = document.querySelector('.hit[data-c="' + id + '"]'), at = key.getBoundingClientRect(), where = { bubbles: true, pointerId: 1, isPrimary: true, button: 0, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2 }; key.dispatchEvent(new PointerEvent('pointerdown', where)); key.dispatchEvent(new PointerEvent('pointerup', where)); await new Promise(go => setTimeout(go, 500)); } })()`);
@@ -89,6 +91,6 @@ async function take(language, port) {
   } finally { for (const program of programs) program.kill(); }
 }
 
-for (const [i, language] of ['zh-Hant', 'en'].entries()) {
+await Promise.all(['zh-Hant', 'en'].map(async (language, i) => {
   try { await take(language, 17950 + i * 10); } catch (error) { console.error(`${language}: ${error.message}`); process.exitCode = 1; }
-}
+}));

@@ -3,6 +3,7 @@
 use crate::pictures::{song_face, SONG_TITLE};
 use crate::preview::encode_base64;
 use crate::server::ApiResult;
+use crate::skins::Skins;
 use hub_flow::MarqueeSpeed;
 use hub_win32::media::{self, NowPlaying};
 use serde_json::{json, Value};
@@ -97,13 +98,13 @@ impl NowPlayingReader {
 
     /// The very pictures that the dial gets, so that the page does not have to imitate them: the
     /// first one whole, and the strip with the title of all of them, one below the other.
-    pub fn face(&self, speed: &str) -> ApiResult {
+    pub fn face(&self, speed: &str, skins: Option<&Skins>) -> ApiResult {
         let speed: MarqueeSpeed =
             serde_json::from_value(json!(speed)).map_err(|_| (400, "沒有這種跑馬燈速度"))?;
         let track = self.current().ok_or((404, "目前沒有播歌"))?;
         let failed = (500, "畫面畫不出來");
         let key = key_of(&track);
-        let icon = song_face(&track, speed, SIDE).ok_or(failed)?;
+        let icon = song_face(&track, speed, SIDE, skins).ok_or(failed)?;
         let [left, top, right, bottom] = SONG_TITLE.map(|n| n as usize);
         let row = |y: usize, from: usize, to: usize| {
             (y * SIDE as usize + from) * 4..(y * SIDE as usize + to) * 4
@@ -156,8 +157,8 @@ mod tests {
     #[test]
     fn the_page_gets_the_pictures_of_the_dial() {
         let reader = NowPlayingReader::new(true);
-        let icon = song_face(&reader.current().unwrap(), MarqueeSpeed::Normal, SIDE).unwrap();
-        let face = reader.face("normal").unwrap();
+        let icon = song_face(&reader.current().unwrap(), MarqueeSpeed::Normal, SIDE, None).unwrap();
+        let face = reader.face("normal", None).unwrap();
         assert_eq!(face["key"], reader.state()["key"]);
         assert_eq!(face["frames"], icon.frames().len());
         assert_eq!(face["delay_ms"], icon.frames()[0].delay_ms);
@@ -190,7 +191,7 @@ mod tests {
     #[test]
     fn a_title_that_stands_still_is_one_picture() {
         let reader = NowPlayingReader::new(true);
-        assert_eq!(reader.face("off").unwrap()["frames"], 1);
-        assert_eq!(reader.face("quick").unwrap_err().0, 400);
+        assert_eq!(reader.face("off", None).unwrap()["frames"], 1);
+        assert_eq!(reader.face("quick", None).unwrap_err().0, 400);
     }
 }

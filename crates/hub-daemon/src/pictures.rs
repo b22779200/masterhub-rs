@@ -7,11 +7,12 @@ use crate::activity::{After, First};
 use crate::alerts::Alerts;
 use crate::backlight::Backlight;
 use crate::display::SharedDisplay;
-use crate::gauges::{Gauges, Pen, Reading, Word};
+use crate::gauges::{ground, Gauges, Pen, Reading, Scene, Word};
 use crate::lights::{Lamps, LightContext};
 use crate::now_playing::NowPlayingReader;
 use crate::preview::{decode_base64, encode_base64};
 use crate::server::ApiResult;
+use crate::skins::{self, blend, Skin, Skins};
 use crate::timers::{lock_timers, SharedTimers};
 use crate::wall::{Film, Wall};
 use hub_actions::{ActionBackend, ActionKind, AudioOp, AudioTarget, MediaCommand, PageStep};
@@ -108,10 +109,13 @@ pub(crate) const KEY_SIDE: u32 = 72;
 const BLANK: [u8; 3] = [0x11, 0x10, 0x15];
 
 const MAX_FILE: usize = 180_000;
+/// The pictures of a key that moves, side by side.
+const FRAMES: u32 = 12;
+const MAX_STRIP: usize = 900_000;
 /// Single-key animated GIFs can be larger than static PNGs while staying safely bounded.
 const MAX_GIF_FILE: usize = 1_500_000;
 const MAX_FILES: usize = 512;
-const MAX_TOTAL: u64 = 16 * 1024 * 1024;
+const MAX_TOTAL: u64 = 64 * 1024 * 1024;
 const MAX_PER_REQUEST: usize = 64;
 /// A new picture may not be part of the saved configuration yet.
 const FRESH: Duration = Duration::from_secs(600);
@@ -201,7 +205,7 @@ fn name_on(binding: &Binding) -> &str {
 const SQUARE: &str = "2";
 const ROUND: &str = "r2";
 /// The styles are drawn by `app/key-art.js`; the plain one is from before there were any.
-const USUAL_ART: &str = "twokey";
+pub(crate) const USUAL_ART: &str = "twokey";
 const PLAIN_ART: &str = "plain";
 
 /// Everything that the drawn picture of a key depends on, like `lookOf` in `app/model.js`. The
@@ -587,7 +591,7 @@ fn check(bytes: &[u8]) -> Result<String, (u16, &'static str)> {
         let key = anim.frames().first().map(|f| f.frame.key()).ok_or(WRONG)?;
         return Ok(format!("{:032x}", key.as_u128()));
     }
-    if bytes.len() > MAX_FILE {
+    if bytes.len() > MAX_STRIP {
         return Err((413, "圖片太大"));
     }
     // The size is in the header, so nothing big is decoded.
@@ -600,9 +604,19 @@ fn check(bytes: &[u8]) -> Result<String, (u16, &'static str)> {
         });
     let sides = SCREENS.map(|model| screen(&model).1);
     let side = match side {
+        Some((w, KEY_SIDE)) if w == KEY_SIDE * FRAMES => {
+            let image = decode_png(bytes).map_err(|_| WRONG)?;
+            let strip = DisplayTarget::new(w, KEY_SIDE, ColorFormat::Rgba8, ByteOrder::BigEndian);
+            let strip = strip.map_err(|_| WRONG)?;
+            let key = render(&image, &strip, FitMode::CenterCrop, [0; 3]).key();
+            return Ok(format!("{:032x}", key.as_u128()));
+        }
         Some((w, h)) if w == h && sides.contains(&w) => w,
         _ => return Err(WRONG),
     };
+    if bytes.len() > MAX_FILE {
+        return Err((413, "圖片太大"));
+    }
     let image = decode_png(bytes).map_err(|_| WRONG)?;
     let key = fit(&image, side).ok_or(WRONG)?.key();
     Ok(format!("{:032x}", key.as_u128()))
@@ -655,6 +669,9 @@ impl Wanted {
 struct Wishes {
     /// The first page of the set of keys that is in use.
     page: String,
+    /// The style of the icons, and whether it stands still.
+    art: String,
+    still: bool,
     /// Which page of it is in use, and how many there are.
     number: (u8, u8),
     dial: Option<Shown>,
@@ -699,6 +716,8 @@ impl Wishes {
         let dial = (at < dial_others.len()).then(|| dial_others.remove(at));
         Self {
             page: dispatcher.active_set().into(),
+            art: if art.is_empty() { USUAL_ART } else { art }.into(),
+            still: dispatcher.key_art_still(),
             number: dispatcher.page_number(),
             dial,
             dial_others,
@@ -724,6 +743,13 @@ enum Source {
     Dark,
     Reading(Reading),
     KeyReading(Reading),
+    /// A picture of the dial at one moment, in a style that moves: which one of the background it
+    /// is, and which one of what a movement brings.
+    Moving {
+        under: Box<Source>,
+        at: u32,
+        step: Option<(Gesture, u32)>,
+    },
     /// Red for a moment, over what is there otherwise.
     Failed(Box<Source>),
     TimerFace {
@@ -748,12 +774,108 @@ enum Source {
 
 /// Decodes the built-in pictures at most once per round, and does not keep them.
 #[derive(Default)]
-struct Artist(Option<SourceImage>, Option<Pen>);
+struct Artist {
+    built_in: Option<SourceImage>,
+    pen: Option<Pen>,
+    skins: Option<Arc<Skins>>,
+    words: Written,
+}
+/// The number and words of the dial as they were drawn last, and for which version of the style.
+/// They stay the same while the background moves.
+type Written = Arc<Mutex<Option<(Reading, u64, Vec<u8>)>>>;
+
+/// A movement as the sheets of a style call it.
+fn sheet_of(gesture: Gesture) -> &'static str {
+    match gesture {
+        Gesture::Increase => "move-right",
+        Gesture::Decrease => "move-left",
+        Gesture::Press => "move-press",
+        Gesture::LongPress => "move-long",
+        Gesture::DoublePress => "move-double",
+        Gesture::HoldIncrease => "move-hold_right",
+        Gesture::HoldDecrease => "move-hold_left",
+    }
+}
+fn one_picture(frame: RenderedFrame) -> Option<AnimatedIcon> {
+    let delay_ms = 100;
+    AnimatedIcon::new(vec![AnimationFrame { frame, delay_ms }], LoopMode::Forever).ok()
+}
 impl Artist {
+    fn pen(&mut self) -> Option<&Pen> {
+        if self.pen.is_none() {
+            self.pen = Pen::new();
+        }
+        self.pen.as_ref()
+    }
+    /// A value on the dial in the style of the icons, from back to front: the background, the scene
+    /// for the level, what a movement brings, and the figure with the number and the words.
+    fn scenery(
+        &mut self,
+        reading: &Reading,
+        skin: &Skin,
+        at: u32,
+        step: Option<(Gesture, u32)>,
+    ) -> Option<Vec<u8>> {
+        let skins = self.skins.clone()?;
+        let mut pixels =
+            [BLANK[0], BLANK[1], BLANK[2], 255].repeat((skins::SIDE * skins::SIDE) as usize);
+        skins
+            .sheet(ground(reading, &skin.look))?
+            .over(at, &mut pixels);
+        if let Some(scene) = Scene::of(reading, &skin.look) {
+            let muted = if scene.muted { "-muted" } else { "" };
+            let sheet = skins.sheet(&format!("level-{}{muted}", scene.kind));
+            if let Some(sheet) = sheet {
+                sheet.over(scene.step(), &mut pixels);
+            }
+        }
+        if let Some((gesture, at)) = step {
+            if let Some(sheet) = skins.sheet(sheet_of(gesture)) {
+                sheet.over(at, &mut pixels);
+            }
+        }
+        let written = Arc::clone(&self.words);
+        let mut written = lock(&written);
+        let same = |(old, version, _): &&(Reading, u64, Vec<u8>)| {
+            old == reading && *version == skin.version
+        };
+        if written.as_ref().filter(same).is_none() {
+            let words = self.pen()?.words(reading, skin, &skins)?;
+            *written = Some((*reading, skin.version, words));
+        }
+        blend(&mut pixels, &written.as_ref()?.2);
+        Some(pixels)
+    }
+
     fn icon(&mut self, source: &Source, store: &PictureStore, side: u32) -> Option<AnimatedIcon> {
         let target =
             DisplayTarget::new(side, side, ColorFormat::Rgba8, ByteOrder::BigEndian).ok()?;
+        let skin = self.skins.as_ref().and_then(|skins| skins.now());
         match source {
+            Source::Moving { under, at, step } => {
+                let pixels = match (&**under, &skin) {
+                    (Source::Reading(reading), Some(skin)) => {
+                        self.scenery(reading, skin, *at, *step)
+                    }
+                    (under, _) => {
+                        let icon = self.icon(under, store, side)?;
+                        let mut pixels = icon.frames().first()?.frame.bytes().to_vec();
+                        let sheet = step
+                            .and_then(|(gesture, _)| self.skins.as_ref()?.sheet(sheet_of(gesture)));
+                        if let (Some(sheet), Some((_, at))) = (sheet, step) {
+                            sheet.over(*at, &mut pixels);
+                        }
+                        Some(pixels)
+                    }
+                };
+                let Some(pixels) = pixels else {
+                    return self.icon(under, store, side);
+                };
+                one_picture(fit(
+                    &SourceImage::from_rgba8(side, side, pixels).ok()?,
+                    side,
+                )?)
+            }
             Source::Failed(under) => {
                 let icon = self.icon(under, store, side)?;
                 let frame = red(&icon.frames().first()?.frame, side)?;
@@ -787,6 +909,22 @@ impl Artist {
                             }
                         }
                     } else if let Ok(image) = decode_png(&raw) {
+                        if side == KEY_SIDE && image.size() == (KEY_SIDE * FRAMES, KEY_SIDE) {
+                            let motion = skin.as_ref().map(|skin| (skin.still, skin.look.motion));
+                            let still = motion.is_some_and(|(still, _)| still);
+                            let delay = motion.and_then(|(_, motion)| motion);
+                            let delay_ms = delay.map_or(220, |motion| motion.key_delay);
+                            let frames = (0..if still { 1 } else { FRAMES }).map(|at| {
+                                let frame = fit(&image.tile(KEY_SIDE, at, 0)?, side)?;
+                                let frame = match alert {
+                                    true => tint_red_border(&frame, side),
+                                    false => frame,
+                                };
+                                Some(AnimationFrame { frame, delay_ms })
+                            });
+                            let frames: Option<Vec<_>> = frames.collect();
+                            return AnimatedIcon::new(frames?, LoopMode::Forever).ok();
+                        }
                         if let Some(frame) = fit(&image, side) {
                             let frame = if *alert {
                                 tint_red_border(&frame, side)
@@ -824,13 +962,7 @@ impl Artist {
                 phase,
                 alerting,
             } => {
-                if self.1.is_none() {
-                    self.1 = Pen::new();
-                }
-                let frame = fit(
-                    &self.1.as_ref()?.draw_timer_tile(label, phase, *alerting)?,
-                    side,
-                )?;
+                let frame = fit(&self.pen()?.draw_timer_tile(label, phase, *alerting)?, side)?;
                 AnimatedIcon::new(
                     vec![AnimationFrame {
                         frame,
@@ -840,7 +972,7 @@ impl Artist {
                 )
                 .ok()
             }
-            Source::NowPlaying(song, speed) => song_face(song, *speed, side),
+            Source::NowPlaying(song, speed) => song_face(song, *speed, side, self.skins.as_deref()),
             Source::Blank | Source::Dark => {
                 let color = if *source == Source::Dark {
                     [0; 3]
@@ -858,13 +990,16 @@ impl Artist {
                 .ok()
             }
             Source::Reading(reading) | Source::KeyReading(reading) => {
-                if self.1.is_none() {
-                    self.1 = Pen::new();
-                }
-                let pen = self.1.as_ref()?;
-                let image = match source {
-                    Source::KeyReading(_) => pen.draw_key(reading)?,
-                    _ => pen.draw(reading)?,
+                let skins = self.skins.clone();
+                let image = match (source, skins, skin) {
+                    (Source::KeyReading(_), Some(skins), _) => {
+                        self.pen()?.draw_key(reading, &skins)?
+                    }
+                    (_, Some(_), Some(skin)) => match self.scenery(reading, &skin, 0, None) {
+                        Some(pixels) => SourceImage::from_rgba8(side, side, pixels).ok()?,
+                        None => self.pen()?.draw(reading)?,
+                    },
+                    _ => self.pen()?.draw(reading)?,
                 };
                 let frame = fit(&image, side)?;
                 AnimatedIcon::new(
@@ -900,11 +1035,11 @@ impl Artist {
     }
 
     fn built_in(&mut self, block: usize, named: bool, side: u32) -> Option<RenderedFrame> {
-        if self.0.is_none() {
-            self.0 = decode_png(built_in()).ok();
+        if self.built_in.is_none() {
+            self.built_in = decode_png(built_in()).ok();
         }
         let at = block as u32 * 2 + u32::from(named);
-        let all = self.0.as_ref()?;
+        let all = self.built_in.as_ref()?;
         let one = all.tile(KEY_SIDE, at % BUILT_IN_COLUMNS, at / BUILT_IN_COLUMNS)?;
         if side == KEY_SIDE {
             return fit(&one, side);
@@ -975,7 +1110,25 @@ const MOST_FRAMES: i32 = 150;
 pub(crate) const SONG_TITLE: [i32; 4] = [26, 152, 214, 182];
 
 /// What the dial shows for a track. The page gets the same pictures.
-pub(crate) fn song_face(song: &NowPlaying, speed: MarqueeSpeed, side: u32) -> Option<AnimatedIcon> {
+pub(crate) fn song_face(
+    song: &NowPlaying,
+    speed: MarqueeSpeed,
+    side: u32,
+    skins: Option<&Skins>,
+) -> Option<AnimatedIcon> {
+    let skin = skins.and_then(|skins| skins.now().zip(skins.sheet("open")));
+    let mut ground = [BLANK[0], BLANK[1], BLANK[2], 255].repeat((side * side) as usize);
+    let mut inks = [
+        [244, 241, 236],
+        [180, 176, 189],
+        [63, 206, 120],
+        [255, 169, 46],
+    ];
+    if let Some((skin, open)) = skin.filter(|_| side == skins::SIDE) {
+        open.over(0, &mut ground);
+        let look = &skin.look;
+        inks = [look.ink, look.soft, look.tones.green, look.tones.amber];
+    }
     let inner_side = (side * 52 / 100).max(16);
     let inner_target = DisplayTarget::new(
         inner_side,
@@ -993,9 +1146,9 @@ pub(crate) fn song_face(song: &NowPlaying, speed: MarqueeSpeed, side: u32) -> Op
         inner.as_ref(),
         side,
         inner_side,
-        &song.title,
-        &song.artist,
-        song.playing,
+        ground,
+        inks,
+        (&song.title, &song.artist, song.playing),
         speed,
     )
 }
@@ -1006,18 +1159,13 @@ fn compose_dial_cover_animation(
     cover: Option<&RenderedFrame>,
     side: u32,
     inner_side: u32,
-    title: &str,
-    artist: &str,
-    playing: bool,
+    ground: Vec<u8>,
+    inks: [[u8; 3]; 4],
+    (title, artist, playing): (&str, &str, bool),
     marquee_speed: MarqueeSpeed,
 ) -> Option<AnimatedIcon> {
-    let mut base = vec![0u8; (side * side * 4) as usize];
-    for px in base.as_chunks_mut::<4>().0 {
-        px[0] = 17;
-        px[1] = 16;
-        px[2] = 21;
-        px[3] = 255;
-    }
+    let [ink, soft, plays, rests] = inks;
+    let mut base = ground.clone();
     let offset_x = (side.saturating_sub(inner_side)) / 2;
     let offset_y = (side / 10).min(side.saturating_sub(inner_side));
     if let Some(cover) = cover {
@@ -1039,10 +1187,9 @@ fn compose_dial_cover_animation(
         let inv = 1.0 - alpha;
         for x in 0..side {
             let at = ((y * side + x) * 4) as usize;
-            base[at] = (base[at] as f32 * inv + 17.0 * alpha).round() as u8;
-            base[at + 1] = (base[at + 1] as f32 * inv + 16.0 * alpha).round() as u8;
-            base[at + 2] = (base[at + 2] as f32 * inv + 21.0 * alpha).round() as u8;
-            base[at + 3] = 255;
+            for at in at..at + 3 {
+                base[at] = (base[at] as f32 * inv + ground[at] as f32 * alpha).round() as u8;
+            }
         }
     }
     if !artist.trim().is_empty() {
@@ -1053,7 +1200,7 @@ fn compose_dial_cover_animation(
             artist.trim(),
             (side as i32 * 16 / 240).max(10),
             false,
-            [180, 176, 189],
+            soft,
             (
                 (side as i32) * 34 / 240,
                 (side as i32) * 182 / 240,
@@ -1066,11 +1213,7 @@ fn compose_dial_cover_animation(
     let center = side as f32 / 2.0;
     let outer_r = center - 4.0;
     let inner_r = outer_r - (side as f32 / 28.0).max(5.0);
-    let accent = if playing {
-        [63u8, 206, 120]
-    } else {
-        [255u8, 169, 46]
-    };
+    let accent = if playing { plays } else { rests };
     for y in 0..side {
         for x in 0..side {
             let dx = x as f32 + 0.5 - center;
@@ -1078,10 +1221,7 @@ fn compose_dial_cover_animation(
             let dist = (dx * dx + dy * dy).sqrt();
             let at = ((y * side + x) * 4) as usize;
             if dist > outer_r {
-                base[at] = 17;
-                base[at + 1] = 16;
-                base[at + 2] = 21;
-                base[at + 3] = 255;
+                base[at..at + 4].copy_from_slice(&ground[at..at + 4]);
             } else if dist >= inner_r {
                 base[at] = accent[0];
                 base[at + 1] = accent[1];
@@ -1110,7 +1250,7 @@ fn compose_dial_cover_animation(
             display_title,
             font_px,
             true,
-            [244, 241, 236],
+            ink,
             title_rect,
             true,
         );
@@ -1157,7 +1297,7 @@ fn compose_dial_cover_animation(
             &doubled,
             font_px,
             true,
-            [244, 241, 236],
+            ink,
             title_rect,
             false,
             Some(offset),
@@ -1296,6 +1436,11 @@ struct Keeper<T> {
     failed: HashMap<(ModuleModel, u8), Instant>,
     /// Since when an agent waits for the user.
     called: Option<Instant>,
+    /// The version of the style that is on the screens.
+    version: u64,
+    /// The movement of the dial that is being shown, and since when.
+    step: Option<(Gesture, Instant)>,
+    words: Written,
 }
 /// How long a screen says so, and how long it is red or not meanwhile.
 const FAILED: Duration = Duration::from_millis(2000);
@@ -1365,6 +1510,14 @@ impl<T: HidTransport> Keeper<T> {
         moved: Option<(Gesture, Option<u8>)>,
     ) -> Option<Duration> {
         self.look_for_panels(now);
+        let skins = Arc::clone(self.gauges.skins());
+        skins.choose(&wishes.art, wishes.still);
+        if skins.version() != self.version {
+            self.version = skins.version();
+            for panel in self.panels.values_mut() {
+                panel.bound.fill(None);
+            }
+        }
         for (id, panel) in &mut self.panels {
             let own = wishes.turns.iter().find(|own| own.model == panel.model);
             let turns = own.map_or(panel.mounted, |own| own.turns);
@@ -1523,6 +1676,31 @@ impl<T: HidTransport> Keeper<T> {
         if !calls {
             self.called = None;
         }
+        // In a style that moves, the dial shows one of its pictures after the other.
+        let mut dial_wait: Option<u64> = None;
+        if let Some(motion) = skins.now().and_then(|skin| skin.motion()) {
+            let since = |from: Instant| now.saturating_duration_since(from).as_millis() as u64;
+            let step = self.step.map(|(way, from)| (way, since(from)));
+            let step = step.filter(|(_, ms)| *ms < skins::STEPS * skins::STEP_MS);
+            for source in sources.get_mut(&ModuleModel::M131E).into_iter().flatten() {
+                let value = matches!(source, Source::Reading(_));
+                let picture = matches!(source, Source::File { .. } | Source::BuiltIn { .. });
+                if !value && !(picture && step.is_some()) {
+                    continue;
+                }
+                let (time, delay) = (since(self.started_at), u64::from(motion.dial_delay));
+                let mut wait = delay - time % delay;
+                if let Some((_, ms)) = step {
+                    wait = wait.min(skins::STEP_MS - ms % skins::STEP_MS);
+                }
+                dial_wait = Some(wait);
+                *source = Source::Moving {
+                    under: source.clone().into(),
+                    at: (time / delay % u64::from(motion.dial_frames)) as u32,
+                    step: step.map(|(way, ms)| (way, (ms / skins::STEP_MS) as u32)),
+                };
+            }
+        }
         (self.failed).retain(|_, since| now.saturating_duration_since(*since) < FAILED);
         for ((model, slot), since) in &self.failed {
             let time = now.saturating_duration_since(*since).as_millis();
@@ -1538,8 +1716,12 @@ impl<T: HidTransport> Keeper<T> {
                 *source = Source::Dark;
             }
         }
-        let mut any_animated = false;
-        let mut artist = Artist::default();
+        let mut animated_wait: Option<u64> = None;
+        let mut artist = Artist {
+            skins: Some(skins),
+            words: Arc::clone(&self.words),
+            ..Artist::default()
+        };
         for (id, panel) in &mut self.panels {
             let resets = lock(&self.display).resets(id);
             if resets != panel.resets {
@@ -1576,6 +1758,16 @@ impl<T: HidTransport> Keeper<T> {
                 if panel.bound[slot].as_ref() == Some(source) {
                     continue;
                 }
+                // The next picture of the same is no reason to try a panel again that fails.
+                let goes_on = match (&panel.bound[slot], source) {
+                    (Some(Source::Moving { under: old, .. }), Source::Moving { under, .. }) => {
+                        old == under
+                    }
+                    _ => false,
+                };
+                if goes_on && (panel.waits(now) || panel.film.is_some()) {
+                    continue;
+                }
                 let Some(icon) = artist.icon(source, &lock(&self.store), side) else {
                     continue;
                 };
@@ -1589,7 +1781,7 @@ impl<T: HidTransport> Keeper<T> {
                 panel.bound[slot] = Some(source.clone());
                 panel.sent[slot] = false;
                 // A film goes on, whatever would be under it.
-                if panel.film.is_none() {
+                if panel.film.is_none() && !goes_on {
                     panel.begin_again(now);
                 }
             }
@@ -1624,10 +1816,12 @@ impl<T: HidTransport> Keeper<T> {
             }
             let elapsed_ms = now.saturating_duration_since(self.started_at).as_millis() as u64;
             for slot in 0..panel.sent.len() {
-                let is_animated = lock(&self.display)
-                    .bound_icon(id, slot as u8)
-                    .is_some_and(|icon| icon.frames().len() > 1);
-                any_animated |= is_animated;
+                let next = (lock(&self.display).bound_icon(id, slot as u8))
+                    .and_then(|icon| icon.frame_at(elapsed_ms).next_in_ms);
+                let is_animated = next.is_some();
+                if let Some(next) = next {
+                    animated_wait = Some(animated_wait.map_or(next, |least| least.min(next)));
+                }
                 if (!is_animated && panel.sent[slot]) || panel.bound[slot].is_none() {
                     continue;
                 }
@@ -1665,7 +1859,11 @@ impl<T: HidTransport> Keeper<T> {
             .and_then(|(film, elapsed)| film.frame_at(elapsed).1);
         if dark {
             None
-        } else if any_timer_active || any_animated || !self.failed.is_empty() {
+        } else if let Some(next) = [animated_wait, dial_wait].into_iter().flatten().min() {
+            // As soon as the next picture is due, but never without a moment for everything else.
+            let next = Duration::from_millis(next.clamp(20, 250));
+            Some(film_wait.map_or(next, |d| d.min(next)))
+        } else if any_timer_active || !self.failed.is_empty() {
             let anim_wait = Duration::from_millis(120);
             Some(film_wait.map_or(anim_wait, |d| d.min(anim_wait)))
         } else if calls {
@@ -1788,6 +1986,9 @@ impl Pictures {
             seats: Default::default(),
             failed: HashMap::new(),
             called: None,
+            version: 0,
+            step: None,
+            words: Written::default(),
         };
         let ended = Arc::clone(&stop);
         let (asked, done) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
@@ -1834,6 +2035,14 @@ impl Pictures {
                         match known {
                             Message::Again => keeper.forget(),
                             Message::Moved(gesture) => {
+                                // Turning on lets what it has begun come to its end first.
+                                let whole = Duration::from_millis(skins::STEPS * skins::STEP_MS);
+                                let goes_on = keeper.step.is_some_and(|(way, from)| {
+                                    way == gesture && from.elapsed() < whole
+                                });
+                                if !goes_on {
+                                    keeper.step = Some((gesture, Instant::now()));
+                                }
                                 let level = moved.and_then(|(.., level)| level);
                                 moved = Some((Instant::now(), gesture, level));
                             }
@@ -2084,21 +2293,24 @@ mod tests {
                 panels: HashMap::new(),
                 lamps: Lamps::default(),
                 wall: Arc::new(Wall::open(&folder.join("profiles.json"))),
-                gauges: Arc::new(Gauges::new(
-                    false,
-                    false,
-                    Arc::new(Box::new(|| Some((35, false)))),
-                    Arc::new(WeatherReader::open(
-                        &folder.join("profiles.json"),
+                gauges: Arc::new(
+                    Gauges::new(
                         false,
                         false,
-                    )),
-                    Arc::new(crate::accounts::Accounts::open(
-                        &folder.join("profiles.json"),
-                        false,
-                        false,
-                    )),
-                )),
+                        Arc::new(Box::new(|| Some((35, false)))),
+                        Arc::new(WeatherReader::open(
+                            &folder.join("profiles.json"),
+                            false,
+                            false,
+                        )),
+                        Arc::new(crate::accounts::Accounts::open(
+                            &folder.join("profiles.json"),
+                            false,
+                            false,
+                        )),
+                    )
+                    .with_skins(Arc::new(Skins::open(&folder.join("profiles.json")))),
+                ),
                 backlight: Arc::new(Backlight::open(&folder.join("profiles.json"))),
                 alerts: Arc::new(Alerts::open(&folder.join("profiles.json"))),
                 timers: SharedTimers::default(),
@@ -2108,6 +2320,9 @@ mod tests {
                 seats: Default::default(),
                 failed: HashMap::new(),
                 called: None,
+                version: 0,
+                step: None,
+                words: Written::default(),
             };
             Self {
                 keeper,
@@ -2478,6 +2693,106 @@ mod tests {
         assert!(matches!(icon, Source::BuiltIn { .. }));
     }
 
+    /// Hands over a style that moves, as the page does.
+    fn dress(bench: &Bench, art: &str) {
+        use crate::skins::tests::{look, sheet};
+        let skins = bench.keeper.gauges.skins();
+        let put = |name: &str, body: Vec<u8>| skins.put(&format!("{art}/{name}"), &body).unwrap();
+        put("back-volume", sheet(24, |at| [at as u8 * 8, 0, 0, 255]));
+        put("level-volume", sheet(21, |at| [0, at as u8 * 9, 0, 90]));
+        put("move-right", sheet(8, |at| [0, 0, at as u8 * 30, 60]));
+        put("look", look(true));
+    }
+
+    #[test]
+    fn the_dial_moves_in_a_style_that_moves_until_the_user_stops_it() {
+        let mut bench = Bench::new();
+        bench.config.profiles[0].dial = Some(DialFace::Volume);
+        bench.config.key_art = "tide".into();
+        let pass = |bench: &mut Bench, ms| {
+            bench.now += Duration::from_millis(ms);
+            bench.after(0);
+            bench.hub.take(DIAL).len()
+        };
+        // Before the page has drawn the style there is a picture as well.
+        assert_eq!(pass(&mut bench, 0), 1);
+        assert_eq!(pass(&mut bench, 100), 0);
+        dress(&bench, "tide");
+        assert_eq!(pass(&mut bench, 100), 1);
+        let picture = |bench: &Bench| {
+            let display = lock(&bench.keeper.display);
+            let icon = display.bound_icon(DIAL, 0).unwrap();
+            icon.frames()[0].frame.bytes()[..3].to_vec()
+        };
+        let first = picture(&bench);
+        for _ in 0..5 {
+            assert_eq!(pass(&mut bench, 100), 1, "the next one of the background");
+        }
+        assert!(picture(&bench)[0] > first[0], "the background goes on");
+        assert_eq!(picture(&bench)[1], first[1], "the level stays");
+
+        // A movement lies over it for half a second.
+        bench.keeper.step = Some((Gesture::Increase, bench.now));
+        pass(&mut bench, 200);
+        assert!(picture(&bench)[2] > first[2]);
+        let step = |bench: &Bench| match &bench.keeper.panels[DIAL].bound[0] {
+            Some(Source::Moving { step, .. }) => *step,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(step(&bench), Some((Gesture::Increase, 3)));
+        pass(&mut bench, 400);
+        assert_eq!(step(&bench), None);
+
+        bench.config.key_art_still = true;
+        assert_eq!(pass(&mut bench, 100), 1);
+        for _ in 0..5 {
+            assert_eq!(pass(&mut bench, 100), 0);
+        }
+        assert_eq!(picture(&bench)[0], 0, "the first one of the background");
+    }
+
+    #[test]
+    fn a_dial_that_moves_does_not_try_a_broken_screen_again_and_again() {
+        let mut bench = Bench::new();
+        bench.config.profiles[0].dial = Some(DialFace::Volume);
+        bench.config.key_art = "tide".into();
+        dress(&bench, "tide");
+        bench.after(0);
+        assert_eq!(bench.hub.take(DIAL).len(), 1);
+        bench.hub.broken.store(true, Ordering::SeqCst);
+        for _ in 0..600 {
+            bench.now += Duration::from_millis(100);
+            bench.after(0);
+        }
+        assert_eq!(bench.keeper.panels[DIAL].failures, 1 + WAITS.len());
+    }
+
+    #[test]
+    fn a_key_moves_and_stands_still_when_the_user_wants_it() {
+        let mut bench = Bench::new();
+        bench.config.key_art = "tide".into();
+        bench.bind(3, "播放", play());
+        dress(&bench, "tide");
+        let look = look_of(bench.config.profiles[0].bindings.last().unwrap(), "tide");
+        let wide = KEY_SIDE * FRAMES;
+        let pixels: Vec<u8> = (0..wide * KEY_SIDE)
+            .flat_map(|i| [(i % wide / KEY_SIDE * 20) as u8, 0, 0, 255])
+            .collect();
+        let strip = crate::now_playing::png(wide, KEY_SIDE, &pixels).unwrap();
+        bench
+            .put(&json!({"faces": [{"look": look, "png": encode_base64(&strip)}]}))
+            .unwrap();
+        assert_eq!(bench.after(0), ALL);
+        for _ in 0..4 {
+            bench.now += Duration::from_millis(200);
+            assert_eq!(bench.after(0), [3], "only the one that moves");
+        }
+        bench.config.key_art_still = true;
+        bench.after(0);
+        bench.now += Duration::from_millis(200);
+        assert_eq!(bench.after(0), [] as [u8; 0]);
+    }
+
     #[test]
     fn a_key_whose_action_failed_is_red_for_two_seconds() {
         let mut bench = Bench::new();
@@ -2639,7 +2954,7 @@ mod tests {
         };
         let step = |letters: usize| {
             let title = "字".repeat(letters);
-            let icon = song_face(&song(title.clone()), MarqueeSpeed::Normal, 240).unwrap();
+            let icon = song_face(&song(title.clone()), MarqueeSpeed::Normal, 240, None).unwrap();
             let frames = icon.frames().len() as i32;
             assert!(frames <= MOST_FRAMES + 2, "{frames}");
             let width = hub_win32::text::measure_text_width(&title, 22, true) + 48;

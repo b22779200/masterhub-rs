@@ -5,9 +5,10 @@ import { esc, icon, face, definitions, chip, blockChip, iconChip, useArt, curren
 import { ICONS } from './icons.js';
 import { sizeOf, stepFrom, upOf } from './mount.js';
 import { MOST_BOARDS, boardKey, boardsOf, checkSeat, fromModules, groupsThatFit, nextStep, ranked, sameSeat, toModules, wayBetween } from './boards.js';
-import { MAX_FILE_MB, drawFace, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
+import { MAX_FILE_MB, drawFace, drawReel, drawNamed, nameOver, pngOf, openPicture, moveCut, zoomCut, drawCut, cutTo, canvasFrom } from './pictures.js';
 import { SPEEDS, MAX_SECONDS, wallSize, wallPlaces, placeOf, openWall, delayOf, framesOf, makeWall, coverOf } from './wall.js';
 import { followSong, placeSong } from './song.js';
+import { dress, dialLayers, stepLayer, rollOn, strip, sample, moves, motionOf, MOVE_MS, MOVE_FRAMES, KEY_FRAMES, AI_SERVICES } from './skins.js';
 import { recordLimits, BUTTONS, totalDelay, doesSomething, levels, endOf, moved, without, unpack, actionsIn, stepText, stepIcon, withoutStop, arrange, fitting, TEMPLATES } from './steps.js';
 
 // Transport boundary: a Tauri shell can replace this adapter without changing the UI.
@@ -131,8 +132,8 @@ function status(text, error = false, saved = false) {
 /* ---------- saving: shown at once, sent one at a time, reported as saved only after the engine says so ---------- */
 const undoStack = [];
 let dirty = false, manualPage = false, sending = null, saveTimer = 0, typingKey = null;
-const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets), panels: structuredClone(config.panels), boards: structuredClone(config.boards), art: config.key_art, port: config.usb_port });
-const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets, config.panels, config.boards, config.key_art, config.usb_port]);
+const snapshot = () => ({ profiles: structuredClone(config.profiles), active: config.active_profile_id, turned: structuredClone(config.picture_turns), parts: structuredClone(config.snippets), panels: structuredClone(config.panels), boards: structuredClone(config.boards), art: config.key_art, still: config.key_art_still, figures: structuredClone(config.ai_figures), port: config.usb_port });
+const wholeText = () => JSON.stringify([config.profiles, config.active_profile_id, config.picture_turns, config.snippets, config.panels, config.boards, config.key_art, config.key_art_still, config.ai_figures, config.usb_port]);
 /** Edits the configuration. `typing`: repeated edits with the same key are one step for undo. */
 function change(edit, { typing = null, select = false, delay = 0, always = false, raw = false } = {}) {
   if (!connected || recording || trying() && !always) return false;
@@ -186,6 +187,7 @@ function undo() {
   if (before.panels) config.panels = before.panels; else delete config.panels;
   if (before.boards) config.boards = before.boards; else delete config.boards;
   if (before.art) config.key_art = before.art; else delete config.key_art;
+  if (before.still) config.key_art_still = true; else delete config.key_art_still; if (before.figures) config.ai_figures = before.figures; else delete config.ai_figures;
   if (before.port) config.usb_port = before.port; else delete config.usb_port;
   if (!config.profiles.some(p => p.id === active)) { config.active_profile_id = before.active; manualPage = true; }
   typingKey = null; ui.pending = null; ui.step = null; ui.picking = false;
@@ -287,11 +289,12 @@ function paintDeck() {
   if (!config) return;
   // While the dial shows for a moment what a movement did, so does the picture of it.
   const now = id => flash?.id === id ? `${id}:${flash.way}` : id;
-  paint($('deckbox'), { find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading: dialReading(), editing: !trying(), turnOf: model => (guiding()?.layout || layout).at[model]?.[2] ?? 0 });
+  const reading = dialReading();
+  paint($('deckbox'), { reelOf, dialLook: dialLook(reading), dialStep: stepLayer(currentArt(), stepNow(), paintDeck), find: id => faceFor(now(id)), pc: trying() ? pc : null, turns, faders, pictureOf: id => pictureOf(now(id)), timerOf: id => { const { model, index } = parseCid(id); return !trying() && liveState.timers?.find(t => t.model === model && t.control_index === index) || null; }, lightOf: (model, zone) => { const light = lightOf(model, zone); return manyColours(light) ? 'url(#g-rainbow)' : hexOf(light); }, shownOf, reading, editing: !trying(), turnOf: model => (guiding()?.layout || layout).at[model]?.[2] ?? 0 });
   // The strip around the base has the colour that was chosen for it.
   const strip = lightOf('M0064', 0), off = strip && !manyColours(strip) && hexOf(strip) === '#000000', glow = !trying() && activity.notice && !off ? activity.notice.color : !strip ? '' : manyColours(strip) ? 'url(#g-rainbow)' : hexOf(strip) === '#000000' ? '#3a3842' : hexOf(strip);
   for (const line of $('deckbox').querySelectorAll('.rim,.glow')) line.style.stroke = glow;
-  fillPictures($('deckbox')); placeSong($('deckbox'));
+  fillPictures($('deckbox')); placeSong($('deckbox')); rollOn($('deckbox'));
   if (dialPages(page())[dialNow()]?.face === 'now_playing') followSong(liveState.now_playing?.key, page().marquee_speed || 'normal', speed => api(`media/now-playing/face/${speed}`));
   for (const hit of document.querySelectorAll('.hit')) {
     const id = hit.dataset.c, { model, index } = parseCid(id), b = find(id), ways = WAYS[model], does = !b ? T('還沒設定') : ways ? `${b.label}${T('，')}${ways.map(way => { const own = find(`${id}:${way}`); return `${wayName(b.model, way)}${own ? describe(own.action, config) : T('還沒設定')}`; }).join(T('，'))}` : `${b.label}${T('，')}${describe(b.action, config, b.model)}`, face = id === 'M131E:0' ? DIAL_FACES.find(([face]) => face === dialPages(page())[dialNow()]?.face) : model === 'M4315' && KEY_FACES.find(([face]) => page().key_faces?.some(f => f.slot === index && f.face === face));
@@ -315,15 +318,31 @@ function fillPictures(root) {
 const PARENTS = { page: 'sets', empty: 'sets', icons: 'looks', 'base-light': 'looks', bright: 'looks', rest: 'looks', wall: 'extras', arrange: 'extras', ai: 'extras', which: 'extras', links: 'settings', share: 'settings', computer: 'settings', about: 'settings', plugin: 'about', later: 'about' };
 const backTo = () => ui.from || `view:${PARENTS[ui.view] || 'home'}`;
 let lastArt = '';
-const ART_NAMES = { circuit: T('迴路'), steel: T('切鋼'), twokey: T('雙鍵'), titanium: T('鈦金'), arcade: T('街機'), compass: T('圓規'), critter: T('小怪'), gale: T('疾風'), gauge: T('儀表'), fold: T('摺光'), plain: T('原本的樣子') };
+const ART_NAMES = { circuit: T('迴路'), steel: T('切鋼'), twokey: T('雙鍵'), titanium: T('鈦金'), arcade: T('街機'), compass: T('圓規'), critter: T('小怪'), gale: T('疾風'), gauge: T('儀表'), fold: T('摺光'), starlatch: 'Starlatch', folio: T('索引'), sashiko: T('刺子繡'), diner: T('汽水吧'), plasma: T('霓管'), pudding: T('布丁'), seal: T('朱印'), summit: T('山嵐'), marquee: T('劇院'), vinyl: T('黑膠'), latchlive: T('星扣綻放'), tide: T('潮汐'), equalizer: T('音浪'), escapement: T('擒縱'), bloom: T('花時'), starpath: T('星航'), reel: T('捲帶'), surge: T('電湧'), iris: T('光圈'), flight: T('飛羽'), plain: T('原本的樣子') };
 /** The styles of the icons, each shown on a few keys. */
 function renderIcons(box) {
   const samples = ['mic', 'louder', 'play', 'shot', 'timer', 'web'].map(id => { const { make, short, name } = ACTIONS[id]; return { model: 'M4315', action: make ? make() : { type: id }, label: short || name }; });
-  box.innerHTML = head(T('圖示風格'), T('選一種，圖上和裝置上的按鍵就一起換。你自己放的圖片、名字和底色都會留著。')) + `<ul class="arts" aria-label="${T('圖示風格')}">${ARTS.map(id => `<li><button data-do="keyart:${id}" aria-pressed="${currentArt() === id}"><b>${ART_NAMES[id]}</b><span>${samples.map(b => `<svg class="chip" width="46" height="46" viewBox="0 0 72 72" aria-hidden="true">${face(b, null, '', null, undefined, id)}</svg>`).join('')}</span></button></li>`).join('')}</ul><p class="soft">${T('顯示時間、溫度、額度這些數值的畫面不會跟著換。')}</p>`;
+  const list = (title, ids) => `<h3>${title}</h3><ul class="arts" aria-label="${title}">${ids.map(id => `<li><button data-do="keyart:${id}" aria-pressed="${currentArt() === id}"><b>${ART_NAMES[id]}</b><span>${id === 'plain' ? '' : sample(id)}${samples.slice(0, id === 'plain' ? 5 : 4).map(b => `<svg class="chip" width="46" height="46" viewBox="0 0 72 72" aria-hidden="true">${face(b, null, '', null, undefined, id)}</svg>`).join('')}</span></button></li>`).join('')}</ul>`;
+  const alive = ARTS.filter(moves), calm = ARTS.filter(id => !moves(id)), figures = config.ai_figures || {}, names = { claude: 'Claude', codex: 'Codex', antigravity: T('反重力') };
+  box.innerHTML = head(T('圖示風格'), T('選一種，按鍵和旋鈕的畫面就一起換。你自己放的圖片、名字和底色都會留著。')) + `<p class="soft preparing" role="status">${T('正在準備這個風格的畫面，幾秒鐘就好。')}</p>
+  <div class="card"><label class="check"><input type="checkbox" id="art-moves" ${config.key_art_still ? '' : 'checked'}> ${T('讓會動的風格動起來')}</label><p class="soft">${T('關掉之後，會動的風格只顯示靜止的畫面，也比較省電腦資源。')}</p></div>
+  ${list(T('會動的'), alive)}${list(T('靜止的'), calm)}
+  <div class="card"><h3>${T('AI 額度後面的角色')}</h3><p class="soft">${T('顯示 AI 額度和重置時間的時候，數字後面淡淡的圖。可以換成你自己的圖片，或不要顯示。')}</p>${AI_SERVICES.map(id => `<div class="figure"><b>${names[id]}</b>${figures[id] && figures[id] !== 'none' && images.get(figures[id]) ? `<svg class="chip" width="46" height="46" viewBox="0 0 72 72"><foreignObject width="72" height="72" data-picture="${esc(figures[id])}"></foreignObject></svg>` : figures[id] === 'none' ? '' : `<img src="ai-art/${id}-240.webp" width="46" height="46" alt="">`}<div class="seg" role="group" aria-label="${T('{0} 的角色', names[id])}"><button data-do="figure:${id}:" aria-pressed="${!figures[id]}">${T('原本的角色')}</button><button data-do="figure:${id}:own" aria-pressed="${!!figures[id] && figures[id] !== 'none'}">${T('自己的圖片')}</button><button data-do="figure:${id}:none" aria-pressed="${figures[id] === 'none'}">${T('不要顯示')}</button></div></div>`).join('')}<input type="file" id="figure-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden></div>`;
+  $('art-moves').onchange = event => { const on = event.target.checked; change(next => { if (on) delete next.key_art_still; else next.key_art_still = true; }, { raw: true }); refresh(); };
+  $('figure-file').onchange = event => ownFigure(event.target.files[0], $('figure-file').dataset.service);
+  fillPictures(box);
 }
+async function ownFigure(file, service) {
+  if (!file || !connected) return;
+  try {
+    const canvas = cutTo(await openPicture(file), 240), [name] = (await api('pictures', 'PUT', { images: [await pngOf(canvas)] })).images;
+    images.set(name, canvas); setFigure(service, name);
+  } catch (error) { toast(error.message); }
+}
+function setFigure(service, own) { change(next => { const all = { ...next.ai_figures }; if (own) all[service] = own; else delete all[service]; if (Object.keys(all).length) next.ai_figures = all; else delete next.ai_figures; }, { raw: true }); renderPanel(); }
 const HOMES = {
   home: [['view:sets', 'key-set', T('換一套按鍵'), T('上班、遊戲、直播…也能存自己的')], ['select:M131E:0', 'dial-views', T('螢幕旋鈕顯示什麼'), T('時鐘、歌曲、溫度、AI 額度')], ['view:looks', 'icon-style', T('外觀和燈光'), T('圖示風格、燈光、亮度、待機畫面')], ['view:extras', 'board-builder', T('更多功能'), T('拼圖牆、拼板、AI 額度')]],
-  looks: [['view:icons', 'icon-style', T('圖示風格'), T('選一種，全部的按鍵就一起換')], ['view:base-light', 'light-ring', T('底座燈光'), T('設定底座燈光顏色，或跟著溫度、音量自動變色')], ['view:bright', 'brightness-set', T('螢幕亮度和方向'), T('按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗')], ['view:rest', 'moon', T('待機畫面'), T('停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間')]],
+  looks: [['view:icons', 'icon-style', T('圖示風格'), T('30 種，按鍵和旋鈕一起換，有 10 種會動')], ['view:base-light', 'light-ring', T('底座燈光'), T('設定底座燈光顏色，或跟著溫度、音量自動變色')], ['view:bright', 'brightness-set', T('螢幕亮度和方向'), T('按鍵、旋鈕和電腦的螢幕，太久沒用自動變暗')], ['view:rest', 'moon', T('待機畫面'), T('停手一會兒，按鍵就改成顯示溫度、使用率、網速或時間')]],
   extras: [['view:wall', 'video-wall', T('十五屏拼圖牆'), T('圖片或影片拼滿 15 個按鍵螢幕，可以好幾面輪流')], ['view:arrange', 'board-builder', T('拼板'), T('列出所有擺法，一步一步照著拼；也能存自己的')], ['view:ai', 'ai-limits', T('AI 額度'), T('登入帳號、選要顯示哪一個、多久更新一次')], ['view:which', 'hand', T('從清單挑按鍵和旋鈕'), T('不用點圖，也能選要改哪一顆')]]
 };
 function refresh() {
@@ -1274,10 +1293,11 @@ const sideOf = model => model === 'M131E' ? 240 : 72;
 let known = new Set();
 /** Hands over the usual pictures that the engine does not have yet. Without them it uses simpler ones. */
 async function sendFaces(profiles) {
+  quietly(dressUp());
   const missing = new Map();
   const moved = profiles.flatMap(p => [...Array(modesOf(p.bindings, 'M131E', 0)).keys()].flatMap(mode => { const own = inModes(p.bindings, () => mode); return WAYS.M131E.map(way => movedFace(own, way)).filter(Boolean); }));
   for (const b of [...profiles.flatMap(p => p.bindings), ...moved]) if (HAS_SCREEN.includes(b.model) && !known.has(lookOf(b, config.key_art))) missing.set(lookOf(b, config.key_art), b);
-  const draw = async b => { if (!b.picture || !nameOn(b)) return drawFace(b); const own = images.get(b.picture); return own && drawNamed(own, b); };
+  const draw = async b => { if (!b.picture || !nameOn(b)) return b.model === 'M4315' && moves(currentArt()) ? drawReel(b) : drawFace(b); const own = images.get(b.picture); return own && drawNamed(own, b); };
   // Without the file of a picture there is nothing to write the name on; the engine then shows what it has.
   const drawn = (await Promise.all([...missing].slice(0, 256).map(async ([look, b]) => [look, await draw(b)]))).filter(([, canvas]) => canvas);
   const faces = await Promise.all(drawn.map(async ([look, canvas]) => ({ look, png: await pngOf(canvas) })));
@@ -1286,6 +1306,55 @@ async function sendFaces(profiles) {
     while (faces.length && some.length < 32 && (!size || size + faces[0].png.length < 200000)) { size += faces[0].png.length + 200; some.push(faces.shift()); }
     await api('pictures', 'PUT', { faces: some }); for (const { look } of some) known.add(look);
   }
+}
+/* The style behind the values. `dressed` is the one that the engine has, with everything that belongs to it. */
+let dressed = '', step = null;
+const dressKey = () => `${currentArt()}|${JSON.stringify(config.ai_figures || {})}`;
+async function dressUp() {
+  const key = dressKey(); if (dressed === key) return;
+  const figures = config.ai_figures || {}, own = Object.values(figures).filter(name => name !== 'none' && !images.get(name));
+  for (const name of own) { try { images.set(name, await canvasFrom((await api(`pictures/${name}`)).png)); } catch { /* the usual figure is drawn */ } }
+  $('panel').classList.add('dressing');
+  try { if (await dress(currentArt(), figures, name => images.get(name) || null, api) && key === dressKey()) { dressed = key; dialWords.clear(); valueData.clear(); lastWords = null; await loadValues(); paintDeck(); } }
+  finally { $('panel').classList.remove('dressing'); }
+}
+const quiet = () => !!config?.key_art_still;
+/* What the engine writes over the background of the dial, by what it is about. */
+const dialWords = new Map(); let lastWords = null;
+/** What to ask the engine for, to show the same as `reading`. */
+function dialName(reading) {
+  if (flash?.reading && reading === flash.reading) return `${flash.level}=${reading.level}`;
+  const shown = dialPages(page())[dialNow()]; if (!shown || shown.face === 'now_playing') return '';
+  if (trying() && shown.face === 'volume') return `${pc.muted[T('電腦')] ? 'muted' : 'volume'}=${reading.level}`;
+  return `${shown.face}${shown.account !== undefined ? `:${shown.account}` : ''}${reading.calling && reading.lit ? '!' : ''}`;
+}
+function dialLook(reading) {
+  if (!reading || dressed !== dressKey()) return '';
+  const name = dialName(reading), key = `${name}~${JSON.stringify(reading)}`; if (!name) return '';
+  if (!dialWords.has(key)) {
+    dialWords.set(key, null); if (dialWords.size > 60) dialWords.delete(dialWords.keys().next().value);
+    api(`dial-words/${name}`).then(words => { if (words) { dialWords.set(key, words); paintDeck(); } else dialWords.delete(key); }, () => dialWords.delete(key));
+  }
+  // Until the new one is there, the one before stays.
+  const words = dialWords.get(key) || lastWords; if (!words) return '';
+  if (dialWords.get(key)) lastWords = words;
+  return dialLayers(currentArt(), words, stepNow(), quiet(), paintDeck);
+}
+/** What the latest movement brings, as long as it lasts. */
+const stepNow = () => step && moves(currentArt()) && !quiet() && performance.now() - step.from < MOVE_MS * MOVE_FRAMES ? step : null;
+function begin(way) { if (stepNow()?.way === way) return; step = { way, from: Math.round(performance.now()) }; const mine = step; setTimeout(() => { if (step === mine) { step = null; paintDeck(); } }, MOVE_MS * MOVE_FRAMES + 20); }
+/* The keys that move, by their look: the address of all pictures side by side. */
+const reels = new Map();
+const STATEFUL = /^(play|mute|mic)$|-(start|toggle)_(stream|record)$/;
+function reelOf(id, slot) {
+  const b = faceFor(id), art = currentArt(); if (!b || !moves(art) || quiet() || shownOf(slot) || pictureOf(id)) return '';
+  if (!trying() && liveState.timers?.some(t => t.model === 'M4315' && t.control_index === slot) || trying() && (STATEFUL.test(blockOf(b.action).id) || b.action.payload?.scene)) return '';
+  const look = lookOf(b, art);
+  if (!reels.has(look)) {
+    reels.set(look, ''); drawReel(b).then(canvas => new Promise(done => canvas.toBlob(done))).then(file => { reels.set(look, URL.createObjectURL(file)); clearTimeout(reelOf.timer); reelOf.timer = setTimeout(paintDeck, 30); }, () => reels.delete(look));
+    for (const [old, url] of reels) if (url && !old.startsWith(`2-${art}`)) { URL.revokeObjectURL(url); reels.delete(old); }
+  }
+  const url = reels.get(look); return url && `<image class="reel f${KEY_FRAMES}" href="${url}" width="${KEY_FRAMES * 72}" height="72" data-ms="${KEY_FRAMES * motionOf(art).keyDelay}"/>`;
 }
 const quietly = async work => { try { await work; } catch { /* the engine has simpler pictures of its own */ } };
 /** Fetches the user's pictures that this page does not have yet. */
@@ -1653,7 +1722,8 @@ function report(way, who, text) {
 }
 async function runBinding(id) {
   const { model, way } = parseCid(id), b = find(id), at = model === 'M005S' ? faders[id] ?? 50 : undefined, level = model === 'M131E' && way && !(way === 'press' && several(id)) && movedLevel(page().bindings, way), who = way ? `${controlName(id)}${wayName(model, way)}` : b?.label || controlName(id), mine = run, done = text => { report(id, who, text); if (trying()) { refresh(); renderPanel(); } else paintDeck(); };
-  if (way && model === 'M131E' && b) { const mine = flash = { id: cid(model, 0), way }; setTimeout(() => { if (flash === mine) { flash = null; paintDeck(); } }, 1500); }
+  if (way && model === 'M131E') begin(way);
+  if (way && model === 'M131E' && b) { const mine = flash = { id: cid(model, 0), way, level }; setTimeout(() => { if (flash === mine) { flash = null; paintDeck(); } }, 1500); }
   if (way === 'press' && several(id)) { const { index } = parseCid(id), p = rawPage(); (pc.uses ??= {})[useKey(p.id, model, index)] = (usesOn(p)(model, index) + 1) % modesOf(p.bindings, model, index); return done(T('旋鈕現在是「{0}」', find(cid(model, index))?.label || '')); }
   if (looping?.id === id) { looping = null; return done(T('停下來了')); }
   if (!b) return done(way ? T('{0}還沒設定', wayName(model, way)) : T('這顆還沒設定'));
@@ -2418,6 +2488,7 @@ const DO = {
     if (!knowsPlaces()) { if (layout.standing !== stands) turnBase(layout); for (const m of [...layout.shown]) takeOffBase(layout, m, connectedModels()); for (const m of Object.keys(at)) putOnBase(layout, m, at[m], connectedModels()); }
     layoutChanged(T('圖上已經排成這個樣子')); goTo('home');
   },
+  figure: (service, what) => { if (what !== 'own') return setFigure(service, what); $('figure-file').dataset.service = service; $('figure-file').value = ''; $('figure-file').click(); },
   keyart: id => { change(next => { if (id === USUAL_ART) delete next.key_art; else next.key_art = id; }, { raw: true }); refresh(); renderPanel(); },
   boardsave: saveBoard,
   boarddrop: id => { const { name } = config.boards.find(b => b.id === id); change(next => { next.boards = next.boards.filter(b => b.id !== id); if (!next.boards.length) delete next.boards; }, { raw: true }); renderPanel(); toast(T('刪掉「{0}」了，按「復原」可以拿回來', name)); },

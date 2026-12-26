@@ -106,6 +106,11 @@ impl SourceImage {
         (self.width, self.height)
     }
 
+    /// Four bytes for each pixel, line by line.
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+
     /// The square at this column and row of a picture that is made of equal squares.
     pub fn tile(&self, side: u32, column: u32, row: u32) -> Option<Self> {
         let (left, top) = (column.checked_mul(side)?, row.checked_mul(side)?);

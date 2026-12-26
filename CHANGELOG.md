@@ -6,9 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0-preview.8] - 2026-12-27
+
 Tried with simulated modules, not yet with real ones.
 
 ### Added
+- **30 icon styles instead of ten, and the screen of the dial changes with them**: background, ring, bars and colours. One of them is Starlatch, after the sign of the program.
+- **Ten of the styles move.** On the dial, volume, brightness, temperatures, AI limits and reset times each have a scene of their own, and turning right or left, one press, two presses, holding, and turning while held each have a movement of their own. It goes on with the window closed. One switch stops all of it.
+- **A faint original figure behind the AI limits and reset times**, one for each service. It can be a picture of your own, or none. Your own picture is not part of an export.
+- The views with reset times show both the 5 hours and the week.
 - **The first time, the console asks what you will use it for**: work, coding and AI, games, streaming, or do it yourself. The picture shows the 15 keys before anything changes.
 - The light strip around the base in the picture can be clicked to set the base lights, and has the colour that was chosen.
 - A complete key set for streaming with OBS.

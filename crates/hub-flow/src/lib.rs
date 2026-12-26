@@ -517,6 +517,13 @@ pub struct AppConfig {
     /// How the icons on the keys are drawn: a style of the console. Empty for the usual one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key_art: String,
+    /// The user does not want the style to move.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_art_still: bool,
+    /// The figure behind the limits of an AI service, where it is not the usual one: a kept picture
+    /// or `none`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ai_figures: std::collections::BTreeMap<String, String>,
     /// The USB port of the base that the cable is in, as the user has said: the base does not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usb_port: Option<String>,
@@ -659,6 +666,8 @@ impl AppConfig {
             panels: Vec::new(),
             boards: Vec::new(),
             key_art: String::new(),
+            key_art_still: false,
+            ai_figures: Default::default(),
             usb_port: None,
         }
     }
@@ -725,6 +734,8 @@ impl AppConfig {
         self.panels.clear();
         self.boards.clear();
         self.usb_port = None;
+        // A picture of the user's own stays where it is, and so does its name.
+        self.ai_figures.retain(|_, figure| figure == "none");
         for profile in &mut self.profiles {
             // The accounts are those of another computer.
             profile.dial_account = None;
@@ -1024,6 +1035,9 @@ impl<B: ActionBackend> FlowDispatcher<B> {
     /// The first page of the set of keys that is in use.
     pub fn key_art(&self) -> &str {
         &self.config.key_art
+    }
+    pub fn key_art_still(&self) -> bool {
+        self.config.key_art_still
     }
     pub fn picture_turns(&self) -> &[PictureTurn] {
         &self.config.picture_turns

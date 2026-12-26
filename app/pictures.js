@@ -3,7 +3,7 @@
 import { FONT, T } from './lang.js';
 import { ICONS } from './icons.js';
 import { blockOf, nameOn } from './model.js';
-import { COLORS, nameLayout, backTones, iconPlace, shadeOf, artOf, currentArt } from './deck.js';
+import { COLORS, nameLayout, backTones, iconPlace, shadeOf, artOf, reelOf, currentArt } from './deck.js';
 
 export const toBase64 = bytes => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
 const canvasOf = (width, height = width) => Object.assign(document.createElement('canvas'), { width, height });
@@ -38,6 +38,17 @@ export async function drawFace(binding, label = nameOn(binding), art = currentAr
   if (label) {
     const { size, lines } = nameLayout(label, style, text); pen.scale(side / 72, side / 72);
     Object.assign(pen, { font: `700 ${size}px ${FONT}`, textAlign: 'center', fillStyle: text.fill }); for (const { text: line, y } of lines) pen.fillText(line, 36, y);
+  }
+  return canvas;
+}
+/** The same for a key in a style that moves: all of its pictures, side by side. */
+export async function drawReel(binding, label = nameOn(binding), art = currentArt()) {
+  const { style } = binding, block = blockOf(binding.action), { svgs, text } = reelOf(binding, ICONS[style?.icon] ? style.icon : block.icon, block.color, label, art), canvas = canvasOf(72 * svgs.length, 72), pen = canvas.getContext('2d', { alpha: false }), image = new Image();
+  image.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="72">${svgs.map((svg, i) => `<svg x="${i * 72}" width="72" height="72" viewBox="0 0 72 72">${svg}</svg>`).join('')}</svg>`)}`; await image.decode();
+  pen.drawImage(image, 0, 0);
+  if (label) {
+    const { size, lines } = nameLayout(label, style, text); Object.assign(pen, { font: `700 ${size}px ${FONT}`, textAlign: 'center', fillStyle: text.fill });
+    for (const i of svgs.keys()) for (const { text: line, y } of lines) pen.fillText(line, i * 72 + 36, y);
   }
   return canvas;
 }

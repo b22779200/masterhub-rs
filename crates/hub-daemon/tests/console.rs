@@ -23,6 +23,10 @@ fn modules_sit_only_where_their_contacts_meet() {
             "mount.js",
             "boards.js",
             "key-art.js",
+            "dial-art.js",
+            "motion-art.js",
+            "skins.js",
+            "pictures.js",
             "model.js",
             "deck.js",
             "icons.js",
@@ -36,6 +40,11 @@ fn modules_sit_only_where_their_contacts_meet() {
                 text.insert_str(end, ".reverse()");
             }
             std::fs::write(copy.join(file), text).unwrap();
+        }
+        std::fs::create_dir_all(copy.join("ai-art")).unwrap();
+        for file in std::fs::read_dir(root.join("../../app/ai-art")).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), copy.join("ai-art").join(file.file_name())).unwrap();
         }
     }
     let output = Command::new("node")

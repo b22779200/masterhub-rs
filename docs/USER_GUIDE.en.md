@@ -221,9 +221,17 @@ Please note:
 
 ### Icon style
 
-Press “Icon style” and choose one of ten: Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge or Folded light. The keys change in the picture and on the device, with their background, icons and the colour of the text. “As before” brings back the earlier look. Your own pictures, names and chosen colours stay.
+Press “Icon style” and choose one of 30. The keys and the screen of the dial change together, in the picture and on the device, with their background, icons, colour of the text and ring. The first time, a style takes a few seconds to get ready.
 
-Each style has its own icons for 33 actions. Other icons from the list are drawn in the colours and on the background of the style. Screens that show values such as time, temperature or AI quota do not change.
+- **Moving (10)**: Star latch, Tide, Equalizer, Clockwork, Bloom, Star path, Reel, Surge, Iris and Paper plane. The keys move gently. On the dial, volume, brightness, temperatures, AI limits and reset times each have a scene of their own, and turning right, turning left, one press, two presses, holding, and turning while held each have a movement of their own.
+- **Still (20)**: Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge, Folded light, Starlatch, Index, Sashiko, Diner, Neon tube, Pudding, Red seal, Misty peaks, Marquee and Vinyl.
+- **As before**: the earlier look.
+
+If you would rather have no movement, or want to save resources, switch off “Let moving styles move”. Closing the window does not stop it.
+
+Each style draws all 153 icons in its own way. Your own pictures, names and chosen colours stay.
+
+**Figures behind the AI limits**: a faint original figure is behind the numbers, one for each service. At the end of the same page you can choose “My own picture” or “None”. Your own picture stays on this computer and is not part of an export.
 
 ## 15-screen video wall
 

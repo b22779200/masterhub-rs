@@ -221,9 +221,17 @@ Bitte beachte:
 
 ### Symbolstil
 
-Drücke „Symbolstil“ und wähle einen von zehn: Platine, Stahl, Zweifarbig, Titan, Arcade, Zirkel, Monsterchen, Sturm, Instrument oder Faltlicht. Die Tasten ändern sich im Bild und am Gerät, samt Hintergrund, Symbolen und Schriftfarbe. „Wie bisher“ bringt das frühere Aussehen zurück. Eigene Bilder, Namen und gewählte Farben bleiben.
+Drücke „Symbolstil“ und wähle einen von 30. Tasten und Drehknopf-Bildschirm ändern sich zusammen, im Bild und am Gerät, samt Hintergrund, Symbolen, Schriftfarbe und Ring. Beim ersten Mal braucht ein Stil einige Sekunden.
 
-Jeder Stil hat eigene Symbole für 33 Aktionen. Andere Symbole aus der Liste werden in den Farben und auf dem Hintergrund des Stils gezeichnet. Anzeigen für Werte wie Uhrzeit, Temperatur oder Kontingent ändern sich nicht.
+- **Bewegt (10)**: Sternverschluss, Gezeiten, Equalizer, Uhrwerk, Blütezeit, Sternenweg, Tonband, Stromstoß, Blende und Papierflieger. Die Tasten bewegen sich sanft. Auf dem Drehknopf haben Lautstärke, Helligkeit, Temperaturen, KI-Limits und Rücksetzzeiten je eine eigene Szene. Rechts drehen, links drehen, einmal drücken, zweimal drücken, halten und gehalten drehen haben je eine eigene Bewegung.
+- **Unbewegt (20)**: Platine, Stahl, Zweifarbig, Titan, Arcade, Zirkel, Monsterchen, Sturm, Instrument, Faltlicht, Starlatch, Register, Sashiko, Diner, Neonröhre, Pudding, Rotes Siegel, Bergdunst, Theater und Vinyl.
+- **Wie bisher**: das frühere Aussehen.
+
+Wer keine Bewegung möchte oder Leistung sparen will, schaltet „Bewegte Stile bewegen“ aus. Das Schließen des Fensters hält sie nicht an.
+
+Jeder Stil zeichnet alle 153 Symbole auf seine Art. Eigene Bilder, Namen und gewählte Farben bleiben.
+
+**Figuren hinter den KI-Limits**: Hinter den Zahlen steht blass eine eigens gezeichnete Figur, eine je Dienst. Am Ende derselben Seite kannst du „Eigenes Bild“ oder „Keine“ wählen. Das eigene Bild bleibt auf diesem Computer und ist nicht Teil eines Exports.
 
 ## 15-Display-Bildwand
 
