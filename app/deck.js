@@ -1,7 +1,8 @@
 // Clean-room vector hardware. Live faces, lighting and interaction layers stay independent.
 import { T } from './lang.js';
 import { ICONS } from './icons.js';
-import { MODULES, KNOB_PLACES, cid, blockOf, nameOn } from './model.js';
+import { KEY_STYLES, keyArt } from './key-art.js';
+import { MODULES, KNOB_PLACES, USUAL_ART, cid, blockOf, nameOn } from './model.js';
 import { placesOf, sizeOf, distance } from './mount.js';
 import { SPEC, controlsOf, controlAt, hardwareDefinitions, moduleBody, coverGlass, flutes, faderCap, baseHardware, basePorts } from './device-svg.js';
 
@@ -47,19 +48,38 @@ export function labelOnFace(label) {
   return { shown: cutText(label, 8, 7), size: Math.min(13, 62 / Math.max(1, Math.min(units, 8))).toFixed(1) };
 }
 /** Where the name of a key goes, on 72 × 72: its lines from top to bottom, and how big. `style`: what the user has chosen (`FaceStyle` in hub-flow). */
-export function nameLayout(label, style) {
-  const { size, place } = style || {}, width = lettersWide;
+export function nameLayout(label, style, spot) {
+  const { size, place } = style || {}, width = lettersWide, room = spot?.maxWidth || 64;
   if (place === 'only') {
     // As many lines as make it biggest. Words stay whole; Chinese and Japanese can end a line anywhere.
     const letters = [...label].slice(0, 16).join('').match(/[^\s\u2e80-\uffff]+\s*|[\s\S]/gu) || [], most = { small: 13, large: 30 }[size] || 21, split = n => { const total = width(letters.join('')), lines = ['']; let used = 0; for (const c of letters) { if (used >= total * lines.length / n - .01 && lines.length < n) lines.push(''); lines[lines.length - 1] += c; used += width(c); } return lines.map(line => line.trim()).filter(Boolean); };
-    const best = [1, 2, 3].map(n => { const lines = split(n); return { lines, size: Math.min(most, 64 / Math.max(1, ...lines.map(width)), 62 / 1.18 / Math.max(1, lines.length)) }; }).reduce((a, b) => b.size > a.size + .5 ? b : a);
+    const best = [1, 2, 3].map(n => { const lines = split(n); return { lines, size: Math.min(most, room / Math.max(1, ...lines.map(width)), (spot ? room : 62) / 1.18 / Math.max(1, lines.length)) }; }).reduce((a, b) => b.size > a.size + .5 ? b : a);
     return { size: best.size.toFixed(1), lines: best.lines.map((text, i) => ({ text, y: +(36 + best.size * (.36 + (i - (best.lines.length - 1) / 2) * 1.18)).toFixed(1) })) };
   }
   const { shown, size: usual } = labelOnFace(label), fits = Math.min(8, Math.max(1, width(shown)));
   const real = size === 'small' ? Math.min(9.5, usual) : size === 'large' ? Math.min(17, 68 / fits) : Number(usual);
+  if (spot) { const small = Math.min(real, room / fits); return { size: small.toFixed(1), lines: [{ text: shown, y: +(spot.y - (13 - small) * .3).toFixed(1) }] }; }
   return { size: real.toFixed(1), lines: [{ text: shown, y: place === 'top' ? +(9 + real * .72).toFixed(1) : 62 }] };
 }
 const nameSvg = (label, style) => { if (!label) return ''; const { size, lines } = nameLayout(label, style); return lines.map(({ text, y }) => `<text x="36" y="${y}" text-anchor="middle" font-size="${size}" class="face-label">${esc(text)}</text>`).join(''); };
+/* The styles of `key-art.js`. One is in use for all keys; 'plain' is the look from before there were any. */
+export const ARTS = [...KEY_STYLES.map(({ id }) => id), 'plain'];
+let art = USUAL_ART;
+export const useArt = name => { art = ARTS.includes(name) ? name : USUAL_ART; return art; };
+const drawnArt = new Map();
+/** Everything of a key but its name, 72 × 72, and where the name goes. The same as on the device. */
+export function artOf(binding, name, color, label, on = false, style = art) {
+  const { back = null, place } = binding.style || {}, round = binding.model === 'M131E', spot = !label ? 'none' : place || 'bottom', key = [style, name, color, back, spot, round, on].join('~');
+  if (!drawnArt.has(key)) {
+    // Every picture of its own has names of its own, so that several fit on one page.
+    const part = keyArt({ style, icon: name, color, back: back && `#${back}`, place: spot, round, on, fallback: ICONS[name], uid: `k${drawnArt.size}-` });
+    drawnArt.set(key, { svg: `<defs>${part.defs}</defs><rect width="72" height="72" fill="#111015"/>${part.back}${part.icon}`, text: part.text });
+  }
+  return drawnArt.get(key);
+}
+/** An icon as it looks on a key, without a name. */
+export const iconChip = (name, color, size, style = art) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true">${style === 'plain' ? `<rect width="72" height="72" fill="url(#b-${color})"/><g transform="translate(14 14) scale(1.85)">${glyph(name, color)}</g>` : artOf({}, name, color, '', false, style).svg}</svg>`;
+export const currentArt = () => art;
 /** What is behind the icon when the user has chosen a colour: from it to a darker one. */
 export const backTones = back => [`#${back}`, `#${[0, 2, 4].map(i => Math.round(parseInt(back.slice(i, i + 2), 16) * .45).toString(16).padStart(2, '0')).join('')}`];
 /** Where the icon goes: [x, y, scale], or null for none. */
@@ -70,7 +90,7 @@ export const shadeOf = style => style?.place === 'only' ? [0, 72, [[0, .5], [1, 
 const within = (binding, html) => binding.model === 'M131E' ? `<g transform="translate(7.2 7.2) scale(.8)">${html}</g>` : html;
 const shadeSvg = style => style?.place === 'only' ? '<rect width="72" height="72" fill="#000" opacity=".5"/>' : style?.place === 'top' ? '<rect width="72" height="30" fill="url(#shade)" transform="rotate(180 36 15)"/>' : '<rect y="42" width="72" height="30" fill="url(#shade)"/>';
 /** 72 × 72. `shown`: the picture of a value that the key shows instead, as the engine draws it; 'dark' for none. `pc` is the simulated computer while trying. `picture`: the id of an uploaded picture. */
-export function face(binding, pc, picture, timer, shown) {
+export function face(binding, pc, picture, timer, shown, look = art) {
   if (shown && !timer) return `<rect width="72" height="72" fill="#111015"/>${shown === 'dark' ? '' : `<foreignObject width="72" height="72" data-picture="${esc(shown)}"></foreignObject>`}`;
   if (!binding) return '<rect width="72" height="72" fill="#111015"/>';
   if (timer) {
@@ -94,11 +114,17 @@ export function face(binding, pc, picture, timer, shown) {
     if (/-(start|toggle)_stream$/.test(block.id) && pc.live || /-(start|toggle)_record$/.test(block.id) && pc.record) on = true;
     if (action.payload?.scene && action.payload.scene === pc.scene) on = true;
   }
+  if (look !== 'plain') {
+    const { svg, text } = artOf(binding, name, block.color, label, on, look);
+    if (!label) return svg;
+    const { size, lines } = nameLayout(label, style, text);
+    return `${svg}${lines.map(({ text: line, y }) => `<text x="36" y="${y}" text-anchor="middle" font-size="${size}" font-weight="700" fill="${text.fill}">${esc(line)}</text>`).join('')}`;
+  }
   const own = style?.back && backTones(style.back)[0], at = iconPlace(label, style);
   return `${own ? `<rect width="72" height="72" fill="${own}"/><rect width="72" height="72" fill="url(#darker)"/>` : `<rect width="72" height="72" fill="url(#b-${color})"/>`}${on ? `<rect width="72" height="72" fill="${COLORS[color][1]}" opacity=".4"/>` : ''}${within(binding, `${at ? `<g filter="url(#f-pop)"><g transform="translate(${at[0]} ${at[1]}) scale(${at[2]})">${glyph(name, color)}</g></g>` : ''}${nameSvg(label, style)}`)}`;
 }
 export const chip = (binding, size, pc, picture) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true">${face(binding, pc, picture)}</svg>`;
-export const blockChip = (block, size) => `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" fill="url(#b-${block.color})"/><g transform="translate(14 14) scale(1.85)">${glyph(block.icon, block.color)}</g></svg>`;
+export const blockChip = (block, size) => art !== 'plain' ? iconChip(block.icon, block.color, size) : `<svg class="chip" width="${size}" height="${size}" viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" fill="url(#b-${block.color})"/><g transform="translate(14 14) scale(1.85)">${glyph(block.icon, block.color)}</g></svg>`;
 /** What the screen dial shows by itself, 240 × 240, laid out as gauges.rs does it. `reading`: from `readingOf` in model.js. */
 export function dialFace(reading) {
   const TONES = { soft: '#b4b0bd', cyan: '#2fc4d6', green: '#3fce78', amber: '#ffa92e', red: '#ff5d55' }, text = (x, y, size, words, fill = '#f4f1ec', anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" font-weight="600" fill="${fill}">${esc(words)}</text>`;

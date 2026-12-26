@@ -18,11 +18,11 @@ const expression = `(async () => {
   const { ACTIONS, UNKNOWN, blockOf } = await import('/model.js'), { drawFace, toBase64 } = await import('/pictures.js'), { T, FONT } = await import('/lang.js');
   const all = [...Object.values(ACTIONS), UNKNOWN], sheet = document.createElement('canvas'), pen = sheet.getContext('2d', { willReadFrequently: true });
   sheet.width = 720; sheet.height = Math.ceil(all.length * 2 / 10) * 72;
-  all.forEach((block, i) => {
+  for (const [i, block] of all.entries()) {
     const action = block.id === 'sequence' ? { steps: [] } : block.make ? block.make() : { type: block.id };
     if (block.make && blockOf(action).id !== block.id) { if (block.id === 'volume') action.op = { SetPercent: 50 }; else throw Error(block.id); }
-    [undefined, block.short || block.name].forEach((label, named) => { const at = i * 2 + named; pen.drawImage(drawFace({ action, label: label || '' }), at % 10 * 72, Math.floor(at / 10) * 72); });
-  });
+    for (const [named, label] of ['', block.short || block.name].entries()) { const at = i * 2 + named; pen.drawImage(await drawFace({ action, label }), at % 10 * 72, Math.floor(at / 10) * 72); }
+  }
   const tongue = document.documentElement.lang, glyphs = document.createElement('canvas'), ink = glyphs.getContext('2d'); glyphs.width = 960; glyphs.height = 568;
   ink.fillRect(0, 0, 960, 568); Object.assign(ink, { fillStyle: '#fff', textAlign: 'center', textBaseline: 'alphabetic' });
   // The digits are the same in every language, because their places are.

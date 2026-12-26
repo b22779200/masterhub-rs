@@ -230,7 +230,7 @@ hub-daemon --serve --mode native --config work/profiles.json
 
 ## 獨立前端與輕量設計
 
-`app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`pictures.js`（按鍵圖片）、`wall.js`（拼圖牆）、`steps.js`（步驟與錄製的整理）、`icons.js`，以及 `device/` 的外殼圖。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
+`app/` 是無框架、無打包、無外部 CDN 的靜態前端：`index.html`（外框與固定的設定區塊）、`app.css`、`app.js`（介面、存檔與復原、API adapter）、`model.js`（模組與動作目錄、頁面內模擬）、`deck.js`（裝置圖與模組位置）、`mount.js`（底座接口、可放位置與方向）、`pictures.js`（按鍵圖片）、`wall.js`（拼圖牆）、`steps.js`（步驟與錄製的整理）、`boards.js`（拼板的擺法）、`icons.js`、`key-art.js`（十種圖示風格）、`device-svg.js` 與 `device-spec.json`（裝置圖）。`GET /notice.txt` 回傳根目錄 `THIRD_PARTY_NOTICES.md` 的第三方授權聲明。daemon 在建置時嵌入全部檔案，執行時不需要 Node、WebView 或原始碼目錄。關閉瀏覽器頁面不會結束 daemon。
 
 「試按看看」只在頁面內模擬，期間只會讀取 `GET /api/devices`。頁面每 5 秒讀一次裝置清單，分頁在背景時停止；所有裝置欄位只在 `app.js` 的 `readDevices()` 解讀，缺少的欄位會用預設值。接上哪些模組以 `modules` 為準；沒有這個欄位時改由 `devices` 推測並標「無法確認」，讀取失敗時保留上次的結果，也標「無法確認」。`placement` 目前不採用。模組位置存在瀏覽器的 `localStorage`，不屬於設定檔。
 
@@ -309,6 +309,8 @@ Rust 呼叫端使用 `BindingAction::Single(ActionKind)` 或 `BindingAction::Seq
 分享設定需透過 `AppConfig::import_json` 或 `/api/config/import` 載入；不可信檔案無法自行清除高風險動作的旗標。`PUT /api/config` 用於使用者已信任的本機編輯。序列內任一步含啟動程式或外部擴充動作，整個綁定與序列都需同意；介面允許使用者檢查後一次允許，之後儲存為自己的設定。原子儲存的本機設定載入不會重新要求已給予的同意。
 
 展開「設定頁管理」，輸入 `obs64.exe` 等檔名或點範本，將目前設定頁綁定程式。測試時先手動選擇日常頁，再輸入想體驗的程式並點「模擬切換前景程式」；點「模擬離開程式」退回最後手動選擇的頁面。比對不分大小寫，接受事件來源傳入完整路徑但只比對檔名；多頁綁同一程式時採設定順序的第一頁。沒有相符頁面或前景為 `None` 時，只會從自動切換狀態退回；手動選擇的頁面會保留。設定中的 `match_process` 是跨平台資料，目前本機 HTTP 服務提供模擬入口，尚未新增作業系統前景程式監看器。
+
+`key_art`（選填）是全部按鍵的圖示風格，最多 16 個小寫英文字母；省略是 `twokey`，`plain` 是還沒有風格以前的樣子。圖由控制台照 `app/key-art.js` 畫好後送來，引擎只用它分辨哪些圖屬於哪種風格（`look` 開頭是 `1-<風格>`，旋鈕是 `r1-<風格>`，`plain` 沒有後綴）。
 
 `boards`（選填，最多 20 個）是使用者存下的擺法：`{id, name, standing, modules: [{model, column, row, rotation_degrees}], profile_id}`。欄、列從 1 起算，與 `placement` 相同。`profile_id` 有值時，每個模組都通電、位置與方向都相符，並且連續兩次讀到一樣，才切到該頁；同一個擺法只切一次，之後手動換頁不會被蓋回。欄列超出底座、角度不是四個直角之一、同型號重複或編號重複會被拒絕；指到的頁已經不存在時不切換。匯入分享的設定時會清掉 `boards`。
 

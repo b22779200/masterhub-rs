@@ -1761,7 +1761,22 @@
   "這個擺法是底座橫放看的，拼好後把底座放平。": "This layout is for the base in landscape. Lay it down when you are done.",
   "這個擺法是底座直放看的，拼好後把底座立起來。": "This layout is for the base standing upright. Stand it up when you are done.",
   "選一種，畫面會一步一步帶你拼。這裡只列出卡得進去、也會通電的擺法。": "Choose one and you are guided step by step. Only layouts that fit and get power are listed.",
-  "還沒有存過擺法。": "No layouts saved yet."
+  "還沒有存過擺法。": "No layouts saved yet.",
+  "迴路": "Circuit",
+  "切鋼": "Steel",
+  "雙鍵": "Two-tone",
+  "鈦金": "Titanium",
+  "街機": "Arcade",
+  "圓規": "Compass",
+  "小怪": "Critters",
+  "疾風": "Gale",
+  "儀表": "Gauge",
+  "摺光": "Folded light",
+  "原本的樣子": "As before",
+  "圖示風格": "Icon style",
+  "選一種，圖上和裝置上的按鍵就一起換。你自己放的圖片、名字和底色都會留著。": "Choose one and the keys change in the picture and on the device. Your own pictures, names and colours stay.",
+  "顯示時間、溫度、額度這些數值的畫面不會跟著換。": "Screens that show values such as time, temperature or AI quota stay as they are.",
+  "十種風格，選一種，全部的按鍵就一起換": "Ten styles. Choose one and all keys change together"
  },
  "keys": {
   "連續動作": "Sequence",

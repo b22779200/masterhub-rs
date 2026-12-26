@@ -3,7 +3,7 @@
 import { FONT, T } from './lang.js';
 import { ICONS } from './icons.js';
 import { blockOf, nameOn } from './model.js';
-import { COLORS, nameLayout, backTones, iconPlace, shadeOf } from './deck.js';
+import { COLORS, nameLayout, backTones, iconPlace, shadeOf, artOf, currentArt } from './deck.js';
 
 export const toBase64 = bytes => { let text = ''; for (const byte of bytes) text += String.fromCharCode(byte); return btoa(text); };
 const canvasOf = (width, height = width) => Object.assign(document.createElement('canvas'), { width, height });
@@ -29,7 +29,19 @@ function partsOf(name) {
 const isRound = binding => binding.model === 'M131E';
 const shrink = pen => { pen.translate(7.2, 7.2); pen.scale(.8, .8); };
 /** What a control without a picture of its own shows, in the size of its screen: 72 × 72 pixels, 240 × 240 on the dial. */
-export function drawFace(binding, label = nameOn(binding)) {
+export async function drawFace(binding, label = nameOn(binding), art = currentArt()) {
+  if (art === 'plain') return drawPlain(binding, label);
+  const side = isRound(binding) ? 240 : 72, canvas = canvasOf(side), pen = canvas.getContext('2d', { alpha: false }), { style } = binding, block = blockOf(binding.action);
+  const { svg, text } = artOf(binding, ICONS[style?.icon] ? style.icon : block.icon, block.color, label, false, art), image = new Image();
+  image.src = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 72 72">${svg}</svg>`)}`; await image.decode();
+  pen.drawImage(image, 0, 0, side, side);
+  if (label) {
+    const { size, lines } = nameLayout(label, style, text); pen.scale(side / 72, side / 72);
+    Object.assign(pen, { font: `700 ${size}px ${FONT}`, textAlign: 'center', fillStyle: text.fill }); for (const { text: line, y } of lines) pen.fillText(line, 36, y);
+  }
+  return canvas;
+}
+function drawPlain(binding, label) {
   const round = isRound(binding), side = round ? 240 : 72, k = side / 72;
   const block = blockOf(binding.action), { style } = binding, icon = ICONS[style?.icon] ? style.icon : block.icon, [light, main, dark, back] = COLORS[style?.back ? 'white' : block.color], [upper, lower] = style?.back ? backTones(style.back) : [back, '#0f0e13'], at = iconPlace(label, style), canvas = canvasOf(side), pen = canvas.getContext('2d', { alpha: false }), glyph = canvasOf(side), ink = glyph.getContext('2d');
   const run = (context, top, bottom, stops) => { const fill = context.createLinearGradient(0, top, 0, bottom); for (const [at, tone] of stops) fill.addColorStop(at, tone); return fill; };

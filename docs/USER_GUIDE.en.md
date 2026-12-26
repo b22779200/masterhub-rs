@@ -199,6 +199,12 @@ Please note:
 - Pictures are kept in the settings folder of this computer. An exported profile does not contain them; your friends see the usual icons.
 - The display dial is round, so the corners are cut off. The circle that you see when cropping is what it shows.
 
+### Icon style
+
+Press “Icon style” and choose one of ten: Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge or Folded light. The keys change in the picture and on the device, with their background, icons and the colour of the text. “As before” brings back the earlier look. Your own pictures, names and chosen colours stay.
+
+Each style has its own icons for 33 actions. Other icons from the list are drawn in the colours and on the background of the style. Screens that show values such as time, temperature or AI quota do not change.
+
 ## 15-screen video wall
 
 “15-screen video wall” on the first page spreads a picture or film over the 15 key screens. It is centred and cropped by itself; you can drag, zoom or fit it, then press “Put it on the 15 screens”.

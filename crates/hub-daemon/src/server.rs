@@ -1878,6 +1878,10 @@ fn validate_config(config: &AppConfig) -> Result<(), (u16, &'static str)> {
     {
         return Err((400, "invalid or duplicate arrangement of the user"));
     }
+    let art = config.key_art.as_bytes();
+    if art.len() > 16 || !art.iter().all(u8::is_ascii_lowercase) {
+        return Err((400, "invalid style of the icons"));
+    }
     Ok(())
 }
 
@@ -1969,6 +1973,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/deck.js" => (SCRIPT, include_bytes!("../../../app/deck.js")),
         "/model.js" => (SCRIPT, include_bytes!("../../../app/model.js")),
         "/mount.js" => (SCRIPT, include_bytes!("../../../app/mount.js")),
+        "/key-art.js" => (SCRIPT, include_bytes!("../../../app/key-art.js")),
         "/boards.js" => (SCRIPT, include_bytes!("../../../app/boards.js")),
         "/pictures.js" => (SCRIPT, include_bytes!("../../../app/pictures.js")),
         "/steps.js" => (SCRIPT, include_bytes!("../../../app/steps.js")),
@@ -2102,7 +2107,7 @@ fn respond(
     let connection = if keep { "keep-alive" } else { "close" };
     let cors = origin.map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, PUT, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n")).unwrap_or_default();
     // In one piece, so that the end does not wait for the other side to confirm the beginning.
-    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
+    let mut answer = format!("HTTP/1.1 {status} Response\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: {connection}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'\r\n{cors}\r\n",body.len()).into_bytes();
     answer.extend_from_slice(body);
     stream.write_all(&answer)
 }

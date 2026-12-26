@@ -21,6 +21,7 @@ fn modules_sit_only_where_their_contacts_meet() {
             "lang.js",
             "mount.js",
             "boards.js",
+            "key-art.js",
             "model.js",
             "deck.js",
             "icons.js",
@@ -47,16 +48,18 @@ fn modules_sit_only_where_their_contacts_meet() {
         String::from_utf8_lossy(&output.stderr)
     );
     println!("{}", String::from_utf8_lossy(&output.stdout));
-    let output = Command::new("node")
-        .arg(root.join("tests/console/boards.mjs"))
-        .arg(&copies[0])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    for script in ["boards.mjs", "art.mjs"] {
+        let output = Command::new("node")
+            .arg(root.join("tests/console").join(script))
+            .arg(&copies[0])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{script}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 /// The engine has to find the picture that the page drew for a key.
@@ -88,7 +91,7 @@ fn page_and_engine_agree_on_the_picture_of_a_key() {
     assert!(bindings.len() > 80);
     for pair in bindings {
         let binding: hub_flow::Binding = serde_json::from_value(pair[0].clone()).unwrap();
-        assert_eq!(pair[1], look_of(&binding), "{binding:?}");
+        assert_eq!(pair[1], look_of(&binding, ""), "{binding:?}");
     }
     let pages = page["pages"].as_array().unwrap();
     assert_eq!(pages.len(), 8);
@@ -102,7 +105,7 @@ fn page_and_engine_agree_on_the_picture_of_a_key() {
             Gesture::HoldIncrease,
             Gesture::HoldDecrease,
         ];
-        let looks = ways.map(|way| moved_face(&page, way).map(|face| look_of(&face)));
+        let looks = ways.map(|way| moved_face(&page, way).map(|face| look_of(&face, "")));
         assert_eq!(pair[1], serde_json::json!(looks), "{page:?}");
     }
 }

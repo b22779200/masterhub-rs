@@ -24,7 +24,7 @@ Single windowless background engine decoupled from a zero-install browser UI —
 ## Contents
 
 - [Why It Exists](#why-it-exists)
-- [Feature Showcase (`v0.1.0-preview.3`)](#feature-showcase-v010-preview3)
+- [Feature Showcase (`v0.1.0-preview.4`)](#feature-showcase-v010-preview4)
   - [Visual Magnetic Base & Profiles](#visual-magnetic-base--profiles)
   - [Smart Live Keys & IPS Display Dial](#smart-live-keys--ips-display-dial)
   - [15-Screen Puzzle Wall & Reactive RGB Lights](#15-screen-puzzle-wall--reactive-rgb-lights)
@@ -52,12 +52,14 @@ Hardware desk controllers run in the background all day — they shouldn't eat h
 
 ---
 
-## Feature Showcase (`v0.1.0-preview.3`)
+## Feature Showcase (`v0.1.0-preview.4`)
 
-> Note: All features below reflect the live `v0.1.0-preview.3` implementation. The console speaks English, Traditional Chinese, Simplified Chinese, Japanese and German (the pictures show Traditional Chinese): MasterHub follows the language of Windows, and you can choose another one at the top right. See [docs/languages.md](docs/languages.md) to add yours.
+> Note: All features below reflect the live `v0.1.0-preview.4` implementation. The console speaks English, Traditional Chinese, Simplified Chinese, Japanese and German (the pictures show Traditional Chinese): MasterHub follows the language of Windows, and you can choose another one at the top right. See [docs/languages.md](docs/languages.md) to add yours.
 
 ### Visual Magnetic Base & Profiles
 
+- **Board Builder**: Lists every arrangement of your modules that fits and gets power, and guides you through building it step by step. Saved arrangements can switch the key set by themselves.
+- **Ten Icon Styles**: Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light, each with its own backgrounds and icons for all keys at once.
 - **Automatic Placement & Orientation Tracking**: Detects connected modules, their grid coordinates, and mounting rotations on a physical base lying flat, updating the visual layout and automatically rotating key/dial artwork upright. Also supports manual drag-and-drop, rotation (`R`), and previewing unconnected modules. *(Standing-base orientation is implemented in UI/SDK but not yet hardware-confirmed.)*
 - **Easy & Advanced Dual Views**: Start cleanly in **Easy View** for everyday keys, dial faces, lights, and quick panels; switch to **Advanced View** for multi-step macros, OBS/Discord/Streamlabs connections, safe profile import/export, diagnostics, and full module status.
 - **Quick Panels & Saved Panels**: Apply curated 15-key layouts (**Dev**, **AI Workbench**, **PC Monitor**, **Office**, **Gaming**, **Info Board**, plus 7 classic presets) with full preview before applying — overwrite the current page or append as a new page, or save up to 30 custom panels locally.
