@@ -2668,7 +2668,7 @@ impl Daemon {
         let mut message = String::new();
         let mut stderr = self.process.stderr.take().unwrap();
         stderr.read_to_string(&mut message).unwrap();
-        assert!(message.contains("MasterHub läuft bereits"), "{message}");
+        assert!(message.contains("Starlatch läuft bereits"), "{message}");
         assert!(!message.contains("panicked") && !message.contains("profiles.json"));
         assert!(!self.path.exists());
     }

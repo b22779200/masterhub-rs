@@ -501,7 +501,7 @@ impl Call {
 
     fn ask_codex(&self, stop: &AtomicBool) -> Result<Answer, State> {
         let hello = json!({"id": 1, "method": "initialize", "params": {"clientInfo":
-            {"name": "masterhub", "title": "MasterHUB", "version": env!("CARGO_PKG_VERSION")}}});
+            {"name": "masterhub", "title": "Starlatch", "version": env!("CARGO_PKG_VERSION")}}});
         let mut answer = Err(State::Failed);
         let goes_on = || !stop.load(Ordering::Acquire);
         let ended =

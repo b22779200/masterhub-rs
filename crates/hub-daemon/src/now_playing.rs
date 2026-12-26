@@ -70,7 +70,7 @@ impl NowPlayingReader {
     pub fn current(&self) -> Option<NowPlaying> {
         if self.simulated {
             return Some(NowPlaying {
-                title: hub_lang::tr("MasterHUB 示範曲目，長歌名會這樣捲動").to_string(),
+                title: hub_lang::tr("Starlatch 示範曲目，長歌名會這樣捲動").to_string(),
                 artist: "Demo Artist".to_string(),
                 playing: true,
                 thumbnail: demo_cover(),

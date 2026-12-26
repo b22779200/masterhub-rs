@@ -329,7 +329,7 @@ function refresh() {
   $('alert').textContent = alerts.join(' '); $('alert').hidden = !alerts.length;
   const none = connected && devicesKnown && !count && !layout.shown.length && !ui.placing && ui.view !== 'arrange';
   $('notice').hidden = connected && !none;
-  const notice = !connected ? (refresh.started ? `<h2>${T('背景引擎沒有在執行')}</h2><p>${T('按鍵現在不會有反應，你存好的設定都還在。請重新打開 MasterHub，這裡會自己接上。')}</p><button class="main" data-do="${ownWindow ? 'engine' : 'reconnect'}">${ownWindow ? T('重新啟動 MasterHub') : T('重新連線')}</button>` : `<h2>${T('正在連接…')}</h2>`) : `<h2>${T('還沒找到你的模組')}</h2><p>${T('把底座的 USB 線接上電腦，模組壓到底。這裡會自己更新。')}</p><button class="main" data-do="view:arrange">${T('先放模組上來預覽')}</button>`;
+  const notice = !connected ? (refresh.started ? `<h2>${T('背景引擎沒有在執行')}</h2><p>${T('按鍵現在不會有反應，你存好的設定都還在。請重新打開 Starlatch，這裡會自己接上。')}</p><button class="main" data-do="${ownWindow ? 'engine' : 'reconnect'}">${ownWindow ? T('重新啟動 Starlatch') : T('重新連線')}</button>` : `<h2>${T('正在連接…')}</h2>`) : `<h2>${T('還沒找到你的模組')}</h2><p>${T('把底座的 USB 線接上電腦，模組壓到底。這裡會自己更新。')}</p><button class="main" data-do="view:arrange">${T('先放模組上來預覽')}</button>`;
   if ($('notice').drawn !== notice) { $('notice').innerHTML = notice; $('notice').drawn = notice; }
   showRunning();
   if (config) { renderPages(); buildDeck(); paintDeck(); }
@@ -454,7 +454,7 @@ function renderModule(box) {
   box.innerHTML = head(name, `${stateText(m)}${on ? here ? T('，已排在底座上。') : T('，正在底座上預覽。') : T('，還沒排在底座上。')}`) +
     (ui.placing ? `<div class="block"><h3>${T('選一個位置')}</h3><p>${T('亮點是接口對得上的位置。點一下，或用方向鍵移動、按 Enter 放下。它要佔 {0} × {1} 格。', w, h)}</p>${room ? '' : `<p class="tip warn">${T('現在沒有接得上的空位。點想放的位置，就能和那裡的模組交換。')}</p>`}<p id="place-note" role="status">${placeNote()}</p><div class="row-buttons">${room ? `<button class="main" data-do="room">${T('放到空位')}</button>` : ''}${turnButton(m)}${on ? `<button data-do="cancel">${T('不移動了')}</button>` : ''}</div></div>`
       : `<p class="soft">${T('方向：{0}', turnName(turn))}</p><div class="row-buttons"><button data-do="place:${m}">${T('換位置')}</button>${turnButton(m)}<button data-do="off:${m}">${T('拿下來')}</button></div>`) +
-    untried(m) + (native && here && HAS_SCREEN.includes(m) ? `<p class="soft">${T('MasterHub 接手後，裝置的螢幕會先變黑，這是正常的。')}</p>` : '') +
+    untried(m) + (native && here && HAS_SCREEN.includes(m) ? `<p class="soft">${T('Starlatch 接手後，裝置的螢幕會先變黑，這是正常的。')}</p>` : '') +
     `<div class="block"><h3>${here ? T('設定這個模組') : T('沒接上也能先設定、試按')}</h3>${pickButtons([m]).replace(/<h3>.*?<\/h3>/, '')}</div>` +
     (HAS_SCREEN.includes(m) ? turnBox(m) : '') +
     (here || !devicesKnown ? '' : `<div class="block"><h3>${T('怎麼接上？')}</h3><ul class="bullets"><li>${T('把{0}放到底座的空位，壓到底。', name)}</li><li>${T('看看模組有沒有亮燈，這裡會自己更新。')}</li><li>${T('還是沒反應，就把底座的 USB 線拔掉再接一次。')}</li></ul></div>`);
@@ -677,7 +677,7 @@ function renderAi(box) {
     AI.map(([service, name, program, site]) => { const mine = ai.accounts.filter(a => a.service === service), on = ai.on[service]; return `<div class="card"><h3>${name}</h3><label class="check"><input type="checkbox" role="switch" data-ai="${service}" ${on ? 'checked' : ''}>${T('查這一家的額度')}</label>
       ${on ? mine.map(a => account(service, program, a)).join('') : ''}${on && mine.some(a => a.state === 'missing') ? `<p class="tip"><a href="${site}" target="_blank" rel="noopener noreferrer">${T('看怎麼安裝 {0}', program)}</a></p>` : ''}
       ${!on ? '' : service === 'antigravity' ? `<p class="soft">${T('反重力目前只能用一個帳號。')}</p>` : aiAdding === service ? adding(service) : `<div class="row-buttons"><button data-do="aiadd:${service}">${icon('plus', 16)}${T('加入另一個帳號')}</button></div>`}</div>`; }).join('') +
-    `<p class="tip">${T('登入都在官方程式裡完成，MasterHub 看不到也不會保存你的密碼和登入憑證。')}</p>`;
+    `<p class="tip">${T('登入都在官方程式裡完成，Starlatch 看不到也不會保存你的密碼和登入憑證。')}</p>`;
 }
 document.addEventListener('change', event => {
   const { target } = event, { ai: service } = target.dataset;
@@ -1189,7 +1189,7 @@ const heldModifiers = event => [['ctrlKey', 'Ctrl'], ['altKey', 'Alt'], ['shiftK
 function keyName({ key, code }) {
   // Windows goes by the letter of the layout. An input method hides it, so then by position.
   if (/^[a-z]$/i.test(key)) return key.toUpperCase();
-  // Keys that a program sends, MasterHub's own included, can come without a position.
+  // Keys that a program sends, Starlatch's own included, can come without a position.
   const id = code || (key === ' ' ? 'Space' : /^[0-9]$/.test(key) ? `Digit${key}` : key);
   return id.match(/^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-9]|2[0-4])))$/)?.slice(1).find(Boolean) || keyNames[id] || signNames[id];
 }
@@ -1369,7 +1369,7 @@ function setLight(zones, light, options) {
 /** The light with another colour. Several colours at once make place for it. */
 const coloured = color => { const { model, index } = parseCid(lightTarget()), now = lightOf(model, index); return { color, effect: now?.effect === 'breathing' && color.some(Boolean) ? 'breathing' : 'steady' }; };
 function renderBaseLight(box) {
-  box.innerHTML = head(T('底座燈光'), T('幫 MasterHub 底座（M0064）設定專屬燈光顏色，或讓它跟著電腦溫度、音量自動變色。')) + '<div id="base-light-box" class="block"></div>';
+  box.innerHTML = head(T('底座燈光'), T('幫 MasterHUB 底座（M0064）設定專屬燈光顏色，或讓它跟著電腦溫度、音量自動變色。')) + '<div id="base-light-box" class="block"></div>';
   renderLight($('base-light-box'), 'M0064:0');
 }
 function renderLight(box, id) {
@@ -1491,7 +1491,7 @@ function renderBright(box) {
   if (!bright) { box.innerHTML = head(T('螢幕亮度'), T('正在問螢幕…')); return; }
   const now = bright.modules || { keys: 100, dial: 100, dim_after_seconds: null, dim_to: 10 }, level = bright.computer.length ? Math.round(bright.computer.reduce((sum, n) => sum + n, 0) / bright.computer.length) : null, slider = (id, text, value, min) => `<label class="field">${text}&emsp;<output id="${id}-text">${value}%</output><input class="slider" id="${id}" type="range" min="${min}" max="100" value="${value}"></label>`;
   const waits = [['', T('不要自動變暗')], [60, T('1 分鐘')], [300, T('5 分鐘')], [600, T('10 分鐘')], [1800, T('30 分鐘')], [3600, T('1 小時')]]; if (now.dim_after_seconds && !waits.some(([n]) => n === now.dim_after_seconds)) waits.push([now.dim_after_seconds, T('{0} 秒', now.dim_after_seconds)]);
-  box.innerHTML = head(T('螢幕亮度和方向'), T('每一組按鍵都一樣。')) + `<div class="card"><h3>${T('MasterHub 的螢幕')}</h3>${slider('light-keys', T('15 鍵螢幕'), now.keys, 1)}${slider('light-dial', T('螢幕旋鈕'), now.dial, 1)}
+  box.innerHTML = head(T('螢幕亮度和方向'), T('每一組按鍵都一樣。')) + `<div class="card"><h3>${T('MasterHUB 的螢幕')}</h3>${slider('light-keys', T('15 鍵螢幕'), now.keys, 1)}${slider('light-dial', T('螢幕旋鈕'), now.dial, 1)}
     <label class="field">${T('多久沒用就變暗？')}<select id="light-after">${waits.map(([n, text]) => `<option value="${n}" ${n === (now.dim_after_seconds ?? '') ? 'selected' : ''}>${text}</option>`).join('')}</select></label>${now.dim_after_seconds ? slider('light-dim', T('變暗到'), now.dim_to, 1) + `<p class="soft">${T('碰任何一顆按鍵、旋鈕、滾輪或推桿就會亮回來，那一下也照樣有作用。')}</p>` : ''}<label class="check"><input id="light-away" type="checkbox" ${bright.dark_when_away ? 'checked' : ''}>${T('電腦鎖定、睡眠或螢幕關掉時，裝置的螢幕和燈也關掉')}</label><p class="soft">${T('回來就自動恢復。想自己關，可以把「關掉裝置的螢幕和燈」放到一顆按鍵上，碰任何一顆就回來。')}</p>${bright.modules ? '' : `<p class="soft">${T('還沒設定過，現在是裝置自己的亮度。你一調整，之後就照這裡的。')}</p>`}</div>
     <div class="card"><h3>${T('電腦的螢幕')}</h3>${level === null ? `<p>${T('這台電腦的螢幕不讓程式調亮度，請用螢幕上的按鈕。')}</p>` : slider('light-computer', bright.computer.length > 1 ? T('{0} 個螢幕一起', bright.computer.length) : T('亮度'), Math.max(5, level), 5)}<p class="soft">${T('也可以讓旋鈕、滾輪、推桿或按鍵來調：點圖上的那一顆，選「電腦螢幕亮度」。')}</p></div>${HAS_SCREEN.map(turnBox).join('')}`;
   const wire = (id, send) => { const input = $(id); if (!input) return; input.oninput = () => { $(`${id}-text`).textContent = `${input.value}%`; clearTimeout(wire[id]); wire[id] = setTimeout(async () => { try { await send(Number(input.value)); } catch (error) { toast(error.detail || error.message); } }, 200); }; };
@@ -2078,14 +2078,14 @@ for (const [app, secret] of secrets) {
 for (const app of ['discord', 'streamlabs']) $(`${app}-off`).onclick = () => { if (!busy && connected) saveConnection(app, { enabled: false }, T('未能停止連線，請重新連線後再試。')); };
 
 /* ---------- closing the window, and ending everything ---------- */
-// Only in the window of MasterHub, not in a browser.
+// Only in the window of Starlatch, not in a browser.
 const ownWindow = window.masterhubWindow;
 let onClose = 'ask', sure = 0, insists = 0;
 const atMost = (work, ms) => Promise.race([work, new Promise(done => setTimeout(done, ms))]);
 function showRunning() {
   const off = !connected, keeps = !ownWindow || onClose !== 'quit';
   $('running').textContent = off ? '' : keeps ? T('正在背景執行，關掉視窗後按鍵照樣能用。') : T('按視窗的 X 會完全結束，按鍵也會停用。');
-  $('running-note').textContent = off ? T('背景引擎沒有在執行') : T('MasterHub 正在背景執行，按鍵可以用。');
+  $('running-note').textContent = off ? T('背景引擎沒有在執行') : T('Starlatch 正在背景執行，按鍵可以用。');
   $('on-close').value = onClose;
   for (const button of document.querySelectorAll('[data-do=quit]')) { button.textContent = sure ? T('再按一次，確定完全結束') : T('完全結束'); button.hidden = off; }
 }

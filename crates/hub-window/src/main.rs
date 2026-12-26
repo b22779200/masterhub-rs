@@ -1,4 +1,4 @@
-//! MasterHub as a program with a window of its own.
+//! Starlatch as a program with a window of its own.
 //!
 //! The window shows the console of the engine. The engine is another program, so that the keys go
 //! on working, and need no memory for a browser, while the window is closed.

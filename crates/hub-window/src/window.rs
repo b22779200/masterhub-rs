@@ -97,7 +97,7 @@ pub fn run(engine: Engine) {
         Icon::from_resource(1, Some(PhysicalSize::new(side, side))).ok()
     };
     let mut builder = WindowBuilder::new()
-        .with_title("MasterHub")
+        .with_title("Starlatch")
         .with_theme(Some(Theme::Dark))
         .with_background_color(DARK)
         .with_min_inner_size(SMALLEST)
@@ -235,7 +235,7 @@ fn first_time(engine: Engine) -> Result<(), engine::Trouble> {
         return Ok(());
     }
     let text = [
-        hub_lang::tr("第一次使用。MasterHub 會把 15 鍵螢幕和螢幕旋鈕切到由電腦控制，並送出圖示、燈光和亮度。"),
+        hub_lang::tr("第一次使用。Starlatch 會把 15 鍵螢幕和螢幕旋鈕切到由電腦控制，並送出圖示、燈光和亮度。"),
         hub_lang::tr("畫面會先黑一下，這是正常的。不會更新韌體，也不會永久改寫裝置；結束時會還給裝置自己。"),
         hub_lang::tr("請先關掉原廠軟體。"),
     ];

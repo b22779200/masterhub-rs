@@ -289,14 +289,14 @@ fn the_summary_says_what_matters_and_nothing_private() {
     let mut controller = TrayController::new(state.clone());
     let summary = controller.view().summary;
     assert_eq!(summary.profile_count, 3);
-    assert_eq!(summary.to_string(), "masterhub-rs: 運作中，找到 3 個模組");
+    assert_eq!(summary.to_string(), "Starlatch: 運作中，找到 3 個模組");
 
     state.official_software_running = true;
     state.paused = true;
     let paused = controller.update(state.clone()).unwrap().summary;
     assert_eq!(
         paused.to_string(),
-        "masterhub-rs: 已暫停，找到 3 個模組，官方軟體也在執行"
+        "Starlatch: 已暫停，找到 3 個模組，官方軟體也在執行"
     );
     let shown = format!(
         "{summary:?} {paused:?} {state:?} {controller:?} {:?}",
