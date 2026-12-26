@@ -35,7 +35,7 @@ An unofficial open-source controller, written in Rust. No administrator rights, 
 
 ![The icon style page: the device uses the Arcade style, and the list compares the same keys in each style](docs/images/icon-styles.en.webp)
 
-Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light. Each has its own backgrounds and its own icons for 33 actions. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
+Circuit, Steel, Two-tone, Titanium, Arcade, Compass, Critters, Gale, Gauge and Folded light. Each has its own backgrounds and its own drawing of all 153 icons. You can also use your own pictures, or animated GIFs of up to 1.5 MB.
 
 ### 3. A board builder that knows what gets power
 
