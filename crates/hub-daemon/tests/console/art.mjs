@@ -1,5 +1,6 @@
 // Every style draws every icon of an action, on every kind of key, with a name that can be read.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const { artOf, ARTS, COLORS } = await import(pathToFileURL(`${process.argv[2]}/deck.js`).href), { ACTIONS, UNKNOWN } = await import(pathToFileURL(`${process.argv[2]}/model.js`).href);
 const styles = ARTS.filter(id => id !== 'plain'), icons = [...new Set([...Object.values(ACTIONS), UNKNOWN].map(b => b.icon)), 'house'];
@@ -17,4 +18,7 @@ for (const style of styles) for (const model of ['M4315', 'M131E']) for (const [
   }
   if (place !== 'only') assert.equal(seen.size, icons.length, `${style}: two icons look the same`);
 }
+// A clip on the svg itself lets the art run over the neighbouring keys.
+const read = name => readFileSync(`${process.argv[2]}/${name}`, 'utf8'), css = read('app.css');
+for (const name of ['key-screen', 'dial-screen']) { assert.ok(!read('deck.js').includes(`<svg class="${name}"`), name); assert.match(css, new RegExp(`\\.${name}\\{clip-path:[^}]+ view-box\\}`)); }
 console.log(`${count} keys drawn`);
