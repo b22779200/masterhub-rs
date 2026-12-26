@@ -1,0 +1,30 @@
+name: Screenshots
+
+# Takes the pictures of the front page from the real program with simulated modules. It only hands them
+# over as a download of the run; putting them into docs/images stays a commit that somebody looked at.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/take-screenshots.mjs
+      - .github/workflows/screenshots.yml
+
+permissions:
+  contents: read
+
+jobs:
+  take:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build -p hub-daemon
+      - name: Take the pictures
+        shell: pwsh
+        run: node scripts/take-screenshots.mjs target/debug/hub-daemon.exe "${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe" screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots

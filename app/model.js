@@ -384,7 +384,7 @@ export function problem(action, config) {
 }
 
 /* ---------- trying: a computer that exists only in this page ---------- */
-export const newComputer = () => ({ volumes: { 電腦: 50, 麥克風: 50 }, muted: {}, playing: false, output: '', live: false, record: false, scene: '', note: '' });
+export const newComputer = () => ({ volumes: { [T('電腦')]: 50, [T('麥克風')]: 50 }, muted: {}, playing: false, output: '', live: false, record: false, scene: '', note: '' });
 /** Changes `pc` as the saved action would change the computer. `at`: where the fader stands. Returns what to tell, and the page to go to. */
 export function simulate(action, pc, config, at) {
   if (at !== undefined && slides(action)) action = action.type === 'audio' ? { ...action, op: { SetPercent: at } } : { ...action, level: at };
